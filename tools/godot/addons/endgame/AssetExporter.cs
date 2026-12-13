@@ -5,9 +5,19 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Endgame.Gs;
+using Endgame.Vu;
 using Godot;
 
 namespace Endgame;
+
+/// <summary>An export that cannot go ahead for a reason the message gives in full.</summary>
+public sealed class AssetExportException : Exception
+{
+    public AssetExportException(string message)
+        : base(message)
+    {
+    }
+}
 
 /// <summary>
 /// The export itself, shared by the editor's Tools menu and the headless command line: finds the
@@ -15,11 +25,28 @@ namespace Endgame;
 /// </summary>
 public static class AssetExporter
 {
+    /// <summary>Whether an exception is one whose message says it all, to be shown without a stack trace.</summary>
+    public static bool IsReport(Exception error)
+    {
+        return error is AssetExportException or GsTextureException or VuMeshException;
+    }
+
     /// <summary>Where the export resources live.</summary>
     public const string AssetRoot = "res://assets";
 
     private const string OutputSetting = "endgame/export/output_directory";
     private const string OutputDefault = "../../../build/endgame/assets";
+
+    /// <summary>How many files an export wrote.</summary>
+    public readonly record struct Counts(
+        int Textures,
+        int Meshes)
+    {
+        public override string ToString()
+        {
+            return $"{Textures} texture{(Textures == 1 ? "" : "s")} and {Meshes} mesh{(Meshes == 1 ? "" : "es")}";
+        }
+    }
 
     /// <summary>The output directory from the project settings, as an absolute path.</summary>
     public static string OutputDirectory()
@@ -31,6 +58,18 @@ public static class AssetExporter
             return ProjectSettings.GlobalizePath(value);
         return Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), value));
     }
+
+    private static void WriteFile(
+        string destination,
+        byte[] data)
+    {
+        string? directory = Path.GetDirectoryName(destination);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+        File.WriteAllBytes(destination, data);
+    }
+
+    // --- textures ---
 
     /// <summary>Loads a PNG from an absolute path or a res:// path as RGBA bytes.</summary>
     public static byte[] LoadRgba(
@@ -60,27 +99,155 @@ public static class AssetExporter
     {
         byte[] rgba = LoadRgba(source, out int width, out int height);
         byte[] data = GsTextureEncoder.Encode(width, height, rgba, options, out GsTextureInfo info);
-        string? directory = Path.GetDirectoryName(destination);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
-        File.WriteAllBytes(destination, data);
+        WriteFile(destination, data);
         return info;
     }
 
-    /// <summary>Every .tres under root (res:// path), sorted, that is a GsTextureExport.</summary>
-    public static List<(string Path, GsTextureExport Export)> FindTextureExports(string root)
+    // --- meshes ---
+
+    /// <summary>
+    /// A Godot mesh as the encoder takes one: the arrays of every surface run together, with only
+    /// the attributes asked for read. The surfaces must be triangle lists; an attribute that is
+    /// asked for and that a surface lacks is an error. Positions, normals and texture coordinates
+    /// go through as Godot holds them: its coordinates (y up, right-handed), its winding
+    /// (clockwise seen from the front) and its UVs (0, 0 at the top left of the picture).
+    /// </summary>
+    public static VuMeshSource ReadMesh(
+        Mesh mesh,
+        VuMeshAttributes attributes,
+        string name)
+    {
+        var positions = new List<float>();
+        var normals = attributes.HasFlag(VuMeshAttributes.Normal) ? new List<float>() : null;
+        var texCoord0 = attributes.HasFlag(VuMeshAttributes.TexCoord0) ? new List<float>() : null;
+        var texCoord1 = attributes.HasFlag(VuMeshAttributes.TexCoord1) ? new List<float>() : null;
+        var colors = attributes.HasFlag(VuMeshAttributes.Color) ? new List<float>() : null;
+        var triangles = new List<int>();
+
+        int surfaces = mesh.GetSurfaceCount();
+        if (surfaces == 0)
+            throw new VuMeshException($"{name}: the mesh has no surfaces");
+        for (int surface = 0; surface < surfaces; ++surface)
+        {
+            string where = surfaces == 1 ? name : $"{name}: surface {surface}";
+            if (mesh is ArrayMesh arrayMesh && arrayMesh.SurfaceGetPrimitiveType(surface) != Mesh.PrimitiveType.Triangles)
+                throw new VuMeshException($"{where} is not a triangle list");
+            Godot.Collections.Array arrays = mesh.SurfaceGetArrays(surface);
+
+            Variant Attribute(
+                Mesh.ArrayType type,
+                string what)
+            {
+                Variant array = arrays[(int)type];
+                if (array.VariantType == Variant.Type.Nil)
+                    throw new VuMeshException($"{where} has no {what}; untick it, or give the mesh one");
+                return array;
+            }
+
+            int first = positions.Count / 3;
+            Vector3[] vertices = Attribute(Mesh.ArrayType.Vertex, "positions").AsVector3Array();
+            foreach (Vector3 v in vertices)
+            {
+                positions.Add(v.X);
+                positions.Add(v.Y);
+                positions.Add(v.Z);
+            }
+            if (normals != null)
+            {
+                foreach (Vector3 n in Attribute(Mesh.ArrayType.Normal, "normals").AsVector3Array())
+                {
+                    normals.Add(n.X);
+                    normals.Add(n.Y);
+                    normals.Add(n.Z);
+                }
+            }
+            if (texCoord0 != null)
+            {
+                foreach (Vector2 uv in Attribute(Mesh.ArrayType.TexUV, "tex coord 0 (UV)").AsVector2Array())
+                {
+                    texCoord0.Add(uv.X);
+                    texCoord0.Add(uv.Y);
+                }
+            }
+            if (texCoord1 != null)
+            {
+                foreach (Vector2 uv in Attribute(Mesh.ArrayType.TexUV2, "tex coord 1 (UV2)").AsVector2Array())
+                {
+                    texCoord1.Add(uv.X);
+                    texCoord1.Add(uv.Y);
+                }
+            }
+            if (colors != null)
+            {
+                foreach (Color c in Attribute(Mesh.ArrayType.Color, "vertex color").AsColorArray())
+                {
+                    colors.Add(c.R);
+                    colors.Add(c.G);
+                    colors.Add(c.B);
+                    colors.Add(c.A);
+                }
+            }
+
+            Variant indices = arrays[(int)Mesh.ArrayType.Index];
+            if (indices.VariantType == Variant.Type.Nil)
+            {
+                for (int i = 0; i < vertices.Length; ++i)
+                    triangles.Add(first + i);
+            }
+            else
+            {
+                foreach (int index in indices.AsInt32Array())
+                    triangles.Add(first + index);
+            }
+        }
+
+        return new VuMeshSource
+        {
+            Positions = positions.ToArray(),
+            Normals = normals?.ToArray(),
+            TexCoord0 = texCoord0?.ToArray(),
+            TexCoord1 = texCoord1?.ToArray(),
+            Colors = colors?.ToArray(),
+            Triangles = triangles.ToArray(),
+        };
+    }
+
+    /// <summary>Encodes a mesh with the given options and writes the .vum.</summary>
+    public static VuMeshInfo EncodeMesh(
+        VuMeshSource source,
+        string destination,
+        VuMeshOptions options)
+    {
+        byte[] data = VuMeshEncoder.Encode(source, options, out VuMeshInfo info);
+        WriteFile(destination, data);
+        return info;
+    }
+
+    /// <summary>
+    /// Loads a mesh by its path: a model in the project (res://), or a mesh resource file
+    /// anywhere. Models come through Godot's importers, so the project must have been imported
+    /// since the file last changed: the editor does that when it opens the project, and
+    /// godot --headless --import does it for the build.
+    /// </summary>
+    public static Mesh LoadMesh(string path)
+    {
+        if (!ResourceLoader.Exists(path))
+            throw new VuMeshException($"{path}: no such resource, or not imported yet; a model has to be in the project, where godot --headless --import (which make runs) imports it");
+        Mesh? mesh = ResourceLoader.Load(path) as Mesh;
+        if (mesh == null)
+            throw new VuMeshException($"{path}: not a mesh; an .obj must be imported as a Mesh in the Import dock");
+        return mesh;
+    }
+
+    // --- the project ---
+
+    /// <summary>Every .tres under root (res:// path), sorted.</summary>
+    private static List<string> FindResources(string root)
     {
         var paths = new List<string>();
         CollectResources(root, paths);
         paths.Sort(StringComparer.Ordinal);
-        var exports = new List<(string, GsTextureExport)>();
-        foreach (string path in paths)
-        {
-            Resource? resource = ResourceLoader.Load(path);
-            if (resource is GsTextureExport export)
-                exports.Add((path, export));
-        }
-        return exports;
+        return paths;
     }
 
     private static void CollectResources(
@@ -105,27 +272,77 @@ public static class AssetExporter
     }
 
     /// <summary>
-    /// Exports every texture resource under root into outputDirectory, one line of log per file.
-    /// Returns the number written; throws on the first failure.
+    /// Exports every texture and mesh resource under root into outputDirectory, one line of log
+    /// per file. Returns the numbers written; throws on the first failure.
     /// </summary>
-    public static int ExportTextures(
+    public static Counts ExportAll(
         string root,
         string outputDirectory,
         Action<string> log)
     {
-        int written = 0;
-        foreach ((string path, GsTextureExport export) in FindTextureExports(root))
+        int textures = 0;
+        int meshes = 0;
+        var written = new Dictionary<string, string>(); // file name to the resource it came from
+
+        string Destination(
+            string path,
+            string extension)
         {
-            if (string.IsNullOrEmpty(export.Source))
-                throw new GsTextureException($"{path}: no source image set");
-            string name = Path.GetFileNameWithoutExtension(path) + ".gst";
-            string destination = Path.Combine(outputDirectory, name);
-            GsTextureInfo info = EncodeFile(export.Source, destination, export.ToOptions());
-            if (!info.PowerOfTwo)
-                log($"warning: {export.Source} is {info.Width}x{info.Height}, not a power of two; TEX0 rounds TW/TH up");
-            log(info.Describe(export.Source, destination));
-            ++written;
+            string name = Path.GetFileNameWithoutExtension(path) + extension;
+            if (written.TryGetValue(name, out string? other))
+                throw new AssetExportException($"{path} and {other} would both be written as {name}; the output is one flat directory, so rename one");
+            written.Add(name, path);
+            return Path.Combine(outputDirectory, name);
         }
-        return written;
+
+        foreach (string path in FindResources(root))
+        {
+            // A resource that does not load would otherwise be passed over as if it were not ours.
+            Resource? resource = ResourceLoader.Load(path);
+            if (resource == null)
+                throw new AssetExportException($"{path}: could not be loaded; if it uses a model, import the project first (godot --headless --import, which make runs)");
+            switch (resource)
+            {
+                case GsTextureExport texture:
+                    ExportTexture(path, texture, Destination(path, ".gst"), log);
+                    ++textures;
+                    break;
+                case VuMeshExport mesh:
+                    ExportMesh(path, mesh, Destination(path, ".vum"), log);
+                    ++meshes;
+                    break;
+            }
+        }
+        return new Counts(textures, meshes);
+    }
+
+    private static void ExportTexture(
+        string path,
+        GsTextureExport export,
+        string destination,
+        Action<string> log)
+    {
+        if (string.IsNullOrEmpty(export.Source))
+            throw new GsTextureException($"{path}: no source image set");
+        GsTextureInfo info = EncodeFile(export.Source, destination, export.ToOptions());
+        if (!info.PowerOfTwo)
+            log($"warning: {export.Source} is {info.Width}x{info.Height}, not a power of two; TEX0 rounds TW/TH up");
+        log(info.Describe(export.Source, destination));
+    }
+
+    private static void ExportMesh(
+        string path,
+        VuMeshExport export,
+        string destination,
+        Action<string> log)
+    {
+        if (export.Mesh == null)
+            throw new VuMeshException($"{path}: no mesh set");
+        string source = string.IsNullOrEmpty(export.Mesh.ResourcePath) ? path : export.Mesh.ResourcePath;
+        int surfaces = export.Mesh.GetSurfaceCount();
+        if (surfaces > 1)
+            log($"warning: {source} has {surfaces} surfaces, exported as one mesh; their materials are not exported");
+        VuMeshInfo info = EncodeMesh(ReadMesh(export.Mesh, export.Attributes, source), destination, export.ToOptions());
+        log(info.Describe(source, destination));
     }
 }

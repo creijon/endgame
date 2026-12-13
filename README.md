@@ -93,14 +93,17 @@ Assets are conditioned in Godot: `tools/godot/` is a Godot 4.6 .NET project whos
 
 Textures come first. A PNG gets a `GsTextureExport` resource beside it (`assets/textures/uvmapping.tres` for `uvmapping.png`), which holds what the inspector shows: the source file, the GS storage mode (PSMCT32, PSMCT24, PSMCT16, PSMT8 or PSMT4), the GS page the texture goes to, the CLUT's page, how many colours to keep and how to reduce them (median cut, or `Popular`, which keeps the most frequent colours exactly and suits flat art), and dithering. The export writes one `.gst` file per resource, named after it: a small header and a GS packet that uploads the texture, and its CLUT if it has one, to the pages chosen, so the EE can send it as it is over PATH3 or PATH2.
 
+Meshes are next. A model goes into the project (`assets/models/stanford-bunny.obj`), where Godot imports it, and gets a `VuMeshExport` resource beside it (`stanford-bunny.tres`). The inspector shows the mesh, the most vertices a VU1 packet may hold, and under **Vertex Attributes** a check box for each attribute to export: position, which is always exported, and normal, tex coord 0, tex coord 1 and vertex color (Godot's UV, UV2 and vertex colour). The export writes one `.vum` file per resource: a header, then a DMA chain for VIF1 that unpacks the mesh into VU1 memory a packet at a time and runs the microprogram on each, so a frame draws the mesh with one `call` tag. The mesh is exported as triangle strips. Vertices that are the same in every ticked attribute are joined first, so the fewer attributes a mesh carries the longer its strips, and the vertices are laid out in the groups of four that the VU1 loops work on, with positions, normals and texture coordinates swizzled. The bunny, 69,451 triangles with normals, comes to 83,955 strip vertices in 657 packets of up to 128, 1.21 vertices a triangle. `framework/include/ps2/mesh.h` describes the file in full and reads its header.
+
 The export runs two ways, with the same code:
 
 - in the editor, **Project > Tools > Export PS2 assets**, which writes to the directory named by the `endgame/export/output_directory` project setting (`../build/endgame/assets` by default)
-- headlessly, which is what `make assets` does after building the plugin with `dotnet build`:
+- headlessly, which is what `make assets` does after building the plugin with `dotnet build` and having Godot import the project (`godot --headless --path tools/godot --import`, which is what the editor does when it opens the project: a model cannot be loaded before Godot has imported it):
 
 ```bash
 godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export --out ../build/endgame/assets
 godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode in.png -o out.gst --psm t4 --page 480 --quantize popular
+godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode-mesh res://assets/models/stanford-bunny.obj -o bunny.vum --normal --packet-vertices 128
 ```
 
 `tools/png2gs.py` is the reference for the `.gst` format (its docstring describes the file) and the tool for looking inside one. Its `encode` takes the same flags as the line above; for direct-colour textures, and for indexed ones whose colours already fit the CLUT, the two write the same bytes.
@@ -112,9 +115,17 @@ tools/png2gs.py decode ../build/endgame/assets/uvmapping.gst -o check.png
 
 On the PS2 side `framework/include/ps2/texture.h` reads the header, and `samples/src/s03_assets.S` shows how a sample embeds a file.
 
+For meshes, `tests/vum.py` is the reader the tests use: it walks a `.vum` file's DMA chain and VIFcodes as the PS2 would. Run on a file, it prints the header and where the strip vertices go:
+
+```bash
+python3 tests/vum.py ../build/endgame/assets/stanford-bunny.vum
+```
+
+The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory's 3D Scanning Repository: the `bun_zipper` reconstruction, as the OBJ file in [common-3d-test-models](https://github.com/alecjacobson/common-3d-test-models).
+
 ### Tests
 
-`make test` builds and runs the host tests in `tests/` with the host `g++` (C++20). They need the ps2sdk headers from the toolchain and nothing else, and check the register encoders against ps2sdk's own macros, the packet alignment rules, the `.gst` header and the cube's projection. It then runs `tests/test_png2gs.py`, which checks the texture tool's packets, texel packing and CLUT order against the GS manual and reads every format back, and `tests/test_godot_export.py`, which puts the same images through the Godot exporter and compares the files with the Python tool's (skipped with a message when no Godot is found). `make test-ee` builds `tests/ee_math.elf`, which compares the VU0 matrix code with the scalar version on an emulator or a console.
+`make test` builds and runs the host tests in `tests/` with the host `g++` (C++20). They need the ps2sdk headers from the toolchain and nothing else, and check the register encoders against ps2sdk's own macros, the packet alignment rules, the `.gst` and `.vum` headers and the cube's projection. It then runs `tests/test_png2gs.py`, which checks the texture tool's packets, texel packing and CLUT order against the GS manual and reads every format back, `tests/test_godot_export.py`, which puts the same images through the Godot exporter and compares the files with the Python tool's, and `tests/test_godot_mesh.py`, which puts meshes through the Godot exporter, reads the files back with `tests/vum.py` and checks that the strips draw each of the mesh's triangles once, wound as the mesh has it, and that the exported bunny is the OBJ's (the two Godot tests are skipped with a message when no Godot is found). `make test-ee` builds `tests/ee_math.elf`, which compares the VU0 matrix code with the scalar version on an emulator or a console.
 
 ### Running
 

@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using Endgame.Gs;
+using Endgame.Vu;
 using Godot;
 
 namespace Endgame;
@@ -15,11 +16,18 @@ namespace Endgame;
 ///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode in.png -o out.gst
 ///             --psm ct32|ct24|ct16|t8|t4 --page N [--clut-page N] [--colours N]
 ///             [--quantize auto|mediancut|popular] [--dither]
+///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode-mesh MESH -o out.vum
+///             [--normal] [--texcoord0] [--texcoord1] [--color] [--packet-vertices N]
 ///
-/// "export" writes a .gst for every GsTextureExport resource under res://assets into DIR (the
-/// project's endgame/export/output_directory setting when --out is absent). "encode" takes the
-/// same flags as tools/png2gs.py encode, for one file at a time. The assembly must be built
-/// first (dotnet build in tools/godot); the process exits 0 on success and 1 on any error.
+/// "export" writes a .gst for every GsTextureExport resource and a .vum for every VuMeshExport
+/// resource under res://assets into DIR (the project's endgame/export/output_directory setting
+/// when --out is absent). "encode" takes the same flags as tools/png2gs.py encode, for one file
+/// at a time. "encode-mesh" does one mesh: MESH is the path of a mesh Godot can load, which for a
+/// model means a res:// path in the project (an imported .obj, say), or a .json file of plain
+/// arrays (VuMeshSource.FromJson), which is how the tests feed the encoder; the flags are the
+/// resource's check boxes. The assembly must be built first (dotnet build in tools/godot), and
+/// models imported (godot --headless --import); the process exits 0 on success and 1 on any
+/// error.
 ///
 /// Godot moves to the project folder when it starts, so relative paths on the command line are
 /// resolved here against the directory the command was run from (the shell's PWD), as any other
@@ -34,7 +42,7 @@ public partial class ExportCli : SceneTree
         {
             code = Run(OS.GetCmdlineUserArgs());
         }
-        catch (GsTextureException error)
+        catch (Exception error) when (AssetExporter.IsReport(error))
         {
             GD.PrintErr($"endgame: {error.Message}");
             code = 1;
@@ -57,6 +65,8 @@ public partial class ExportCli : SceneTree
                 return Export(args);
             case "encode":
                 return Encode(args);
+            case "encode-mesh":
+                return EncodeMesh(args);
             default:
                 return Usage();
         }
@@ -80,6 +90,7 @@ public partial class ExportCli : SceneTree
     {
         GD.PrintErr("usage: ... -- export [--out DIR]");
         GD.PrintErr("       ... -- encode in.png -o out.gst --psm ct32|ct24|ct16|t8|t4 --page N [--clut-page N] [--colours N] [--quantize auto|mediancut|popular] [--dither]");
+        GD.PrintErr("       ... -- encode-mesh res://model|mesh.tres|mesh.json -o out.vum [--normal] [--texcoord0] [--texcoord1] [--color] [--packet-vertices N]");
         return 1;
     }
 
@@ -94,8 +105,8 @@ public partial class ExportCli : SceneTree
                 return Usage();
         }
         outDir ??= AssetExporter.OutputDirectory();
-        int written = AssetExporter.ExportTextures(AssetExporter.AssetRoot, outDir, GD.Print);
-        GD.Print($"endgame: {written} texture{(written == 1 ? "" : "s")} exported to {outDir}");
+        AssetExporter.Counts written = AssetExporter.ExportAll(AssetExporter.AssetRoot, outDir, GD.Print);
+        GD.Print($"endgame: {written} exported to {outDir}");
         return 0;
     }
 
@@ -171,6 +182,73 @@ public partial class ExportCli : SceneTree
         GsTextureInfo info = AssetExporter.EncodeFile(input, output, options);
         if (!info.PowerOfTwo)
             GD.PrintErr($"endgame: warning: {info.Width}x{info.Height} is not a power of two; TEX0 rounds TW/TH up");
+        GD.Print(info.Describe(input, output));
+        return 0;
+    }
+
+    private static int EncodeMesh(string[] args)
+    {
+        string? input = null;
+        string? output = null;
+        VuMeshAttributes attributes = VuMeshAttributes.Position;
+        int? packetVertices = null;
+
+        for (int i = 1; i < args.Length; ++i)
+        {
+            string arg = args[i];
+            switch (arg)
+            {
+                case "-o":
+                case "--output":
+                    if (i + 1 >= args.Length)
+                        throw new VuMeshException($"{arg} needs a value");
+                    output = CallerPath(args[++i]);
+                    break;
+                case "--normal":
+                    attributes |= VuMeshAttributes.Normal;
+                    break;
+                case "--texcoord0":
+                    attributes |= VuMeshAttributes.TexCoord0;
+                    break;
+                case "--texcoord1":
+                    attributes |= VuMeshAttributes.TexCoord1;
+                    break;
+                case "--color":
+                    attributes |= VuMeshAttributes.Color;
+                    break;
+                case "--packet-vertices":
+                    if (i + 1 >= args.Length)
+                        throw new VuMeshException($"{arg} needs a value");
+                    packetVertices = ParseInt(args[++i], "--packet-vertices");
+                    break;
+                default:
+                    if (arg.StartsWith('-') || input != null)
+                        return Usage();
+                    input = CallerPath(arg);
+                    break;
+            }
+        }
+        if (input == null || output == null)
+            return Usage();
+
+        VuMeshSource source;
+        if (input.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!System.IO.File.Exists(input))
+                throw new VuMeshException($"{input}: no such file");
+            source = VuMeshSource.FromJson(System.IO.File.ReadAllText(input));
+        }
+        else
+        {
+            source = AssetExporter.ReadMesh(AssetExporter.LoadMesh(input), attributes, input);
+        }
+
+        var options = new VuMeshOptions
+        {
+            Attributes = attributes,
+            PacketVertices = packetVertices ?? new VuMeshOptions().PacketVertices,
+        };
+        VuMeshInfo info = AssetExporter.EncodeMesh(source, output, options);
         GD.Print(info.Describe(input, output));
         return 0;
     }

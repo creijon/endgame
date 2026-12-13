@@ -22,7 +22,8 @@ all: framework assets samples
 framework:
 	$(MAKE) -C framework
 
-# The Godot project's export: builds the C# plugin and writes the .gst files to $(BUILD_ROOT)/assets.
+# The Godot project's export: builds the C# plugin, imports the assets and writes the .gst and .vum
+# files to $(BUILD_ROOT)/assets.
 assets:
 	$(MAKE) -C tools/godot
 

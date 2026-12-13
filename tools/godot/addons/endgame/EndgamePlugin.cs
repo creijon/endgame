@@ -3,7 +3,6 @@
 
 #if TOOLS
 using System;
-using Endgame.Gs;
 using Godot;
 
 namespace Endgame;
@@ -32,10 +31,10 @@ public partial class EndgamePlugin : EditorPlugin
         string outDir = AssetExporter.OutputDirectory();
         try
         {
-            int written = AssetExporter.ExportTextures(AssetExporter.AssetRoot, outDir, GD.Print);
-            GD.Print($"endgame: {written} texture{(written == 1 ? "" : "s")} exported to {outDir}");
+            AssetExporter.Counts written = AssetExporter.ExportAll(AssetExporter.AssetRoot, outDir, GD.Print);
+            GD.Print($"endgame: {written} exported to {outDir}");
         }
-        catch (GsTextureException error)
+        catch (Exception error) when (AssetExporter.IsReport(error))
         {
             GD.PushError($"endgame: {error.Message}");
         }

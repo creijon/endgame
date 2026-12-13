@@ -2,18 +2,21 @@
 // SPDX-License-Identifier: AFL-3.0
 
 // Host-side checks of everything in the framework that does not need the hardware: register
-// encoders against ps2sdk's macros, Packet alignment rules, the .gst texture header, and the
-// cube's projection maths.
+// encoders against ps2sdk's macros, Packet alignment rules, the .gst texture header, the .vum
+// mesh header, and the cube's projection maths.
 
 #include "ps2/hw.h"
 #include "ps2/math.h"
+#include "ps2/mesh.h"
 #include "ps2/packet.h"
 #include "ps2/texture.h"
 #include "ps2sdk_reference.h"
 
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -172,6 +175,91 @@ void testGsTextureHeader()
     CHECK_EQ( // TFX, TCC and CLD replaced, the rest kept
         texture.tex0(gs::Tfx::decal, false, 0),
         gs::tex0(480 * 32, 8, gs::PSMT4, 9, 9, false, gs::Tfx::decal, 496 * 32, gs::PSMCT32, false, 0, 0));
+}
+
+// A whole .vum file: one triangle, positions only, as the Godot exporter writes it
+// (tests/test_godot_mesh.py checks the exporter against the same numbers). The header is spelled
+// out byte by byte; the chain is built with the framework's own encoders, which must come to the
+// words the format gives.
+void testVuMeshHeader()
+{
+    alignas(16) uint8_t file[80 + 16 * 7]{};
+    // clang-format off
+    const uint8_t header[80] = {
+        'V',  'U',  'M',  'S',                                                                          // magic
+        1,    0,                                                                                        // version
+        0x50, 0x00,                                                                                     // chain at 80
+        0x07, 0x00, 0x00, 0x00,                                                                         // of 7 qwords
+        0x01, 0x00,                                                                                     // position only
+        0x04, 0x00,                                                                                     // 4 qwords a group
+        0x40, 0x00,                                                                                     // 64 vertices a packet
+        0x40, 0x00,                                                                                     // 64 qwords a packet
+        0x01, 0x00, 0x00, 0x00,                                                                         // 1 packet
+        0x03, 0x00, 0x00, 0x00,                                                                         // 3 strip vertices
+        0x01, 0x00, 0x00, 0x00,                                                                         // 1 triangle
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3F, // min 0 0 0 1
+        0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3F, // max 1 1 0 1
+        0x00, 0x00, 0x00, 0x3F, 0x00, 0x00, 0x00, 0x3F, 0x00, 0x00, 0x00, 0x00, 0xF4, 0x04, 0x35, 0x3F  // sphere .5 .5 0 r
+    };
+    // clang-format on
+    std::memcpy(file, header, sizeof header);
+    const Qword chain[7] = {
+        {dma::tag(6, dma::Id::ret), dword(vif::nop(), vif::nop())},
+        qword(vif::stcycl(1, 1), vif::itop(3), vif::nop(), vif::unpackV4_32(0, 4, true)),
+        qword(floatBits(0), floatBits(1), floatBits(0), floatBits(0)), // x, the fourth a copy of the third
+        qword(floatBits(0), floatBits(0), floatBits(1), floatBits(1)), // y
+        qword(floatBits(0), floatBits(0), floatBits(0), floatBits(0)), // z
+        qword(VuMesh::NO_KICK, VuMesh::NO_KICK, VuMesh::KICK, VuMesh::NO_KICK),
+        qword(vif::mscnt(), vif::nop(), vif::nop(), vif::nop()),
+    };
+    std::memcpy(file + 80, chain, sizeof chain);
+
+    const VuMesh mesh(file);
+    CHECK_EQ(mesh.attributes(), VuMesh::position);
+    CHECK(mesh.has(VuMesh::position));
+    CHECK(
+        !mesh.has(VuMesh::normal) && !mesh.has(VuMesh::texCoord0) && !mesh.has(VuMesh::texCoord1) &&
+        !mesh.has(VuMesh::color));
+    CHECK_EQ(mesh.groupQwords(), 4);
+    CHECK_EQ(mesh.packetVertices(), 64);
+    CHECK_EQ(mesh.packetQwords(), 64);
+    CHECK_EQ(mesh.packetCount(), 1);
+    CHECK_EQ(mesh.vertexCount(), 3);
+    CHECK_EQ(mesh.triangleCount(), 1);
+    CHECK(mesh.header().boundsMin[0] == 0.0f && mesh.header().boundsMin[3] == 1.0f);
+    CHECK(
+        mesh.header().boundsMax[0] == 1.0f && mesh.header().boundsMax[1] == 1.0f && mesh.header().boundsMax[2] == 0.0f);
+    CHECK(mesh.header().sphere[0] == 0.5f && mesh.header().sphere[1] == 0.5f && mesh.header().sphere[2] == 0.0f);
+    CHECK(mesh.header().sphere[3] >= std::sqrt(0.5f) && mesh.header().sphere[3] < 0.70711f);
+    CHECK_EQ(mesh.chainQwords(), 7);
+    CHECK(mesh.chain() == reinterpret_cast<const Qword *>(file + 80));
+
+    // The words of the chain, as framework/include/ps2/mesh.h gives them.
+    uint32_t words[7 * 4];
+    std::memcpy(words, file + 80, sizeof words);
+    CHECK_EQ(words[0], 0x60000006); // ret, 6 qwords
+    CHECK_EQ(words[1], 0);          // no address
+    CHECK_EQ(words[4], 0x01000101); // STCYCL CL 1, WL 1
+    CHECK_EQ(words[5], 0x04000003); // ITOP 3
+    CHECK_EQ(words[7], 0x6C048000); // UNPACK V4-32 of 4 qwords to TOPS + 0
+    CHECK_EQ(words[20], 0x47008000);
+    CHECK_EQ(words[22], 0);
+    CHECK_EQ(words[24], 0x17000000); // MSCNT
+
+    // NO_KICK carries ADC, bit 15 of an XYZ2's last word, both as it stands and through FTOI0.
+    CHECK_EQ(gif::packedXyz2(0, 0, 0, true).hi >> 32, 0x8000);
+    CHECK((VuMesh::NO_KICK & 0x8000) != 0 && (VuMesh::NO_KICK & 0xFFFF) == 0x8000);
+    CHECK_EQ((uint32_t)std::bit_cast<float>(VuMesh::NO_KICK), 0x8080);
+    CHECK((VuMesh::KICK & 0x8000) == 0 && (uint32_t)std::bit_cast<float>(VuMesh::KICK) == 0);
+
+    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position), 4);
+    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position | VuMesh::normal), 7);
+    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position | VuMesh::texCoord0), 6);
+    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position | VuMesh::texCoord1 | VuMesh::color), 10);
+    CHECK_EQ(
+        VuMesh::groupQwordsFor(
+            VuMesh::position | VuMesh::normal | VuMesh::texCoord0 | VuMesh::texCoord1 | VuMesh::color),
+        15);
 }
 
 void testPrivilegedEncoders()
@@ -377,6 +465,7 @@ int main()
     testGsEncoders();
     testTextureEncoders();
     testGsTextureHeader();
+    testVuMeshHeader();
     testPrivilegedEncoders();
     testGif();
     testVif();
