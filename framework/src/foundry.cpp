@@ -22,6 +22,26 @@ constexpr int16_t CRT_NTSC = 2;
 constexpr int16_t CRT_PAL = 3;
 constexpr int16_t CRT_FIELD = 0;
 
+// QWC and DIRECT's count are 16 bits (0 meaning 65536 for DIRECT, nothing for QWC).
+constexpr uint32_t MAX_PIECE_QWORDS = 65535;
+
+// Qwords a GIFtag and its data occupy (EE p.149): PACKED carries NREG x NLOOP qwords, REGLIST
+// NREG x NLOOP dwords rounded up to a qword, IMAGE NLOOP qwords. NREG 0 means 16.
+uint32_t gsPacketQwords(const Qword &tag)
+{
+    const uint32_t nloop = (uint32_t)(tag.lo & 0x7FFF);
+    const uint32_t flg = (uint32_t)(tag.lo >> 58) & 3;
+    uint32_t nreg = (uint32_t)(tag.lo >> 60) & 0xF;
+    if (nreg == 0)
+        nreg = 16;
+    switch (flg)
+    {
+    case 0: return 1 + nloop * nreg;
+    case 1: return 1 + (nloop * nreg + 1) / 2;
+    default: return 1 + nloop;
+    }
+}
+
 } // namespace
 
 Foundry::Foundry(VideoStandard standard)
@@ -60,6 +80,60 @@ void Foundry::sendGif(const Packet &packet)
     dma::wait(dma::Channel::gif);
     dma::sendNormal(dma::Channel::gif, packet.data(), packet.qwords());
     dma::wait(dma::Channel::gif);
+}
+
+void Foundry::sendGs(
+    const Qword *data,
+    uint32_t qwords,
+    Path path)
+{
+    PS2_ASSERT((reinterpret_cast<uintptr_t>(data) & 15) == 0 && qwords > 0);
+    FlushCache(0); // the data may sit in the data cache; the DMAC reads main memory
+
+    // On VIF1 the pieces become a chain of ref tags whose upper words carry [NOP][DIRECT n], as
+    // the Conductor sends its static packets; the last one is refe. Any two pieces in a row
+    // together exceed the limit, so this many tags always suffice.
+    PacketBuffer chain(path == Path::vif1 ? 2 * (qwords / MAX_PIECE_QWORDS) + 2 : 1);
+    Packet &tags = chain.packet();
+    uint32_t lastTag = 0;
+
+    uint32_t start = 0;
+    uint32_t end = 0;
+    while (start < qwords)
+    {
+        uint32_t count = 0;
+        while (end < qwords)
+        {
+            const uint32_t packet = gsPacketQwords(data[end]);
+            PS2_ASSERT(packet <= MAX_PIECE_QWORDS && end + packet <= qwords);
+            if (count + packet > MAX_PIECE_QWORDS)
+                break;
+            count += packet;
+            end += packet;
+        }
+        if (path == Path::gif)
+        {
+            dma::wait(dma::Channel::gif);
+            dma::sendNormal(dma::Channel::gif, data + start, count);
+            dma::wait(dma::Channel::gif);
+        }
+        else
+        {
+            lastTag = tags.reserveQwords(1);
+            tags.setQword(
+                lastTag, dma::tag(count, dma::Id::ref, mem::physical(data + start)),
+                dword(vif::nop(), vif::direct(count)));
+        }
+        start = end;
+    }
+    if (path == Path::vif1)
+    {
+        Qword &last = tags.data()[lastTag];
+        last.lo = dma::tag((uint32_t)(last.lo & 0xFFFF), dma::Id::refe, (uint32_t)(last.lo >> 32));
+        dma::wait(dma::Channel::vif1);
+        dma::sendChain(dma::Channel::vif1, tags.data(), true);
+        dma::wait(dma::Channel::vif1);
+    }
 }
 
 void Foundry::uploadVu1Program(

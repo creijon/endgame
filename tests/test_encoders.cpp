@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: AFL-3.0
 
 // Host-side checks of everything in the framework that does not need the hardware: register
-// encoders against ps2sdk's macros, Packet alignment rules, and the cube's projection maths.
+// encoders against ps2sdk's macros, Packet alignment rules, the .gst texture header, and the
+// cube's projection maths.
 
 #include "ps2/hw.h"
 #include "ps2/math.h"
 #include "ps2/packet.h"
+#include "ps2/texture.h"
 #include "ps2sdk_reference.h"
 
 #include <cmath>
@@ -85,6 +87,91 @@ void testGsEncoders()
 
     CHECK_EQ(gs::prmodecont(true), ref::prmodecont(1));
     CHECK_EQ(gs::finish(), 0);
+}
+
+void testTextureEncoders()
+{
+    // The TEX0 that tools/png2gs.py writes for uvmapping.png as PSMT4 at page 480, CLUT at 496.
+    CHECK_EQ(
+        gs::tex0(480 * 32, 8, gs::PSMT4, 9, 9, true, gs::Tfx::modulate, 496 * 32, gs::PSMCT32, false, 0, 1),
+        ref::tex0(480 * 32, 8, 0x14, 9, 9, 1, 0, 496 * 32, 0, 0, 0, 1));
+    CHECK_EQ(
+        gs::tex0(480 * 32, 8, gs::PSMT4, 9, 9, true, gs::Tfx::modulate, 496 * 32, gs::PSMCT32, false, 0, 1),
+        0x2007c00665423c00ull);
+    CHECK_EQ(
+        gs::tex0(~0u, ~0u, ~0u, ~0u, ~0u, true, gs::Tfx::highlight2, ~0u, ~0u, true, ~0u, ~0u),
+        ref::tex0(~0u, ~0u, ~0u, ~0u, ~0u, 1, 3, ~0u, ~0u, 1, ~0u, ~0u));
+
+    CHECK_EQ(gs::tex1(true, 0, gs::Filter::linear, 1, false, 0, 0), ref::tex1(1, 0, 1, 1, 0, 0, 0));
+    CHECK_EQ(gs::tex1(false, 6, gs::Filter::nearest, 5, true, 3, 0xFFF), ref::tex1(0, 6, 0, 5, 1, 3, 0xFFF));
+    CHECK_EQ(gs::tex1(true, ~0u, gs::Filter::linear, ~0u, true, ~0u, ~0u), ref::tex1(1, ~0u, 1, ~0u, 1, ~0u, ~0u));
+
+    CHECK_EQ(gs::clamp(gs::Wrap::clamp, gs::Wrap::clamp), ref::clamp(1, 1, 0, 0, 0, 0));
+    CHECK_EQ(
+        gs::clamp(gs::Wrap::regionRepeat, gs::Wrap::regionClamp, 0x3FF, 0x2AA, 0x155, 0x3FF),
+        ref::clamp(3, 2, 0x3FF, 0x2AA, 0x155, 0x3FF));
+
+    CHECK_EQ(gs::texa(0x80, true, 0x40), ref::texa(0x80, 1, 0x40));
+    CHECK_EQ(gs::texa(0xFF, false, 0xFF), ref::texa(0xFF, 0, 0xFF));
+
+    // BITBLTBUF for a host-to-local upload: the destination lives in the upper half.
+    CHECK_EQ(gs::bitbltbuf(0, 0, 0, 480 * 32, 8, gs::PSMT4), ref::bitbltbuf(0, 0, 0, 480 * 32, 8, 0x14));
+    CHECK_EQ(gs::bitbltbuf(0, 0, 0, 480 * 32, 8, gs::PSMT4), (uint64_t)(480 * 32) << 32 | 8ull << 48 | 0x14ull << 56);
+    CHECK_EQ(gs::bitbltbuf(~0u, ~0u, ~0u, ~0u, ~0u, ~0u), ref::bitbltbuf(~0u, ~0u, ~0u, ~0u, ~0u, ~0u));
+    CHECK_EQ(gs::trxpos(1, 2, 3, 4, 3), ref::trxpos(1, 2, 3, 4, 3));
+    CHECK_EQ(gs::trxpos(~0u, ~0u, ~0u, ~0u, ~0u), ref::trxpos(~0u, ~0u, ~0u, ~0u, ~0u));
+    CHECK_EQ(gs::trxreg(512, 512), ref::trxreg(512, 512));
+    CHECK_EQ(gs::trxreg(~0u, ~0u), ref::trxreg(~0u, ~0u));
+    CHECK_EQ(gs::trxdir(gs::TrxDir::hostToLocal), ref::trxdir(0));
+    CHECK_EQ(gs::trxdir(gs::TrxDir::localToLocal), 2);
+
+    const Qword st = gif::packedSt(0.5f, 0.25f, 2.0f);
+    CHECK_EQ(st.lo, ref::st(floatBits(0.5f), floatBits(0.25f)));
+    CHECK_EQ(st.hi, floatBits(2.0f));
+}
+
+// The .gst header as tools/png2gs.py packs it ("<4sHHHBBHHHHIQ"), read back through texture.h.
+void testGsTextureHeader()
+{
+    alignas(16) uint8_t file[32 + 16 * 2]{};
+    // clang-format off
+    const uint8_t header[32] = {
+        'G',  'S',  'T',  'X',                           // magic
+        1,    0,                                         // version
+        0x00, 0x02,                                      // width 512
+        0x00, 0x02,                                      // height 512
+        0x14,                                            // PSMT4
+        0x00,                                            // CLUT in PSMCT32
+        0x00, 0x3C,                                      // tbp 15360 (page 480)
+        0x08, 0x00,                                      // tbw 8
+        0x00, 0x3E,                                      // cbp 15872 (page 496)
+        0x20, 0x00,                                      // packet at 32
+        0x02, 0x00, 0x00, 0x00,                          // 2 qwords of packet
+        0x00, 0x3C, 0x42, 0x65, 0x06, 0xC0, 0x07, 0x20}; // TEX0 0x2007c00665423c00
+    // clang-format on
+    for (int i = 0; i < 32; ++i)
+        file[i] = header[i];
+    file[32] = 0x01; // a GIFtag with NLOOP 1, then one data qword
+    file[32 + 1] = 0x80;
+
+    const GsTexture texture(file);
+    CHECK_EQ(texture.width(), 512);
+    CHECK_EQ(texture.height(), 512);
+    CHECK_EQ(texture.psm(), gs::PSMT4);
+    CHECK(texture.hasClut());
+    CHECK_EQ(texture.header().tbp, 480 * 32);
+    CHECK_EQ(texture.header().tbw, 8);
+    CHECK_EQ(texture.header().cbp, 496 * 32);
+    CHECK_EQ(texture.tex0(), 0x2007c00665423c00ull);
+    CHECK_EQ(
+        texture.tex0(),
+        gs::tex0(480 * 32, 8, gs::PSMT4, 9, 9, true, gs::Tfx::modulate, 496 * 32, gs::PSMCT32, false, 0, 1));
+    CHECK_EQ(texture.packetQwords(), 2);
+    CHECK(texture.packet() == reinterpret_cast<const Qword *>(file + 32));
+    CHECK_EQ(texture.packet()[0].lo, 0x8001);
+    CHECK_EQ( // TFX, TCC and CLD replaced, the rest kept
+        texture.tex0(gs::Tfx::decal, false, 0),
+        gs::tex0(480 * 32, 8, gs::PSMT4, 9, 9, false, gs::Tfx::decal, 496 * 32, gs::PSMCT32, false, 0, 0));
 }
 
 void testPrivilegedEncoders()
@@ -288,6 +375,8 @@ namespace endgame {
 int main()
 {
     testGsEncoders();
+    testTextureEncoders();
+    testGsTextureHeader();
     testPrivilegedEncoders();
     testGif();
     testVif();

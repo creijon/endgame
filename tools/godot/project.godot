@@ -1,0 +1,27 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[application]
+
+config/name="endgame tools"
+config/description="Asset conditioning for endgame: Godot is the editor, the C# plugin in addons/endgame exports PS2 memory-ready files."
+config/features=PackedStringArray("4.6", "C#")
+
+[dotnet]
+
+project/assembly_name="endgame_tools"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/endgame/plugin.cfg")
+
+[endgame]
+
+export/output_directory="../../../build/endgame/assets"

@@ -1,9 +1,12 @@
-# Host tests: the encoders against ps2sdk's macros, the Packet alignment rules and the cube
-# projection, then the texture tool (tools/png2gs.py, needs python3 with Pillow). Needs only the
-# host compiler and the ps2sdk headers otherwise. The ee target builds the
-# EE-side math check, ee_math.elf, which needs the toolchain on PATH (the top-level Makefile's
-# test-ee target does that) and runs on PCSX2 or a console.
+# Host tests: the encoders against ps2sdk's macros, the Packet alignment rules, the cube
+# projection and the .gst header, then the texture tool (tools/png2gs.py, needs python3 with
+# Pillow), then the Godot texture exporter against that tool (needs the Godot 4 mono binary, see
+# tools/godot/godot.mk, and is skipped without it). Needs only the host compiler and the ps2sdk
+# headers otherwise. The ee target builds the EE-side math check, ee_math.elf, which needs the
+# toolchain on PATH (the top-level Makefile's test-ee target does that) and runs on PCSX2 or a
+# console.
 
+include ../tools/godot/godot.mk
 PS2SDK ?= /usr/local/ps2dev/ps2sdk
 CXX ?= g++
 PYTHON ?= python3
@@ -25,6 +28,16 @@ all: run
 run: $(BUILD)/test_encoders
 	$(BUILD)/test_encoders
 	$(PYTHON) test_png2gs.py
+	$(MAKE) test-godot
+
+# The Godot exporter's output against png2gs.py's, through the same CLI the build uses.
+test-godot:
+ifneq ($(wildcard $(GODOT)),)
+	$(MAKE) -C ../tools/godot dll
+	$(PYTHON) test_godot_export.py
+else
+	@echo "tests: no Godot 4 mono binary found (GODOT), skipping test_godot_export.py"
+endif
 
 $(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o
 	$(CXX) -o $@ $^
@@ -48,4 +61,4 @@ clean:
 
 -include $(BUILD)/test_encoders.d
 
-.PHONY: all run ee clean
+.PHONY: all run test-godot ee clean

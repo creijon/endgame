@@ -20,7 +20,7 @@ The plan is to develop the engine as I did with Spock, by making more and more c
 | ----------------- | ------------------------------------------------------------ | ------------------------------------------------------------ | ------ |
 | s01_cube          | A spinning gouraud-shaded cube.                              | Use of framework, PATH3 (EE) and PATH1 (VU1) rendering, basic VU0 math, efficent arrangement of vertex data, VU1 coding in VCL and directly in vsm. | Done   |
 | s02_clipping      | A large checkerboard plane made up of separate quads.  Camera moves over it. | Clipping of geometry on the VU1, controller input.           |        |
-| s03_textured_cube | A spinning textured cube.                                    | Pre-processing a PNG file into memory-ready format.  Uploading textures to GS over PATH2 and PATH3. |        |
+| s03_textured_cube | A spinning textured cube.                                    | Pre-processing a PNG file into memory-ready format.  Uploading textures to GS over PATH2 and PATH3. | Done   |
 | s04_bunny         | The Stanford bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. |        |
 
 
@@ -48,7 +48,14 @@ That installs everything this project uses:
 - `openvcl` for compiling VU1 code (0.4.0)
 - `ps2sdk` for its headers, start-up code and kernel library.
 
-The texture tool and its tests also need Python 3 with Pillow (`sudo apt -y install python3-pil`).
+Assets are conditioned by a Godot project (see Assets below), so the build also needs:
+
+- the Godot 4.6 .NET editor (the "mono" build; 4.6.2 here, unpacked under `~/Applications`), which the build runs headlessly
+- the .NET SDK, 8 or newer (`sudo apt -y install dotnet-sdk-9.0`), which builds the project's C# plugin.
+
+The Makefiles look for `~/Applications/Godot_v4*mono*/Godot_v4*mono*.x86_64`, then `godot` on `PATH`; anything else is `make GODOT=/path/to/the/binary`.
+
+The reference texture tool and the tests need Python 3 with Pillow (`sudo apt -y install python3-pil`).
 
 Doesn't use:
 
@@ -63,31 +70,46 @@ The Makefiles put the toolchain on `PATH` themselves, so no exports are needed i
 make
 ```
 
-builds the framework library `libps2fw.a` and then the samples. The build is out of tree, in `../build/endgame/{framework,samples,tests}` next to the checkout; `make BUILD_ROOT=/some/dir` puts it elsewhere. The sample ELFs land in `../build/endgame/samples/`:
+builds the framework library `libps2fw.a`, exports the assets from the Godot project (`make assets` does that step alone) and then builds the samples. The build is out of tree, in `../build/endgame/{framework,assets,samples,tests}` next to the checkout; `make BUILD_ROOT=/some/dir` puts it elsewhere. The sample ELFs land in `../build/endgame/samples/`:
 
 | ELF                  | Built from                                                   |
 | -------------------- | ------------------------------------------------------------ |
 | s01_cube.elf         | `samples/src/s01_cube.cpp` with the EE transforming, PATH3   |
 | s01_cube_vu1.elf     | the same file with VU1 transforming, running `samples/src/s01_cube_vu1.vcl` (openvcl schedules it into a vsm in the build directory, dvp-as assembles that) |
 | s01_cube_vu1_hand.elf | the same again, running the hand-scheduled `samples/src/s01_cube_vu1_hand.vsm` |
+| s03_textured_cube.elf | `samples/src/s03_textured_cube.cpp` with the EE transforming, PATH3; the texture is uploaded over PATH3 |
+| s03_textured_cube_vu1.elf | the same file with VU1 transforming, running `samples/src/s03_textured_cube_vu1.vcl`; the texture is uploaded over PATH2 |
 
 `make CUBE_MAX_FRAMES=600` builds samples that stop after 600 frames, for emulator runs that end by themselves. `make clean` removes the build directory.
 
 ### Assets
 
-Textures are pre-processed by `tools/png2gs.py` into `.gst` files in `../build/endgame/samples/assets/`: a small header and a GS packet that uploads the texture, and its CLUT if it has one, to the pages chosen when the file is made, so the EE can send it as it is over PATH3 or PATH2. It writes PSMCT32, PSMCT24, PSMCT16, PSMT8 and PSMT4, reducing colours for the last two, and can read a file back:
+Assets are conditioned in Godot: `tools/godot/` is a Godot 4.6 .NET project whose C# plugin, `addons/endgame`, turns what is in the project into the memory-ready files the samples embed. Source assets live in the project (`tools/godot/assets/`), so open that folder in the Godot editor to work on them.
+
+Textures come first. A PNG gets a `GsTextureExport` resource beside it (`assets/textures/uvmapping.tres` for `uvmapping.png`), which holds what the inspector shows: the source file, the GS storage mode (PSMCT32, PSMCT24, PSMCT16, PSMT8 or PSMT4), the GS page the texture goes to, the CLUT's page, how many colours to keep and how to reduce them (median cut, or `Popular`, which keeps the most frequent colours exactly and suits flat art), and dithering. The export writes one `.gst` file per resource, named after it: a small header and a GS packet that uploads the texture, and its CLUT if it has one, to the pages chosen, so the EE can send it as it is over PATH3 or PATH2.
+
+The export runs two ways, with the same code:
+
+- in the editor, **Project > Tools > Export PS2 assets**, which writes to the directory named by the `endgame/export/output_directory` project setting (`../build/endgame/assets` by default)
+- headlessly, which is what `make assets` does after building the plugin with `dotnet build`:
 
 ```bash
-tools/png2gs.py encode samples/assets/textures/uvmapping.png -o uvmapping.gst --psm t4 --quantize popular --page 480
-tools/png2gs.py dump uvmapping.gst
-tools/png2gs.py decode uvmapping.gst -o check.png
+godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export --out ../build/endgame/assets
+godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode in.png -o out.gst --psm t4 --page 480 --quantize popular
 ```
 
-The flags each texture is built with are variables in `samples/Makefile` (`UVMAPPING_FLAGS`); the docstring at the top of the tool describes the file format.
+`tools/png2gs.py` is the reference for the `.gst` format (its docstring describes the file) and the tool for looking inside one. Its `encode` takes the same flags as the line above; for direct-colour textures, and for indexed ones whose colours already fit the CLUT, the two write the same bytes.
+
+```bash
+tools/png2gs.py dump ../build/endgame/assets/uvmapping.gst
+tools/png2gs.py decode ../build/endgame/assets/uvmapping.gst -o check.png
+```
+
+On the PS2 side `framework/include/ps2/texture.h` reads the header, and `samples/src/s03_assets.S` shows how a sample embeds a file.
 
 ### Tests
 
-`make test` builds and runs the host tests in `tests/` with the host `g++` (C++20). They need the ps2sdk headers from the toolchain and nothing else, and check the register encoders against ps2sdk's own macros, the packet alignment rules and the cube's projection. It then runs `tests/test_png2gs.py`, which checks the texture tool's packets, texel packing and CLUT order against the GS manual and reads every format back. `make test-ee` builds `tests/ee_math.elf`, which compares the VU0 matrix code with the scalar version on an emulator or a console.
+`make test` builds and runs the host tests in `tests/` with the host `g++` (C++20). They need the ps2sdk headers from the toolchain and nothing else, and check the register encoders against ps2sdk's own macros, the packet alignment rules, the `.gst` header and the cube's projection. It then runs `tests/test_png2gs.py`, which checks the texture tool's packets, texel packing and CLUT order against the GS manual and reads every format back, and `tests/test_godot_export.py`, which puts the same images through the Godot exporter and compares the files with the Python tool's (skipped with a message when no Godot is found). `make test-ee` builds `tests/ee_math.elf`, which compares the VU0 matrix code with the scalar version on an emulator or a console.
 
 ### Running
 
@@ -108,6 +130,7 @@ openvcl reports the scheduled cost of any vsm, which is how the cycle counts in 
 ```bash
 openvcl --cost --cost-loop groupLoop=9 ../build/endgame/samples/s01_cube_vu1_prog.vsm
 openvcl --cost --cost-loop group_loop=8 samples/src/s01_cube_vu1_hand.vsm
+openvcl --cost --cost-loop groupLoop=9 ../build/endgame/samples/s03_textured_cube_vu1_prog.vsm
 ```
 
 ### Formatting

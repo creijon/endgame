@@ -129,8 +129,9 @@ def ad(reg, value):
 
 
 def bitbltbuf(dbp, dbw, dpsm):
-    # Source fields stay 0: the host is the source.
-    return (dbp & 0x3FFF) | (dbw & 0x3F) << 48 | (dpsm & 0x3F) << 56
+    # DBP[45:32], DBW[53:48], DPSM[61:56] (GS p.133). The source fields in the low half stay 0:
+    # the host is the source.
+    return (dbp & 0x3FFF) << 32 | (dbw & 0x3F) << 48 | (dpsm & 0x3F) << 56
 
 
 def trxreg(width, height):

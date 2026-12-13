@@ -120,6 +120,9 @@ constexpr uint32_t PSMCT32 = 0x00;
 constexpr uint32_t PSMCT24 = 0x01;
 constexpr uint32_t PSMCT16 = 0x02;
 constexpr uint32_t PSMCT16S = 0x0A;
+// Texture-only storage modes (TEX0.PSM, BITBLTBUF.DPSM): CLUT indices, 8 and 4 bits a texel.
+constexpr uint32_t PSMT8 = 0x13;
+constexpr uint32_t PSMT4 = 0x14;
 constexpr uint32_t PSMZ32 = 0x0;
 constexpr uint32_t PSMZ24 = 0x1;
 constexpr uint32_t PSMZ16 = 0x2;
@@ -235,6 +238,138 @@ constexpr uint64_t xyz(
 {
     return (uint64_t)(x & 0xFFFF) | (uint64_t)(y & 0xFFFF) << 16 | (uint64_t)z << 32;
 }
+
+// Texture function (TEX0.TFX, GS p.59): how the texel and the fragment colour combine.
+enum class Tfx : uint32_t
+{
+    modulate = 0,
+    decal = 1,
+    highlight = 2,
+    highlight2 = 3
+};
+// TEX1.MMAG, and the first two TEX1.MMIN values; MMIN 2..5 pick mipmap filters (GS p.127).
+enum class Filter : uint32_t
+{
+    nearest = 0,
+    linear = 1
+};
+// CLAMP.WMS/WMT (GS p.52-54).
+enum class Wrap : uint32_t
+{
+    repeat = 0,
+    clamp = 1,
+    regionClamp = 2,
+    regionRepeat = 3
+};
+// TRXDIR.XDIR (GS p.75): writing TRXDIR starts the transfer.
+enum class TrxDir : uint32_t
+{
+    hostToLocal = 0,
+    localToHost = 1,
+    localToLocal = 2,
+    off = 3
+};
+
+// TEX0: TBP0[13:0] in 64-word blocks, TBW[19:14] in 64-texel units, PSM[25:20], TW[29:26] and
+// TH[33:30] as log2 sizes, TCC[34] (1 = the texel's alpha is used), TFX[36:35], CBP[50:37],
+// CPSM[54:51], CSM[55], CSA[60:56], CLD[63:61] (1 = load the CLUT from CBP).
+constexpr uint64_t tex0(
+    uint32_t tbp,
+    uint32_t tbw,
+    uint32_t psm,
+    uint32_t tw,
+    uint32_t th,
+    bool tcc,
+    Tfx tfx,
+    uint32_t cbp,
+    uint32_t cpsm,
+    bool csm,
+    uint32_t csa,
+    uint32_t cld)
+{
+    return (uint64_t)(tbp & 0x3FFF) | (uint64_t)(tbw & 0x3F) << 14 | (uint64_t)(psm & 0x3F) << 20 |
+           (uint64_t)(tw & 0xF) << 26 | (uint64_t)(th & 0xF) << 30 | (uint64_t)tcc << 34 | (uint64_t)tfx << 35 |
+           (uint64_t)(cbp & 0x3FFF) << 37 | (uint64_t)(cpsm & 0xF) << 51 | (uint64_t)csm << 55 |
+           (uint64_t)(csa & 0x1F) << 56 | (uint64_t)(cld & 7) << 61;
+}
+
+// TEX1: LCM[0] (1 = the LOD is K alone), MXL[4:2] highest mipmap level, MMAG[5], MMIN[8:6],
+// MTBA[9] (1 = mipmap base pointers computed by the GS), L[20:19], K[43:32] as 1:7:4 fixed point.
+constexpr uint64_t tex1(
+    bool lcm,
+    uint32_t mxl,
+    Filter mmag,
+    uint32_t mmin,
+    bool mtba,
+    uint32_t l,
+    uint32_t k)
+{
+    return (uint64_t)lcm | (uint64_t)(mxl & 7) << 2 | (uint64_t)mmag << 5 | (uint64_t)(mmin & 7) << 6 |
+           (uint64_t)mtba << 9 | (uint64_t)(l & 3) << 19 | (uint64_t)(k & 0xFFF) << 32;
+}
+
+// CLAMP: WMS[1:0], WMT[3:2], MINU[13:4], MAXU[23:14], MINV[33:24], MAXV[43:34]; the limits only
+// matter to the region modes.
+constexpr uint64_t clamp(
+    Wrap wms,
+    Wrap wmt,
+    uint32_t minu = 0,
+    uint32_t maxu = 0,
+    uint32_t minv = 0,
+    uint32_t maxv = 0)
+{
+    return (uint64_t)wms | (uint64_t)wmt << 2 | (uint64_t)(minu & 0x3FF) << 4 | (uint64_t)(maxu & 0x3FF) << 14 |
+           (uint64_t)(minv & 0x3FF) << 24 | (uint64_t)(maxv & 0x3FF) << 34;
+}
+
+// TEXA: TA0[7:0], AEM[15], TA1[39:32]: the alpha given to 24-bit texels (TA0) and to 16-bit ones
+// by their A bit (0 = TA0, 1 = TA1); AEM makes black 16- and 24-bit texels transparent.
+constexpr uint64_t texa(
+    uint8_t ta0,
+    bool aem,
+    uint8_t ta1)
+{
+    return (uint64_t)ta0 | (uint64_t)aem << 15 | (uint64_t)ta1 << 32;
+}
+
+// BITBLTBUF: SBP[13:0], SBW[21:16], SPSM[29:24] for the source and DBP[45:32], DBW[53:48],
+// DPSM[61:56] for the destination; base pointers in 64-word blocks, widths in 64-pixel units.
+// A host-to-local transfer sets the destination half only.
+constexpr uint64_t bitbltbuf(
+    uint32_t sbp,
+    uint32_t sbw,
+    uint32_t spsm,
+    uint32_t dbp,
+    uint32_t dbw,
+    uint32_t dpsm)
+{
+    return (uint64_t)(sbp & 0x3FFF) | (uint64_t)(sbw & 0x3F) << 16 | (uint64_t)(spsm & 0x3F) << 24 |
+           (uint64_t)(dbp & 0x3FFF) << 32 | (uint64_t)(dbw & 0x3F) << 48 | (uint64_t)(dpsm & 0x3F) << 56;
+}
+
+// TRXPOS: SSAX[10:0], SSAY[26:16], DSAX[42:32], DSAY[58:48] top-left pixels, DIR[60:59] pixel order
+// (local-to-local only).
+constexpr uint64_t trxpos(
+    uint32_t ssax,
+    uint32_t ssay,
+    uint32_t dsax,
+    uint32_t dsay,
+    uint32_t dir = 0)
+{
+    return (uint64_t)(ssax & 0x7FF) | (uint64_t)(ssay & 0x7FF) << 16 | (uint64_t)(dsax & 0x7FF) << 32 |
+           (uint64_t)(dsay & 0x7FF) << 48 | (uint64_t)(dir & 3) << 59;
+}
+
+// TRXREG: RRW[11:0], RRH[43:32], the rectangle in pixels.
+constexpr uint64_t trxreg(
+    uint32_t width,
+    uint32_t height)
+{
+    return (uint64_t)(width & 0xFFF) | (uint64_t)(height & 0xFFF) << 32;
+}
+
+constexpr uint64_t trxdir(TrxDir dir) { return (uint64_t)dir; }
+constexpr uint64_t texflush() { return 0; } // any value
 
 // 1 = attributes from PRIM, 0 = from PRMODE
 constexpr uint64_t prmodecont(bool primRegister) { return primRegister ? 1 : 0; }
@@ -419,6 +554,17 @@ constexpr Qword packedRgbaq(
     uint8_t a)
 {
     return qword(r, g, b, a);
+}
+
+// PACKED ST: S[31:0], T[63:32], Q[95:64] as floats. Q lands in the GIF's internal register and is
+// written with the RGBAQ that follows, so a textured vertex is ST, RGBAQ, XYZ2 in that order. For
+// perspective-correct texturing send s/w, t/w and 1/w (GS p.60).
+constexpr Qword packedSt(
+    float s,
+    float t,
+    float q)
+{
+    return qword(floatBits(s), floatBits(t), floatBits(q), 0);
 }
 
 // PACKED XYZ2: X[15:0], Y[47:32], Z[95:64], ADC[111]. ADC=1 sends the vertex to XYZ3 (no drawing kick).

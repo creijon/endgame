@@ -1,1 +1,4 @@
-# Build output is out of tree (../build/endgame); nothing to ignore here yet.
+# Build output is out of tree (../build/endgame). Ignored here is what the tools leave beside
+# their sources: Python's cache and Godot's own cache and C# build directory.
+__pycache__/
+tools/godot/.godot/

@@ -1,7 +1,8 @@
-# Top level: puts the ps2dev toolchain on PATH, builds the framework, then the samples. The host
-# tests need only the host compiler.
+# Top level: puts the ps2dev toolchain on PATH, builds the framework, exports the assets from the
+# Godot project, then builds the samples. The host tests need only the host compiler (and Godot,
+# for the exporter's test, which is skipped without it).
 #
-# Build output lives out of tree, beside the checkout: ../build/endgame/{framework,samples,tests}.
+# Build output lives out of tree, beside the checkout: ../build/endgame/{framework,assets,samples,tests}.
 # Override with BUILD_ROOT=<dir>; the sub-makefiles pick it up from the environment.
 
 PS2DEV ?= /usr/local/ps2dev
@@ -13,12 +14,19 @@ export PATH := $(PS2DEV)/bin:$(PS2DEV)/ee/bin:$(PS2DEV)/dvp/bin:$(PS2SDK)/bin:$(
 BUILD_ROOT ?= $(abspath $(CURDIR)/../build/endgame)
 export BUILD_ROOT
 
-all: framework samples
+# The Godot 4 mono binary for the asset export (GODOT); see tools/godot/godot.mk.
+include tools/godot/godot.mk
+
+all: framework assets samples
 
 framework:
 	$(MAKE) -C framework
 
-samples: framework
+# The Godot project's export: builds the C# plugin and writes the .gst files to $(BUILD_ROOT)/assets.
+assets:
+	$(MAKE) -C tools/godot
+
+samples: framework assets
 	$(MAKE) -C samples
 
 test:
@@ -31,4 +39,4 @@ test-ee:
 clean:
 	rm -rf $(BUILD_ROOT)
 
-.PHONY: all framework samples test test-ee clean
+.PHONY: all framework assets samples test test-ee clean

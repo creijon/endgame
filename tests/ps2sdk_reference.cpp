@@ -83,6 +83,82 @@ uint64_t xyz(
     return GS_SET_XYZ(x, y, z);
 }
 uint64_t prmodecont(uint32_t ctrl) { return GS_SET_PRMODECONT(ctrl); }
+uint64_t tex0(
+    uint32_t tbp,
+    uint32_t tbw,
+    uint32_t psm,
+    uint32_t tw,
+    uint32_t th,
+    uint32_t tcc,
+    uint32_t tfx,
+    uint32_t cbp,
+    uint32_t cpsm,
+    uint32_t csm,
+    uint32_t csa,
+    uint32_t cld)
+{
+    return GS_SET_TEX0(tbp, tbw, psm, tw, th, tcc, tfx, cbp, cpsm, csm, csa, cld);
+}
+uint64_t tex1(
+    uint32_t lcm,
+    uint32_t mxl,
+    uint32_t mmag,
+    uint32_t mmin,
+    uint32_t mtba,
+    uint32_t l,
+    uint32_t k)
+{
+    return GS_SET_TEX1(lcm, mxl, mmag, mmin, mtba, l, k);
+}
+uint64_t clamp(
+    uint32_t wms,
+    uint32_t wmt,
+    uint32_t minu,
+    uint32_t maxu,
+    uint32_t minv,
+    uint32_t maxv)
+{
+    return GS_SET_CLAMP(wms, wmt, minu, maxu, minv, maxv);
+}
+uint64_t texa(
+    uint32_t ta0,
+    uint32_t aem,
+    uint32_t ta1)
+{
+    return GS_SET_TEXA(ta0, aem, ta1);
+}
+uint64_t bitbltbuf(
+    uint32_t sbp,
+    uint32_t sbw,
+    uint32_t spsm,
+    uint32_t dbp,
+    uint32_t dbw,
+    uint32_t dpsm)
+{
+    return GS_SET_BITBLTBUF(sbp, sbw, spsm, dbp, dbw, dpsm);
+}
+uint64_t trxpos(
+    uint32_t ssax,
+    uint32_t ssay,
+    uint32_t dsax,
+    uint32_t dsay,
+    uint32_t dir)
+{
+    return GS_SET_TRXPOS(ssax, ssay, dsax, dsay, dir);
+}
+uint64_t trxreg(
+    uint32_t width,
+    uint32_t height)
+{
+    return GS_SET_TRXREG(width, height);
+}
+uint64_t trxdir(uint32_t dir) { return GS_SET_TRXDIR(dir); }
+uint64_t st(
+    uint32_t sBits,
+    uint32_t tBits)
+{
+    return GS_SET_ST(sBits, tBits);
+}
 uint64_t pmode(
     uint32_t en1,
     uint32_t en2,

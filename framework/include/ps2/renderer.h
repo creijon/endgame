@@ -12,24 +12,15 @@
 
 namespace endgame {
 
-// Which road into the GS a renderer's frame packets take. It decides which DMA channel the
-// Conductor builds the frame chain on and what the renderer writes into its packet:
-//   gif:  the packet is GS data (GIFtags) sent on channel 2, PATH3
-//   vif1: the packet is VIF data (UNPACK, MSCALF, ...) sent on channel 1; the GS reaches the
-//         screen through DIRECT (PATH2) for the static packets and XGKICK (PATH1) from VU1
-enum class Path
-{
-    gif,
-    vif1
-};
-
 struct ClearColor
 {
     uint8_t r, g, b;
 };
 
 // The scene lifespan: the static packets, VU1 programs and resident data for one scene. The base
-// class owns the clear, which stands in for Spock's render pass with its clear values.
+// class owns the clear, which stands in for Spock's render pass with its clear values. Its Path
+// (foundry.h) decides which DMA channel the Conductor builds the frame chain on and what the
+// renderer writes into its packet: GS data for gif, VIF data for vif1.
 class Renderer
 {
 public:

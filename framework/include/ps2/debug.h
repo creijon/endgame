@@ -14,9 +14,9 @@ namespace endgame {
 
 } // namespace endgame
 
-#define PS2_ASSERT(cond)                              \
-    do                                                \
-    {                                                 \
-        if (!(cond))                                  \
+#define PS2_ASSERT(cond)                                \
+    do                                                  \
+    {                                                   \
+        if (!(cond))                                    \
             ::endgame::fail(__FILE__, __LINE__, #cond); \
     } while (0)

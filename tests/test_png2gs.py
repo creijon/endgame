@@ -14,7 +14,7 @@ import unittest
 from PIL import Image
 
 TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "png2gs.py")
-UVMAPPING = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "samples", "assets", "textures", "uvmapping.png")
+UVMAPPING = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "godot", "assets", "textures", "uvmapping.png")
 
 spec = importlib.util.spec_from_file_location("png2gs", TOOL)
 png2gs = importlib.util.module_from_spec(spec)
@@ -92,7 +92,8 @@ class HeaderAndPacket(unittest.TestCase):
         self.assertEqual(setup[4] & 0xF, 0xE)
         self.assertEqual([reg for reg, _ in setup[5]], [0x50, 0x51, 0x52, 0x53])
         bltbuf = dict(setup[5])[0x50]
-        self.assertEqual(bltbuf, 10 * 32 | 1 << 48 | 0x02 << 56)
+        # BITBLTBUF: SBP[13:0], SBW[21:16], SPSM[29:24] stay 0 for host to local; DBP[45:32], DBW[53:48], DPSM[61:56] (GS p.133)
+        self.assertEqual(bltbuf, 10 * 32 << 32 | 1 << 48 | 0x02 << 56)
         self.assertEqual(dict(setup[5])[0x51], 0)
         self.assertEqual(dict(setup[5])[0x52], 64 | 32 << 32)
         self.assertEqual(dict(setup[5])[0x53], 0)
@@ -107,7 +108,7 @@ class HeaderAndPacket(unittest.TestCase):
         setup, image, clut_setup, clut_image, flush = packet
         self.assertEqual(image[0], 128 * 16 // 2 // 16)
         clut_regs = dict(clut_setup[5])
-        self.assertEqual(clut_regs[0x50], 1 * 32 | 1 << 48 | 0x00 << 56, "CLUT at page 1, dbw 1, PSMCT32")
+        self.assertEqual(clut_regs[0x50], 1 * 32 << 32 | 1 << 48 | 0x00 << 56, "CLUT at page 1, dbw 1, PSMCT32")
         self.assertEqual(clut_regs[0x52], 8 | 2 << 32, "16 entries as an 8x2 image")
         self.assertEqual(clut_image[:3], (4, 0, 2))
         self.assertEqual(flush[1], 1)

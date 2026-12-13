@@ -1,18 +1,17 @@
 # Builds the sample ELFs against the framework's libps2fw.a. Run from the top-level Makefile,
-# which builds the framework first and puts the toolchain on PATH.
+# which builds the framework and exports the assets first and puts the toolchain on PATH.
 
 PS2SDK ?= /usr/local/ps2dev/ps2sdk
 EE_PREFIX ?= mips64r5900el-ps2-elf-
 EE_CXX := $(EE_PREFIX)g++
 EE_DVP ?= dvp-as
 EE_VCL ?= openvcl
-PYTHON ?= python3
-PNG2GS := ../tools/png2gs.py
 
 # Out-of-tree output: ../build/endgame/samples beside the checkout, or under BUILD_ROOT if set. The
-# framework's library is found under the same root.
+# framework's library and the exported assets are found under the same root.
 BUILD_ROOT ?= $(abspath $(CURDIR)/../../build/endgame)
 BUILD := $(BUILD_ROOT)/samples
+ASSETS := $(BUILD_ROOT)/assets
 FRAMEWORK := ../framework
 FRAMEWORK_BUILD := $(BUILD_ROOT)/framework
 LIB := $(FRAMEWORK_BUILD)/libps2fw.a
@@ -26,19 +25,18 @@ EE_LIBS := -L$(FRAMEWORK_BUILD) -lps2fw $(EE_LIBS)
 # Pass a frame limit for emulator runs: make CUBE_MAX_FRAMES=600
 CUBE_MAX_FRAMES ?= 0
 
-ELFS := $(BUILD)/s01_cube.elf $(BUILD)/s01_cube_vu1.elf $(BUILD)/s01_cube_vu1_hand.elf
+ELFS := $(BUILD)/s01_cube.elf $(BUILD)/s01_cube_vu1.elf $(BUILD)/s01_cube_vu1_hand.elf \
+	$(BUILD)/s03_textured_cube.elf $(BUILD)/s03_textured_cube_vu1.elf
 
-# Textures are pre-processed by tools/png2gs.py into .gst files: a header and a GS packet that
-# uploads the texture to the pages given here. The presenter's two 640x512 PSMCT32 frame buffers
-# and the PSMZ32 Z buffer end at page 480, which leaves 32 pages (256 KB).
-UVMAPPING_FLAGS ?= --psm t4 --quantize popular --page 480
-TEXTURES := $(BUILD)/assets/uvmapping.gst
+# Textures are .gst files from the Godot project's export (make assets at the top level, or make
+# -C ../tools/godot): a header and a GS packet that uploads the texture to the pages chosen in the
+# texture's .tres. s03_assets.S embeds them in the ELF as they are.
+UVMAPPING_GST := $(ASSETS)/uvmapping.gst
 
-all: $(ELFS) $(TEXTURES)
+all: $(ELFS)
 
-$(BUILD)/assets/uvmapping.gst: assets/textures/uvmapping.png $(PNG2GS)
-	@mkdir -p $(dir $@)
-	$(PYTHON) $(PNG2GS) encode $< -o $@ $(UVMAPPING_FLAGS)
+$(ASSETS)/%.gst:
+	$(MAKE) -C ../tools/godot
 
 $(BUILD)/s01_cube.o: src/s01_cube.cpp
 	@mkdir -p $(dir $@)
@@ -75,11 +73,31 @@ $(BUILD)/s01_cube_vu1.elf: $(BUILD)/s01_cube_vu1.o $(BUILD)/s01_cube_vu1_prog.o 
 $(BUILD)/s01_cube_vu1_hand.elf: $(BUILD)/s01_cube_vu1_hand.o $(BUILD)/s01_cube_vu1_hand_prog.o $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s01_cube_vu1_hand.o $(BUILD)/s01_cube_vu1_hand_prog.o $(EE_LIBS)
 
+# s03: the textured cube, EE (PATH3) and VU1 (PATH1) builds, with the texture embedded.
+$(BUILD)/s03_textured_cube.o: src/s03_textured_cube.cpp
+	@mkdir -p $(dir $@)
+	$(EE_CXX) $(EE_CXXFLAGS) -DCUBE_VU1=0 -DCUBE_MAX_FRAMES=$(CUBE_MAX_FRAMES) -MMD -MP -c $< -o $@
+
+$(BUILD)/s03_textured_cube_vu1.o: src/s03_textured_cube.cpp
+	@mkdir -p $(dir $@)
+	$(EE_CXX) $(EE_CXXFLAGS) -DCUBE_VU1=1 -DCUBE_MAX_FRAMES=$(CUBE_MAX_FRAMES) -MMD -MP -c $< -o $@
+
+$(BUILD)/s03_assets.o: src/s03_assets.S $(UVMAPPING_GST)
+	@mkdir -p $(dir $@)
+	$(EE_CXX) -DUVMAPPING_GST=$(UVMAPPING_GST) -c $< -o $@
+
+$(BUILD)/s03_textured_cube.elf: $(BUILD)/s03_textured_cube.o $(BUILD)/s03_assets.o $(LIB)
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s03_textured_cube.o $(BUILD)/s03_assets.o $(EE_LIBS)
+
+$(BUILD)/s03_textured_cube_vu1.elf: $(BUILD)/s03_textured_cube_vu1.o $(BUILD)/s03_textured_cube_vu1_prog.o $(BUILD)/s03_assets.o $(LIB)
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s03_textured_cube_vu1.o $(BUILD)/s03_textured_cube_vu1_prog.o $(BUILD)/s03_assets.o $(EE_LIBS)
+
 clean:
 	rm -rf $(BUILD)
 
--include $(BUILD)/s01_cube.d $(BUILD)/s01_cube_vu1.d $(BUILD)/s01_cube_vu1_hand.d
+-include $(BUILD)/s01_cube.d $(BUILD)/s01_cube_vu1.d $(BUILD)/s01_cube_vu1_hand.d \
+	$(BUILD)/s03_textured_cube.d $(BUILD)/s03_textured_cube_vu1.d
 
-.SECONDARY: $(BUILD)/s01_cube_vu1_prog.vsm
+.SECONDARY: $(BUILD)/s01_cube_vu1_prog.vsm $(BUILD)/s03_textured_cube_vu1_prog.vsm
 
 .PHONY: all clean
