@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="VuMeshExport" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://addons/endgame/VuMeshExport.cs" id="1_vumesh"]
+[ext_resource type="ArrayMesh" uid="uid://bnsd54q2kk3gg" path="res://assets/models/stanford-bunny.obj" id="2_bunny"]
+
+[resource]
+script = ExtResource("1_vumesh")
+Mesh = ExtResource("2_bunny")
+Normal = true
+PacketVertices = 128

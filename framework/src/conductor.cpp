@@ -22,6 +22,16 @@ namespace endgame {
 // VIF1 channel the tags are sent too (TTE=1) and their upper 64 bits carry [NOP][DIRECT n], so
 // the VIF forwards each static GS packet to the GS over PATH2, in order with the renderer's VIF
 // content between them.
+//
+// A renderer that draws a chain of its own, a mesh's, cuts the content there with
+// FrameState::call(): the content tag becomes a call to that chain with the content so far as its
+// data, and a new cnt for what the renderer writes next follows it, which is where the chain's
+// ret comes back to. However often that happens, the last piece is the one closed here.
+//
+//   qword 2      call m -> the chain                      m qwords of content, then the chain
+//   qword 3..    the content before the call
+//   qword 3+m    cnt n                                    n qwords of content after it, n may be 0
+//   ...          refe  -> presenter.finishPacket()
 
 Conductor::Conductor(
     Foundry &foundry,

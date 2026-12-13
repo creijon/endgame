@@ -1,17 +1,23 @@
 # endgame
 
-Playstation 2 Development Environment, based on Spock
+__Playstation 2 Development Environment__
+
+Based on Spock: https://github.com/creijon/spock
+
+Uses Godot as an editor and toolchain, hence the name "endgame" - another famous Beckett play.
+
+![](docs/images/t004_bunny.png)
+
 
 ## Initial Development
 
 My initial idea was to point Claude at the official PS2 technical manuals that I remember from my time writing PS2 games.  There is a copy of them in /docs/manuals.
 
-I instructed it to do a deep analysis of this and map the hardware to the timespan-centric design that I developed for Spock here: https://github.com/creijon/spock
+I instructed it to do a deep analysis of this and map the hardware to the timespan-centric from Spock.
 
 It did a good job and the code architecutre is an ideal match for the PS2.  I had a suspicion it might be, since while I was designing Spock I kept on being reminded of the PS2 with its multiple DMA paths and VU processors in an efficient and easily understandable way.
 
 The plan is to develop the engine as I did with Spock, by making more and more complicated samples.
-
 
 
 ## Samples
@@ -21,13 +27,12 @@ The plan is to develop the engine as I did with Spock, by making more and more c
 | s01_cube          | A spinning gouraud-shaded cube.                              | Use of framework, PATH3 (EE) and PATH1 (VU1) rendering, basic VU0 math, efficent arrangement of vertex data, VU1 coding in VCL and directly in vsm. | Done   |
 | s02_clipping      | A large checkerboard plane made up of separate quads.  Camera moves over it. | Clipping of geometry on the VU1, controller input.           |        |
 | s03_textured_cube | A spinning textured cube.                                    | Pre-processing a PNG file into memory-ready format.  Uploading textures to GS over PATH2 and PATH3. | Done   |
-| s04_bunny         | The Stanford bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. |        |
+| s04_bunny         | The Stanford bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. | Done   |
 | s05_particles     | A fire with flame and smoke.                                 | Particle rendering, blending modes.                          |        |
 | s06_hud           | A collection of text and graphic elements.                   | Rendering dynamic text and other widgets on the screen.      |        |
 | s07_scene         | A simple scene with the same Stanford bunny duplicated in different colors. | The scene graph, materials, scene importing from Godot.      |        |
 | s08_display_lists | The sample scene but with particle effects mixed in.         | The use of multiple display lists to sort the rendering of large scenes. |        |
 | s09_post_effects  | Fog, color grading and depth of field.                       | Full screen post effects using depth and color buffer readback. |        |
-
 
 
 ## Building
@@ -84,8 +89,9 @@ builds the framework library `libps2fw.a`, exports the assets from the Godot pro
 | s01_cube_vu1_hand.elf | the same again, running the hand-scheduled `samples/src/s01_cube_vu1_hand.vsm` |
 | s03_textured_cube.elf | `samples/src/s03_textured_cube.cpp` with the EE transforming, PATH3; the texture is uploaded over PATH3 |
 | s03_textured_cube_vu1.elf | the same file with VU1 transforming, running `samples/src/s03_textured_cube_vu1.vcl`; the texture is uploaded over PATH2 |
+| s04_bunny.elf        | `samples/src/s04_bunny.cpp`: VU1 transforms and lights the bunny over PATH1, running `samples/src/s04_bunny_vu1.vcl` on each packet of the mesh; the mesh is the Godot project's export, embedded in the ELF |
 
-`make CUBE_MAX_FRAMES=600` builds samples that stop after 600 frames, for emulator runs that end by themselves. `make clean` removes the build directory.
+`make MAX_FRAMES=600` builds samples that stop after 600 frames, for emulator runs that end by themselves (`CUBE_MAX_FRAMES=600` does it for the cubes alone). `make clean` removes the build directory.
 
 ### Assets
 
@@ -127,6 +133,8 @@ The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory'
 
 `make test` builds and runs the host tests in `tests/` with the host `g++` (C++20). They need the ps2sdk headers from the toolchain and nothing else, and check the register encoders against ps2sdk's own macros, the packet alignment rules, the `.gst` and `.vum` headers and the cube's projection. It then runs `tests/test_png2gs.py`, which checks the texture tool's packets, texel packing and CLUT order against the GS manual and reads every format back, `tests/test_godot_export.py`, which puts the same images through the Godot exporter and compares the files with the Python tool's, and `tests/test_godot_mesh.py`, which puts meshes through the Godot exporter, reads the files back with `tests/vum.py` and checks that the strips draw each of the mesh's triangles once, wound as the mesh has it, and that the exported bunny is the OBJ's (the two Godot tests are skipped with a message when no Godot is found). `make test-ee` builds `tests/ee_math.elf`, which compares the VU0 matrix code with the scalar version on an emulator or a console.
 
+For s04 the host tests also check the constants the bunny's microprogram reads, the DMA chain that a frame drawing a mesh becomes, and a C++ model of the microprogram, `tests/bunny_model.h`, against cases worked by hand. `make test-ee` builds a second ELF for it, `tests/ee_bunny.elf`, after building the samples: on an emulator or a console it draws the bunny as the sample does, reads VIF1's registers and VU1's memory back, and compares every vertex the microprogram wrote with that model. Its last line of output is `ee_bunny: N checks, M failures`.
+
 ### Running
 
 The samples have been run on PCSX2 2.8.2, the Linux AppImage, with a BIOS dumped from your own console placed in `~/.config/PCSX2/bios`. Load an ELF from System > Run ELF, or without the UI:
@@ -147,7 +155,10 @@ openvcl reports the scheduled cost of any vsm, which is how the cycle counts in 
 openvcl --cost --cost-loop groupLoop=9 ../build/endgame/samples/s01_cube_vu1_prog.vsm
 openvcl --cost --cost-loop group_loop=8 samples/src/s01_cube_vu1_hand.vsm
 openvcl --cost --cost-loop groupLoop=9 ../build/endgame/samples/s03_textured_cube_vu1_prog.vsm
+openvcl --cost --cost-loop groupLoop=32 ../build/endgame/samples/s04_bunny_vu1_prog.vsm
 ```
+
+The report counts a block from its label to the next label, so a loop with no label after it is charged on every pass for the words that follow it: 3 cycles a pass too many for the two cube programs written in VCL, whose tickets give the figures with that taken off, and nothing for the other two.
 
 ### Formatting
 

@@ -22,20 +22,26 @@ EE_CXXFLAGS := -D_EE -G0 -O2 -Wall -Wextra -gdwarf-2 -gz -std=c++20 -fno-excepti
 EE_LDFLAGS := -T$(LINKFILE) -L$(PS2SDK)/ee/lib -Wl,-zmax-page-size=128 $(EE_LDFLAGS)
 EE_LIBS := -L$(FRAMEWORK_BUILD) -lps2fw $(EE_LIBS)
 
-# Pass a frame limit for emulator runs: make CUBE_MAX_FRAMES=600
-CUBE_MAX_FRAMES ?= 0
+# Pass a frame limit for emulator runs: make MAX_FRAMES=600. CUBE_MAX_FRAMES limits the cubes alone.
+MAX_FRAMES ?= 0
+CUBE_MAX_FRAMES ?= $(MAX_FRAMES)
 
 ELFS := $(BUILD)/s01_cube.elf $(BUILD)/s01_cube_vu1.elf $(BUILD)/s01_cube_vu1_hand.elf \
-	$(BUILD)/s03_textured_cube.elf $(BUILD)/s03_textured_cube_vu1.elf
+	$(BUILD)/s03_textured_cube.elf $(BUILD)/s03_textured_cube_vu1.elf \
+	$(BUILD)/s04_bunny.elf
 
 # Textures are .gst files from the Godot project's export (make assets at the top level, or make
 # -C ../tools/godot): a header and a GS packet that uploads the texture to the pages chosen in the
 # texture's .tres. s03_assets.S embeds them in the ELF as they are.
 UVMAPPING_GST := $(ASSETS)/uvmapping.gst
 
+# Meshes are .vum files from the same export: a header and a DMA chain for VIF1 that unpacks the
+# mesh a packet at a time and runs a microprogram on each. s04_assets.S embeds the bunny's.
+BUNNY_VUM := $(ASSETS)/stanford-bunny.vum
+
 all: $(ELFS)
 
-$(ASSETS)/%.gst:
+$(ASSETS)/%.gst $(ASSETS)/%.vum:
 	$(MAKE) -C ../tools/godot
 
 $(BUILD)/s01_cube.o: src/s01_cube.cpp
@@ -92,12 +98,25 @@ $(BUILD)/s03_textured_cube.elf: $(BUILD)/s03_textured_cube.o $(BUILD)/s03_assets
 $(BUILD)/s03_textured_cube_vu1.elf: $(BUILD)/s03_textured_cube_vu1.o $(BUILD)/s03_textured_cube_vu1_prog.o $(BUILD)/s03_assets.o $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s03_textured_cube_vu1.o $(BUILD)/s03_textured_cube_vu1_prog.o $(BUILD)/s03_assets.o $(EE_LIBS)
 
+# s04: the bunny, VU1 (PATH1) only, with the mesh embedded.
+$(BUILD)/s04_bunny.o: src/s04_bunny.cpp
+	@mkdir -p $(dir $@)
+	$(EE_CXX) $(EE_CXXFLAGS) -DBUNNY_MAX_FRAMES=$(MAX_FRAMES) -MMD -MP -c $< -o $@
+
+$(BUILD)/s04_assets.o: src/s04_assets.S $(BUNNY_VUM)
+	@mkdir -p $(dir $@)
+	$(EE_CXX) -DBUNNY_VUM=$(BUNNY_VUM) -c $< -o $@
+
+$(BUILD)/s04_bunny.elf: $(BUILD)/s04_bunny.o $(BUILD)/s04_bunny_vu1_prog.o $(BUILD)/s04_assets.o $(LIB)
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s04_bunny.o $(BUILD)/s04_bunny_vu1_prog.o $(BUILD)/s04_assets.o $(EE_LIBS)
+
 clean:
 	rm -rf $(BUILD)
 
 -include $(BUILD)/s01_cube.d $(BUILD)/s01_cube_vu1.d $(BUILD)/s01_cube_vu1_hand.d \
-	$(BUILD)/s03_textured_cube.d $(BUILD)/s03_textured_cube_vu1.d
+	$(BUILD)/s03_textured_cube.d $(BUILD)/s03_textured_cube_vu1.d $(BUILD)/s04_bunny.d
 
-.SECONDARY: $(BUILD)/s01_cube_vu1_prog.vsm $(BUILD)/s03_textured_cube_vu1_prog.vsm
+.SECONDARY: $(BUILD)/s01_cube_vu1_prog.vsm $(BUILD)/s03_textured_cube_vu1_prog.vsm \
+	$(BUILD)/s04_bunny_vu1_prog.vsm
 
 .PHONY: all clean

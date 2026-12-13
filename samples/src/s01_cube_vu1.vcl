@@ -16,9 +16,11 @@
 ; takes one DIV at a time, so one vertex per iteration leaves the loop waiting on Q with nothing
 ; else to do. With four vertices in flight, each DIV is issued while the other vertices are still
 ; being transformed or converted, and the FDIV unit's 28 cycles per group run under the group's
-; 32 upper instructions. openvcl's cost report puts the loop at 58 words and 64 cycles per group of four,
-; where the one-vertex loop it replaced took 36 cycles per vertex:
+; 32 upper instructions. The loop is 55 words and, by openvcl's cost report, 61 cycles per group of
+; four, where the one-vertex loop it replaced took 36 cycles per vertex:
 ;   openvcl --cost --cost-loop groupLoop=9 <build dir>/s01_cube_vu1_prog.vsm
+; (the report itself says 58 and 64: it counts a block as far as the next label, and with no label
+; after the loop that takes in the three words that follow it)
 ;
 ; VU Mem layout (qwords), shared with s01_cube.cpp:
 ;   TOP+0..3    the matrix for this frame, one column per qword (UNPACKed with FLG=1, so it

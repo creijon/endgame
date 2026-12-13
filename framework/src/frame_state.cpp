@@ -7,6 +7,20 @@
 
 namespace endgame {
 
+void FrameState::call(const Qword *chain)
+{
+    PS2_ASSERT((reinterpret_cast<uintptr_t>(chain) & 15) == 0);
+    Packet &p = packet();
+    p.alignQword(vif::nop());
+    const uint32_t contentQwords = p.qwords() - contentStart;
+    p.setQword(contentTag, dma::tag(contentQwords, dma::Id::call, mem::physical(chain)), dword(vif::nop(), vif::nop()));
+
+    // The chain's ret comes back to the qword after the call's data: the tag of the content that
+    // follows, which the Conductor fills in when the renderer has finished, or the next call does.
+    contentTag = p.reserveQwords(1);
+    contentStart = p.qwords();
+}
+
 FrameStateGuard::~FrameStateGuard() { m_pool.release(); }
 
 FrameStatePool::FrameStatePool(

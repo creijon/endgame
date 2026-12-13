@@ -1,10 +1,11 @@
 # Host tests: the encoders against ps2sdk's macros, the Packet alignment rules, the cube
-# projection and the .gst and .vum headers, then the texture tool (tools/png2gs.py, needs python3
-# with Pillow), then the Godot exporters: textures against that tool, and meshes read back with
-# vum.py (these need the Godot 4 mono binary, see tools/godot/godot.mk, and are skipped without
-# it). Needs only the host compiler and the ps2sdk headers otherwise. The ee target builds the
-# EE-side math check, ee_math.elf, which needs the toolchain on PATH (the top-level Makefile's
-# test-ee target does that) and runs on PCSX2 or a console.
+# projection, the .gst and .vum headers and s04_bunny's constants, frame chain and model of its
+# microprogram, then the texture tool (tools/png2gs.py, needs python3 with Pillow), then the Godot
+# exporters: textures against that tool, and meshes read back with vum.py (these need the Godot 4
+# mono binary, see tools/godot/godot.mk, and are skipped without it). Needs only the host compiler
+# and the ps2sdk headers otherwise. The ee target builds the EE-side checks, ee_math.elf and
+# ee_bunny.elf, which need the toolchain on PATH and, for the second, the framework and the samples
+# built (the top-level Makefile's test-ee target does both) and run on PCSX2 or a console.
 
 include ../tools/godot/godot.mk
 PS2SDK ?= /usr/local/ps2dev/ps2sdk
@@ -16,8 +17,10 @@ EE_CXX := $(EE_PREFIX)g++
 # Out-of-tree output: ../build/endgame/tests beside the checkout, or under BUILD_ROOT if set.
 BUILD_ROOT ?= $(abspath $(CURDIR)/../../build/endgame)
 BUILD := $(BUILD_ROOT)/tests
+FRAMEWORK_BUILD := $(BUILD_ROOT)/framework
+SAMPLES_BUILD := $(BUILD_ROOT)/samples
 
-CXXFLAGS := -std=c++20 -O1 -g -Wall -Wextra -I../framework/include
+CXXFLAGS := -std=c++20 -O1 -g -Wall -Wextra -I../framework/include -I../samples/src
 REF_CXXFLAGS := -std=c++20 -O1 -g -w -D_EE -I$(PS2SDK)/ee/include -I$(PS2SDK)/common/include
 EE_CXXFLAGS := -D_EE -G0 -O2 -Wall -Wextra -gdwarf-2 -gz -std=c++20 -fno-exceptions -fno-rtti \
 	-I../framework/include -I$(PS2SDK)/ee/include -I$(PS2SDK)/common/include $(EE_CXXFLAGS)
@@ -41,10 +44,18 @@ else
 	@echo "tests: no Godot 4 mono binary found (GODOT), skipping test_godot_export.py and test_godot_mesh.py"
 endif
 
-$(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o
+# The framework sources the host test links as they are, to check the chain a frame builds: hw.h's
+# register accessors do nothing off the EE, and the test has a PacketBuffer of its own.
+HOST_FRAMEWORK_OBJS := $(BUILD)/host_frame_state.o $(BUILD)/host_dma.o
+
+$(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o $(HOST_FRAMEWORK_OBJS)
 	$(CXX) -o $@ $^
 
 $(BUILD)/test_encoders.o: test_encoders.cpp ps2sdk_reference.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/host_%.o: ../framework/src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -52,15 +63,26 @@ $(BUILD)/ps2sdk_reference.o: ps2sdk_reference.cpp ps2sdk_reference.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(REF_CXXFLAGS) -c $< -o $@
 
-ee: $(BUILD)/ee_math.elf
+ee: $(BUILD)/ee_math.elf $(BUILD)/ee_bunny.elf
 
 $(BUILD)/ee_math.elf: ee_math.cpp ../framework/include/ps2/math.h
 	@mkdir -p $(dir $@)
 	$(EE_CXX) $(EE_CXXFLAGS) $(EE_LDFLAGS) -o $@ $<
 
+# The bunny check runs s04_bunny's microprogram on s04_bunny's mesh, both as the samples' build
+# left them, through the framework.
+BUNNY_OBJS := $(SAMPLES_BUILD)/s04_bunny_vu1_prog.o $(SAMPLES_BUILD)/s04_assets.o
+
+$(BUILD)/ee_bunny.o: ee_bunny.cpp
+	@mkdir -p $(dir $@)
+	$(EE_CXX) $(EE_CXXFLAGS) -I../samples/src -MMD -MP -c $< -o $@
+
+$(BUILD)/ee_bunny.elf: $(BUILD)/ee_bunny.o $(BUNNY_OBJS) $(FRAMEWORK_BUILD)/libps2fw.a
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/ee_bunny.o $(BUNNY_OBJS) -L$(FRAMEWORK_BUILD) -lps2fw
+
 clean:
 	rm -rf $(BUILD)
 
--include $(BUILD)/test_encoders.d
+-include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/ee_bunny.d
 
 .PHONY: all run test-godot ee clean

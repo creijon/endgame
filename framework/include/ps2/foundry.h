@@ -58,6 +58,12 @@ public:
         sendGs(packet.data(), packet.qwords(), path);
     }
 
+    // Writes the data cache back to main memory. The DMAC reads main memory and knows nothing of
+    // the cache, so data a chain will refer to where it lies, an asset embedded in the ELF that a
+    // frame calls say, needs this once before the first transfer that reads it. Packets written
+    // through a PacketBuffer never need it, and sendGs() does it for itself.
+    void writeBackDataCache();
+
     // Loads a VU1 microprogram at the given instruction index with VIFcode MPG and waits for it.
     void uploadVu1Program(
         const uint64_t *begin,

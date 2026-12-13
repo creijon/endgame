@@ -33,8 +33,9 @@ samples: framework assets
 test:
 	$(MAKE) -C tests
 
-# The EE-side math check: builds tests/ee_math.elf for PCSX2 or a console.
-test-ee:
+# The EE-side checks, for PCSX2 or a console: tests/ee_math.elf, and tests/ee_bunny.elf, which runs
+# s04_bunny's microprogram on its mesh and so wants the samples built first.
+test-ee: samples
 	$(MAKE) -C tests ee
 
 clean:

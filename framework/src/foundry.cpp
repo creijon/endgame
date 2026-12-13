@@ -88,7 +88,7 @@ void Foundry::sendGs(
     Path path)
 {
     PS2_ASSERT((reinterpret_cast<uintptr_t>(data) & 15) == 0 && qwords > 0);
-    FlushCache(0); // the data may sit in the data cache; the DMAC reads main memory
+    writeBackDataCache(); // the data may sit in the data cache; the DMAC reads main memory
 
     // On VIF1 the pieces become a chain of ref tags whose upper words carry [NOP][DIRECT n], as
     // the Conductor sends its static packets; the last one is refe. Any two pieces in a row
@@ -135,6 +135,8 @@ void Foundry::sendGs(
         dma::wait(dma::Channel::vif1);
     }
 }
+
+void Foundry::writeBackDataCache() { FlushCache(0); }
 
 void Foundry::uploadVu1Program(
     const uint64_t *begin,

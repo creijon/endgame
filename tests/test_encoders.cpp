@@ -3,17 +3,23 @@
 
 // Host-side checks of everything in the framework that does not need the hardware: register
 // encoders against ps2sdk's macros, Packet alignment rules, the .gst texture header, the .vum
-// mesh header, and the cube's projection maths.
+// mesh header, and the cube's projection maths. Then s04_bunny's side of its microprogram: the
+// constants, the chain a frame that draws a mesh becomes, the model the EE test compares VU1 with
+// (bunny_model.h, tests/ee_bunny.cpp), and the orbit.
 
+#include "bunny_model.h"
+#include "ps2/frame_state.h"
 #include "ps2/hw.h"
 #include "ps2/math.h"
 #include "ps2/mesh.h"
 #include "ps2/packet.h"
 #include "ps2/texture.h"
 #include "ps2sdk_reference.h"
+#include "s04_bunny_vu1.h"
 
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -445,6 +451,375 @@ void testCubeProjection()
     CHECK_EQ(floatBits(gsViewport(640, 448, zMax).column(3)[0]), floatBits(2048.0f));
 }
 
+// A .vum file that is a header and a chain of one ret tag, shaped as the bunny's is unless told
+// otherwise: positions and normals, in packets of up to 128 vertices.
+struct MeshFile
+{
+    alignas(16) uint8_t bytes[sizeof(VuMeshHeader) + 2 * sizeof(Qword)]{};
+
+    explicit MeshFile(
+        uint16_t attributes = VuMesh::position | VuMesh::normal,
+        uint16_t packetVertices = 128)
+    {
+        VuMeshHeader header{};
+        std::memcpy(header.magic, "VUMS", 4);
+        header.version = 1;
+        header.chainOffset = sizeof header;
+        header.chainQwords = 2;
+        header.attributes = attributes;
+        header.groupQwords = (uint16_t)VuMesh::groupQwordsFor(attributes);
+        header.packetVertices = packetVertices;
+        header.packetQwords = (uint16_t)(packetVertices / 4 * header.groupQwords);
+        header.packetCount = 1;
+        header.vertexCount = 3;
+        header.triangleCount = 1;
+        header.sphere[3] = 1.0f;
+        std::memcpy(bytes, &header, sizeof header);
+        const Qword chain[2] = {
+            {dma::tag(1, dma::Id::ret), dword(vif::nop(), vif::nop())},
+            qword(vif::mscnt(), vif::nop(), vif::nop(), vif::nop()),
+        };
+        std::memcpy(bytes + sizeof header, chain, sizeof chain);
+    }
+};
+
+// A light and a material whose sums come out well away from whole numbers, so that the last bit
+// of a float decides nothing.
+bunny_vu1::Lighting testLighting(
+    const Vec3 &toLight,
+    const Vec3 &toViewer)
+{
+    bunny_vu1::Lighting lighting{};
+    lighting.toLight = toLight;
+    lighting.toViewer = toViewer;
+    const float ambient[3] = {10.25f, 20.25f, 30.25f};
+    const float diffuse[3] = {100.5f, 50.5f, 25.5f};
+    const float specular[3] = {64.0f, 32.0f, 16.0f};
+    for (int i = 0; i < 3; ++i)
+    {
+        lighting.ambient[i] = ambient[i];
+        lighting.diffuse[i] = diffuse[i];
+        lighting.specular[i] = specular[i];
+    }
+    return lighting;
+}
+
+// What s04_bunny_vu1.h tells the microprogram: s04_bunny_vu1.vcl reads the constants by qword
+// number, 0 to 11, and builds each GIFtag from the one it is given.
+void testBunnyConstants()
+{
+    using bunny_vu1::Constants;
+    CHECK_EQ(offsetof(Constants, objectToGs), 0 * 16);
+    CHECK_EQ(offsetof(Constants, toLight), 4 * 16);
+    CHECK_EQ(offsetof(Constants, toViewer2), 5 * 16);
+    CHECK_EQ(offsetof(Constants, lightDotViewer), 6 * 16);
+    CHECK_EQ(offsetof(Constants, ambient), 7 * 16);
+    CHECK_EQ(offsetof(Constants, diffuse), 8 * 16);
+    CHECK_EQ(offsetof(Constants, specular), 9 * 16);
+    CHECK_EQ(offsetof(Constants, gifTag), 10 * 16);
+    CHECK_EQ(offsetof(Constants, outputOffset), 11 * 16);    // x of qword 11
+    CHECK_EQ(offsetof(Constants, endOfPacket), 11 * 16 + 4); // y
+
+    // VU memory: the constants, then two buffers of a packet and the GS packet made of it.
+    const MeshFile file;
+    const VuMesh mesh(file.bytes);
+    CHECK(bunny_vu1::draws(mesh));
+    CHECK_EQ(mesh.packetQwords(), 224);
+    CHECK_EQ(bunny_vu1::bufferQwords(mesh), 224 + 1 + 2 * 128);
+    CHECK(bunny_vu1::BUFFERS >= bunny_vu1::CONSTANTS + bunny_vu1::CONSTANT_QWORDS);
+    CHECK(bunny_vu1::BUFFERS + 2 * bunny_vu1::bufferQwords(mesh) <= 1024);
+
+    // It does not draw a mesh with other attributes, or one whose packets leave no room: at 132
+    // vertices the buffers end at qword 1008, at 136 they would end at 1038.
+    const MeshFile positionsOnly(VuMesh::position);
+    const MeshFile textured(VuMesh::position | VuMesh::normal | VuMesh::texCoord0);
+    const MeshFile largest(VuMesh::position | VuMesh::normal, 132);
+    const MeshFile tooLarge(VuMesh::position | VuMesh::normal, 136);
+    CHECK(!bunny_vu1::draws(VuMesh(positionsOnly.bytes)));
+    CHECK(!bunny_vu1::draws(VuMesh(textured.bytes)));
+    CHECK(bunny_vu1::draws(VuMesh(largest.bytes)));
+    CHECK(!bunny_vu1::draws(VuMesh(tooLarge.bytes)));
+
+    // The GIFtag: a Gouraud-shaded triangle strip, RGBAQ and XYZ2 for each vertex, EOP.
+    const Qword tag = bunny_vu1::gifTag(128);
+    CHECK_EQ(tag.lo, ref::gifTag(128, 1, 1, 0xC, 0, 2));
+    CHECK_EQ(tag.hi, 0x51);
+
+    // The constants themselves. The matrix goes in with its Z row a sixteenth, the rest untouched.
+    Mat4 matrix;
+    for (int column = 0; column < 4; ++column)
+        for (int row = 0; row < 4; ++row)
+            matrix.m[column][row] = (float)(1 + column * 4 + row);
+    const Vec3 toLight{0.0f, 1.0f, 0.0f};
+    const Vec3 toViewer{0.6f, 0.8f, 0.0f};
+    const Constants c = bunny_vu1::makeConstants(matrix, testLighting(toLight, toViewer), mesh);
+    bool matrixAsGiven = true;
+    for (int column = 0; column < 4; ++column)
+        for (int row = 0; row < 4; ++row)
+            matrixAsGiven = matrixAsGiven &&
+                            c.objectToGs.m[column][row] == matrix.m[column][row] * (row == 2 ? 1.0f / 16.0f : 1.0f);
+    CHECK(matrixAsGiven);
+    CHECK(c.toLight[0] == 0.0f && c.toLight[1] == 1.0f && c.toLight[2] == 0.0f);
+    CHECK(c.toLight[3] == 8.0f); // the gate, where nobody set another
+    CHECK(c.toViewer2[0] == 1.2f && c.toViewer2[1] == 1.6f && c.toViewer2[2] == 0.0f && c.toViewer2[3] == 0.0f);
+    CHECK(
+        c.lightDotViewer[0] == 0.8f && c.lightDotViewer[1] == 0.8f && c.lightDotViewer[2] == 0.8f &&
+        c.lightDotViewer[3] == 0.8f);
+    CHECK(c.ambient[0] == 10.25f && c.ambient[1] == 20.25f && c.ambient[2] == 30.25f);
+    CHECK(c.ambient[3] == 128.0f); // the alpha of every vertex: the GS's 1.0
+    CHECK(c.diffuse[0] == 100.5f && c.diffuse[1] == 50.5f && c.diffuse[2] == 25.5f && c.diffuse[3] == 0.0f);
+    CHECK(c.specular[0] == 64.0f && c.specular[1] == 32.0f && c.specular[2] == 16.0f && c.specular[3] == 0.0f);
+    CHECK_EQ(c.outputOffset, 224);
+    CHECK_EQ(c.endOfPacket, 0x8000);
+    CHECK(c.unused[0] == 0 && c.unused[1] == 0);
+
+    // The microprogram writes the tag it is given and then stores the vertex count ORed with
+    // endOfPacket over its first word, a 16-bit integer in a 32-bit field. That makes the tag of
+    // every count only because nothing else of a GIFtag lives in that word.
+    CHECK_EQ(c.gifTag.lo, bunny_vu1::gifTag(0).lo);
+    CHECK_EQ(c.gifTag.hi, bunny_vu1::gifTag(0).hi);
+    bool tagsAsBuilt = true;
+    for (uint32_t vertices = 1; vertices <= 128; ++vertices)
+    {
+        const Qword want = bunny_vu1::gifTag(vertices);
+        tagsAsBuilt = tagsAsBuilt && (uint32_t)want.lo == (vertices | c.endOfPacket) &&
+                      want.lo >> 32 == c.gifTag.lo >> 32 && want.hi == c.gifTag.hi;
+    }
+    CHECK(tagsAsBuilt);
+}
+
+// A frame that draws a mesh: the VIF codes bunny_vu1::draw() writes, and the chain that
+// FrameState::call() makes of the frame's content (conductor.cpp has the picture).
+void testBunnyFrame()
+{
+    const MeshFile file;
+    const VuMesh mesh(file.bytes);
+    const bunny_vu1::Constants constants =
+        bunny_vu1::makeConstants(Mat4::identity(), testLighting(Vec3{0, 1, 0}, Vec3{0, 1, 0}), mesh);
+
+    // A frame as Conductor::beginChain() leaves it: three tags, and the content after them.
+    FrameState frame(64);
+    Packet &p = frame.packet();
+    frame.environmentTag = p.reserveQwords(1);
+    frame.clearTag = p.reserveQwords(1);
+    frame.contentTag = p.reserveQwords(1);
+    frame.contentStart = p.qwords();
+
+    bunny_vu1::draw(frame, mesh, constants);
+
+    // The codes: wait for the microprogram, two buffers, the constants, start the microprogram.
+    uint32_t words[14 * 4];
+    std::memcpy(words, p.data() + 3, sizeof words);
+    CHECK_EQ(words[0], 0x10000000); // FLUSHE
+    CHECK_EQ(words[1], 0x03000010); // BASE 16
+    CHECK_EQ(words[2], 0x020001E1); // OFFSET 481
+    CHECK_EQ(words[3], 0x01000101); // STCYCL CL 1, WL 1
+    CHECK_EQ(words[4], 0x6C0C0000); // UNPACK V4-32 of 12 qwords to address 0
+    CHECK(std::memcmp(words + 5, &constants, sizeof constants) == 0);
+    CHECK_EQ(words[53], 0x14000000); // MSCAL 0
+    CHECK(words[54] == 0 && words[55] == 0);
+
+    // Those fourteen qwords are now the data of a call to the mesh's chain, whose tag has two VIF
+    // NOPs for the VIF, and a new piece of content has begun behind a tag of its own: the qword
+    // the chain's ret comes back to.
+    CHECK_EQ(p.data()[2].lo, dma::tag(14, dma::Id::call, mem::physical(mesh.chain())));
+    CHECK_EQ(p.data()[2].lo & 0x7000FFFF, 0x5000000E);
+    CHECK_EQ(p.data()[2].hi, 0);
+    CHECK_EQ(frame.contentTag, 17);
+    CHECK_EQ(frame.contentStart, 18);
+    CHECK_EQ(p.qwords(), 18);
+
+    // A second call straight away has no content to carry: its tag alone.
+    alignas(16) static const Qword other[1] = {{dma::tag(0, dma::Id::ret), 0}};
+    frame.call(other);
+    CHECK_EQ(p.data()[17].lo, dma::tag(0, dma::Id::call, mem::physical(other)));
+    CHECK_EQ(frame.contentTag, 18);
+    CHECK_EQ(frame.contentStart, 19);
+
+    // Content that stops inside a qword is filled out with NOPs and counted whole.
+    p.vif(vif::flush());
+    frame.call(other);
+    CHECK_EQ(p.data()[18].lo, dma::tag(1, dma::Id::call, mem::physical(other)));
+    CHECK_EQ(p.data()[19].lo, 0x11000000); // FLUSH, NOP
+    CHECK_EQ(p.data()[19].hi, 0);
+    CHECK_EQ(frame.contentTag, 20);
+    CHECK_EQ(frame.contentStart, 21);
+}
+
+// The model of the microprogram, bunny_model.h, against cases worked out by hand. The EE test
+// compares what VU1 writes with this model, so what is checked here is that the model says what
+// the comment at the top of s04_bunny_vu1.vcl says.
+void testBunnyModel()
+{
+    const MeshFile file;
+    const VuMesh mesh(file.bytes);
+    const Vec3 up{0.0f, 1.0f, 0.0f};
+
+    // The light and the viewer both straight up.
+    const bunny_vu1::Constants above = bunny_vu1::makeConstants(Mat4::identity(), testLighting(up, up), mesh);
+    // Facing them: fully lit, and the centre of the highlight.
+    const bunny_model::Light facing = bunny_model::light(above, 0.0f, 1.0f, 0.0f);
+    CHECK(facing.lit == 1.0f && facing.shine == 1.0f);
+    // A quarter turn from the light and further: neither.
+    const bunny_model::Light edgeOn = bunny_model::light(above, 1.0f, 0.0f, 0.0f);
+    const bunny_model::Light away = bunny_model::light(above, 0.0f, -1.0f, 0.0f);
+    CHECK(edgeOn.lit == 0.0f && edgeOn.shine == 0.0f);
+    CHECK(away.lit == 0.0f && away.shine == 0.0f);
+    // n.l = 0.8: r.v = 2 * 0.8 * 0.8 - 1 = 0.28, whose sixteenth power is 1.4e-9.
+    const bunny_model::Light tilted = bunny_model::light(above, 0.6f, 0.8f, 0.0f);
+    CHECK(std::fabs(tilted.lit - 0.8f) < 1e-6f);
+    CHECK(tilted.shine > 1.0e-9f && tilted.shine < 2.0e-9f);
+
+    // The viewer to one side: r.v = 2 (n.l) (n.v) - l.v = 2 * 1 * 0.8 - 0.8, and 0.8^16 = 0.0281475.
+    const bunny_vu1::Constants aside =
+        bunny_vu1::makeConstants(Mat4::identity(), testLighting(up, Vec3{0.6f, 0.8f, 0.0f}), mesh);
+    const bunny_model::Light glancing = bunny_model::light(aside, 0.0f, 1.0f, 0.0f);
+    CHECK(glancing.lit == 1.0f);
+    CHECK(std::fabs(glancing.shine - 0.0281475f) < 1e-6f);
+
+    // The viewer on the far side from the light, and a surface the light only grazes: n.l = 0.05,
+    // n.v = -0.05, l.v = -1, so r.v = 0.995 and a highlight of 0.995^16 = 0.923 where there is
+    // next to no light. The gate holds r.v down to 8 * 0.05, and 0.4^16 = 4.29e-7.
+    const Vec3 down{0.0f, -1.0f, 0.0f};
+    const bunny_vu1::Constants behind = bunny_vu1::makeConstants(Mat4::identity(), testLighting(up, down), mesh);
+    const bunny_model::Light grazed = bunny_model::light(behind, 0.99875f, 0.05f, 0.0f);
+    CHECK(std::fabs(grazed.lit - 0.05f) < 1e-6f);
+    CHECK(grazed.shine > 4.2e-7f && grazed.shine < 4.4e-7f);
+    bunny_vu1::Lighting ungated = testLighting(up, down);
+    ungated.gate = 1.0e6f;
+    const bunny_model::Light flared =
+        bunny_model::light(bunny_vu1::makeConstants(Mat4::identity(), ungated, mesh), 0.99875f, 0.05f, 0.0f);
+    CHECK(std::fabs(flared.shine - 0.92293f) < 1e-4f);
+
+    // A group of four through the whole model. The camera is 2 from the origin on +z and looks at
+    // it, with the near plane at 1 and the far plane at 3, so the origin is the middle of the
+    // window and a quarter of the Z range (z in NDC is 0.5 there), and a point 1 nearer is on the
+    // near plane. Half a unit right is 0.5 * (f / aspect) / 2 * 320 = 144.85 pixels right, and half
+    // a unit up 0.5 * f / 2 * 256 = 154.51 pixels up, with f = 1 / tan(22.5 degrees) = 2.41421.
+    const float zMax = 16777216.0f;
+    const Mat4 objectToGs = gsViewport(640.0f, 512.0f, zMax) *
+                            perspective(45.0f * 3.14159265f / 180.0f, 4.0f / 3.0f, 1.0f, 3.0f) *
+                            lookAt(Vec3{0, 0, 2}, Vec3{0, 0, 0}, up);
+    const bunny_vu1::Constants c = bunny_vu1::makeConstants(objectToGs, testLighting(up, up), mesh);
+    // clang-format off
+    const bunny_model::Group group = {
+        {0.0f, 0.5f, 0.0f, 0.0f},                                       // x
+        {0.0f, 0.0f, 0.5f, 0.0f},                                       // y
+        {0.0f, 0.0f, 0.0f, 1.0f},                                       // z
+        {VuMesh::NO_KICK, VuMesh::NO_KICK, VuMesh::KICK, VuMesh::KICK}, // kick words
+        {0.0f, 1.0f, 0.6f, 0.0f},                                       // nx
+        {1.0f, 0.0f, 0.8f, -1.0f},                                      // ny
+        {0.0f, 0.0f, 0.0f, 0.0f},                                       // nz
+    };
+    // clang-format on
+    const int32_t wantXyz[4][3] = {
+        {32768, 32768, 4194304},
+        {35085, 32768, 4194304},
+        {32768, 30295, 4194304},
+        {32768, 32768, 16777216},
+    };
+    // ambient + diffuse * lit + specular * shine, cut off below the point; alpha is the GS's 1.0.
+    const int32_t wantRgba[4][4] = {
+        {174, 102, 71, 128}, // 174.75 102.75 71.75: everything
+        {10, 20, 30, 128},   // ambient alone
+        {90, 60, 50, 128},   // 10.25 + 80.4, 20.25 + 40.4, 30.25 + 20.4
+        {10, 20, 30, 128},
+    };
+    bool positionsRight = true, coloursRight = true;
+    for (int lane = 0; lane < 4; ++lane)
+    {
+        const bunny_model::Vertex v = bunny_model::vertex(c, group, lane);
+        for (int i = 0; i < 2; ++i)
+            positionsRight = positionsRight && std::abs(v.xyz[i] - wantXyz[lane][i]) <= 1;
+        positionsRight = positionsRight && std::abs(v.xyz[2] - wantXyz[lane][2]) <= 16;
+        for (int i = 0; i < 4; ++i)
+            coloursRight = coloursRight && v.rgba[i] == wantRgba[lane][i];
+    }
+    CHECK(positionsRight);
+    CHECK(coloursRight);
+
+    // The kick word's low half, sign extended: ADC, bit 15, for a vertex that draws nothing.
+    CHECK_EQ(bunny_model::vertex(c, group, 0).adc, 0xFFFF8000);
+    CHECK_EQ(bunny_model::vertex(c, group, 1).adc, 0xFFFF8000);
+    CHECK_EQ(bunny_model::vertex(c, group, 2).adc, 0);
+    CHECK_EQ(bunny_model::vertex(c, group, 3).adc, 0);
+
+    // s04_bunny.cpp's material at its brightest, a surface facing a light with the viewer in it:
+    // the three parts sum to 255 at most, since nothing clamps the sum.
+    bunny_vu1::Lighting sample{};
+    sample.toLight = sample.toViewer = up;
+    const float ambient[3] = {48.0f, 38.0f, 32.0f};
+    const float diffuse[3] = {143.0f, 113.0f, 90.0f};
+    const float specular[3] = {64.0f, 64.0f, 64.0f};
+    for (int i = 0; i < 3; ++i)
+    {
+        sample.ambient[i] = ambient[i];
+        sample.diffuse[i] = diffuse[i];
+        sample.specular[i] = specular[i];
+    }
+    const bunny_model::Vertex brightest =
+        bunny_model::vertex(bunny_vu1::makeConstants(objectToGs, sample, mesh), group, 0);
+    CHECK(brightest.rgba[0] == 255 && brightest.rgba[1] == 215 && brightest.rgba[2] == 186 && brightest.rgba[3] == 128);
+}
+
+// The bunny's orbit: the sphere round the mesh stays inside the window with Z in (0, Z_MAX], for
+// both video modes, all the way round and from the bottom of the camera's nodding to the top. It
+// has to, because the microprogram does not clip. The numbers mirror s04_bunny.cpp, with the
+// sphere's radius as the unit.
+void testBunnyOrbit()
+{
+    const float zMax = 16777216.0f;
+    const float fov = 45.0f * 3.14159265f / 180.0f;
+    const float distance = 2.8f, near = distance - 1.5f, far = distance + 1.5f;
+    const float elevations[3] = {0.30f - 0.25f, 0.30f, 0.30f + 0.25f};
+    const uint32_t sizes[2][2] = {{640, 448}, {640, 512}};
+    int outside = 0;
+    float smallestZ = zMax, largestZ = 0.0f, closestToEdge = 1.0e9f;
+    for (const auto &size : sizes)
+    {
+        const float w = (float)size[0], h = (float)size[1];
+        const float originX = 2048 - w / 2, originY = 2048 - h / 2;
+        const Mat4 vp = gsViewport(w, h, zMax) * perspective(fov, 4.0f / 3.0f, near, far);
+        for (int step = 0; step < 32; ++step)
+        {
+            const float azimuth = (float)step * (6.2831853f / 32.0f);
+            for (const float elevation : elevations)
+            {
+                const float level = std::cos(elevation);
+                const Vec3 eye{
+                    distance * level * std::sin(azimuth), distance * std::sin(elevation),
+                    distance * level * std::cos(azimuth)};
+                const Mat4 m = vp * lookAt(eye, Vec3{0, 0, 0}, Vec3{0, 1, 0});
+                for (int ring = 0; ring <= 32; ++ring)
+                {
+                    const float polar = (float)ring * (3.14159265f / 32.0f);
+                    for (int spoke = 0; spoke < 64; ++spoke)
+                    {
+                        const float around = (float)spoke * (6.2831853f / 64.0f);
+                        const Vec4 c = m * Vec4{
+                                               std::sin(polar) * std::cos(around), std::cos(polar),
+                                               std::sin(polar) * std::sin(around), 1.0f};
+                        const float x = c.x / c.w, y = c.y / c.w, z = c.z / c.w;
+                        if (!(c.w > 0 && x >= originX && x <= originX + w && y >= originY && y <= originY + h &&
+                              z > 0 && z <= zMax))
+                            ++outside;
+                        smallestZ = z < smallestZ ? z : smallestZ;
+                        largestZ = z > largestZ ? z : largestZ;
+                        const float margin = std::fmin(y - originY, originY + h - y) / h;
+                        closestToEdge = margin < closestToEdge ? margin : closestToEdge;
+                    }
+                }
+            }
+        }
+    }
+    CHECK_EQ(outside, 0);
+    // The sphere's edge is asin(1 / 2.8) = 20.9 degrees off the axis of a view 22.5 degrees high
+    // each way: it comes within 4% of the window's height of the top and bottom, and no nearer.
+    CHECK(closestToEdge > 0.03f && closestToEdge < 0.05f);
+    // And it uses the Z range it was given without touching either end of it.
+    CHECK(smallestZ > 0.02f * zMax && largestZ < 0.98f * zMax);
+}
+
 } // namespace
 
 namespace endgame {
@@ -457,6 +832,18 @@ namespace endgame {
     std::printf("PS2_ASSERT failed: %s at %s:%d\n", what, file, line);
     std::abort();
 }
+
+// The framework's PacketBuffer reaches its memory through a window of the EE's address space and
+// writes the data cache back first (packet_buffer.cpp). The host has neither to do, and with this
+// in its place framework/src/frame_state.cpp runs here as it is.
+PacketBuffer::PacketBuffer(uint32_t qwords)
+{
+    m_raw = std::aligned_alloc(128, (qwords * sizeof(Qword) + 127) / 128 * 128);
+    PS2_ASSERT(m_raw != nullptr);
+    m_packet = Packet(static_cast<Qword *>(m_raw), qwords);
+}
+
+PacketBuffer::~PacketBuffer() { std::free(m_raw); }
 
 } // namespace endgame
 
@@ -472,6 +859,10 @@ int main()
     testDma();
     testPacket();
     testCubeProjection();
+    testBunnyConstants();
+    testBunnyFrame();
+    testBunnyModel();
+    testBunnyOrbit();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
