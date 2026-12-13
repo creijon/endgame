@@ -27,16 +27,15 @@ Conductor::Conductor(
     Foundry &foundry,
     Presenter &presenter,
     std::unique_ptr<Renderer> renderer,
-    uint32_t framesInFlight,
     uint32_t packetQwords)
     : m_foundry(foundry)
     , m_presenter(presenter)
     , m_renderer(std::move(renderer))
     , m_channel(m_renderer->path() == Path::vif1 ? dma::Channel::vif1 : dma::Channel::gif)
-    , m_pool(framesInFlight, packetQwords, m_channel)
+    , m_pool(packetQwords, m_channel)
 {
     std::printf(
-        "conductor: %u frames in flight of %u qwords each on DMA channel %u\n", (unsigned)framesInFlight,
+        "conductor: %u frames in flight of %u qwords each on DMA channel %u\n", (unsigned)FrameStatePool::FRAME_COUNT,
         (unsigned)packetQwords, (unsigned)m_channel);
 }
 
@@ -49,7 +48,7 @@ Conductor::~Conductor()
 
 void Conductor::renderFrame()
 {
-    FrameStateGuard guard = m_pool.acquireFrame(); // waits for the slot's previous chain to be consumed
+    FrameStateGuard guard = m_pool.acquireFrame();
     FrameState &frame = guard.frame();
     frame.index = m_frames;
     frame.image = m_presenter.acquireImage();

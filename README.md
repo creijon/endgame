@@ -22,6 +22,11 @@ The plan is to develop the engine as I did with Spock, by making more and more c
 | s02_clipping      | A large checkerboard plane made up of separate quads.  Camera moves over it. | Clipping of geometry on the VU1, controller input.           |        |
 | s03_textured_cube | A spinning textured cube.                                    | Pre-processing a PNG file into memory-ready format.  Uploading textures to GS over PATH2 and PATH3. | Done   |
 | s04_bunny         | The Stanford bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. |        |
+| s05_particles     | A fire with flame and smoke.                                 | Particle rendering, blending modes.                          |        |
+| s06_hud           | A collection of text and graphic elements.                   | Rendering dynamic text and other widgets on the screen.      |        |
+| s07_scene         | A simple scene with the same Stanford bunny duplicated in different colors. | The scene graph, materials, scene importing from Godot.      |        |
+| s08_display_lists | The sample scene but with particle effects mixed in.         | The use of multiple display lists to sort the rendering of large scenes. |        |
+| s09_post_effects  | Fog, color grading and depth of field.                       | Full screen post effects using depth and color buffer readback. |        |
 
 
 

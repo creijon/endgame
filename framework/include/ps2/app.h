@@ -21,7 +21,6 @@ public:
     App(
         const char *name,
         VideoStandard standard,
-        uint32_t framesInFlight = 2,
         uint32_t packetQwords = 4096);
     virtual ~App() = default;
 
@@ -53,7 +52,6 @@ protected:
     std::unique_ptr<Conductor> m_conductor;
 
 private:
-    uint32_t m_framesInFlight;
     uint32_t m_packetQwords;
     uint64_t m_frame = 0;
     double m_time = 0.0;

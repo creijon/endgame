@@ -61,15 +61,15 @@ private:
     FrameState &m_frame;
 };
 
-// A fixed ring of FrameStates lent out in turn. acquireFrame() waits until the slot's last chain
-// has been consumed by the DMAC, so the EE never writes over a chain still being read.
+// Two FrameStates lent out in turn: one chain being read by the DMAC while the EE records the
+// next. A channel takes one chain at a time and Conductor::submit() waits for it before each
+// kick, so a third slot could never be in use and the slot handed out is always idle.
 class FrameStatePool
 {
 public:
-    static constexpr uint32_t MAX_FRAMES = 4;
+    static constexpr uint32_t FRAME_COUNT = 2;
 
     FrameStatePool(
-        uint32_t count,
         uint32_t packetQwords,
         dma::Channel channel);
     ~FrameStatePool();
@@ -77,7 +77,6 @@ public:
     FrameStatePool(const FrameStatePool &) = delete;
     FrameStatePool &operator=(const FrameStatePool &) = delete;
 
-    uint32_t count() const { return m_count; }
     dma::Channel channel() const { return m_channel; }
 
     FrameStateGuard acquireFrame();
@@ -85,20 +84,15 @@ public:
     // The slot's chain has been kicked on the pool's channel.
     void markSubmitted(FrameState &frame);
 
-    // Number of acquires that had to wait for the DMAC.
-    uint64_t waits() const { return m_waits; }
-
 private:
     friend class FrameStateGuard;
     void release();
 
-    FrameState *m_frames[MAX_FRAMES]{};
-    uint32_t m_count;
+    FrameState *m_frames[FRAME_COUNT]{};
     dma::Channel m_channel;
     uint32_t m_next = 0;
     int m_lastSubmitted = -1;
     bool m_borrowed = false;
-    uint64_t m_waits = 0;
 };
 
 } // namespace endgame

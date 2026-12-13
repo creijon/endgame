@@ -22,7 +22,6 @@ public:
         Foundry &foundry,
         Presenter &presenter,
         std::unique_ptr<Renderer> renderer,
-        uint32_t framesInFlight,
         uint32_t packetQwords);
     ~Conductor();
 
@@ -34,7 +33,6 @@ public:
 
     Renderer &renderer() { return *m_renderer; }
     uint64_t frames() const { return m_frames; }
-    uint64_t slotWaits() const { return m_pool.waits(); }
 
 private:
     void beginChain(FrameState &frame);
