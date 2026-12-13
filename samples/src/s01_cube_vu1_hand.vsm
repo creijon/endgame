@@ -1,0 +1,176 @@
+; Copyright (c) 2026 Jon Creighton
+; SPDX-License-Identifier: AFL-3.0
+;
+; s01_cube_vu1_hand: the cube transform as a hand-scheduled software pipeline, after the
+; "Optimised transform" loop on p.16 of docs/papers/final-gdc2002-clippingps2.pdf. The VCL version
+; in s01_cube_vu1.vcl does the same job in 58 words per group of four vertices; this one does it in
+; 28, one DIV every seven words, which is the FDIV unit's throughput and so the bound for any loop
+; that divides per vertex.
+;
+; Data, shared with s01_cube.cpp (the resident groups and the output packet are the ones the VCL
+; program uses; the colour qwords of the groups are not read here):
+;   TOP+0..3    the matrix for this frame, one column per qword
+;   16..78      9 groups of 7 qwords: [x0 x1 x2 x3] [y0 y1 y2 y3] [z0 z1 z2 z3], four colours
+;   79          GIFtag
+;   80..151     output: 36 x (RGBAQ, XYZ2). The RGBAQ qwords were written once at upload and
+;               never change, so the loop stores only the XYZ2 qwords (page 16's "prelit" idea).
+;
+; Registers:
+;   VF01..VF04 matrix columns   VF05 VF06 VF07 the group's x, y, z qwords
+;   VF08..VF11 the four vertices in flight, one register each from transform to conversion
+;   VF12 the XYZ2 qword being built; its w is zeroed once and never written, so ADC stays clear
+;   VI01 group pointer   VI02 output pointer   VI03 kick address   VI04 TOP   VI05 end of groups
+;
+; The schedule. Each vertex v = 4j + k (group j, lane k) takes one seven-word block; block k of
+; iteration j does four vertices' worth of stages at once:
+;   T  transform v:          MULA/MADDA/MADDA with lane k of x, y, z broadcast, MADDw into VF(8+k)
+;   D  divide v-1:           DIV Q, 1/w of VF(8+k-1), issued at w4, four words after its MADDw
+;   M  multiply v-3 by Q:    MULq VF(8+k+1) at w3, the last word before the next Q lands at w4
+;   F  convert v-4:          FTOI4.xy and FTOI0.z of VF(8+k) into VF12 at w1, w2
+;   S  store v-4:            SQ VF12 at w6 (four words after FTOI0.z), to 1 + 2(v-4) past 80
+;   w1  F1  ftoi4.xy VF12, VF(8+k)        | group loads, pointer bumps
+;   w2  F2  ftoi0.z  VF12, VF(8+k)        |
+;   w3  M   mulq.xyz VF(8+k+1), Q         |
+;   w4  T1  mula  ACC, col0, x[k]         | D   div Q, VF00w, VF(8+k-1)w
+;   w5  T2  madda ACC, col1, y[k]         | (block 3: lq of the next group's x)
+;   w6  T3  madda ACC, col2, z[k]         | S   sq VF12  (block 3: ibne)
+;   w7  T4  maddw VF(8+k), col3, VF00w    | (block 3: the sq, in the delay slot)
+; Q: a DIV at block k w4 lands at block k+1 w4 and is read by the MULq at block k+2 w3, the word
+; before the DIV of block k+1 overwrites it (Q is not interlocked; the VF reads and writes are, and
+; every one of them is placed exactly four words after its producer so nothing stalls). The group's
+; y and z qwords are loaded at block 0 w1 and w2 (ready for w5 and w6); its x qword was loaded at
+; block 3 w5 of the previous iteration, in the word after that block's last read of the old x.
+;
+; The prologue is iteration 0 (group 0) with the M, F and S of vertices before 0 left out; the
+; kernel runs for groups 1 to 8, each iteration starting group j and finishing group j-1; the
+; epilogue is one more iteration that only finishes group 8. The kernel's last x load reads qword
+; 79 (the GIFtag) as "group 9": harmless, nothing uses it.
+;
+; openvcl's analyzer reports no stalls and the three blocks' sizes:
+;   openvcl --cost --cost-loop group_loop=8 samples/src/s01_cube_vu1_hand.vsm
+
+        .vu
+        .align 4
+        .global cube_vu1_hand_start
+        .global cube_vu1_hand_end
+
+cube_vu1_hand_start:
+        NOP                             XTOP VI04
+        NOP                             LQ.xyzw VF01, 0(VI04)
+        NOP                             LQ.xyzw VF02, 1(VI04)
+        NOP                             LQ.xyzw VF03, 2(VI04)
+        NOP                             LQ.xyzw VF04, 3(VI04)
+        SUB.xyzw VF12, VF00, VF00       IADDIU VI01, VI00, 16   ; VF12 = 0, so its w stays 0
+        NOP                             IADDIU VI02, VI00, 72   ; 80 after the prologue's bump
+        NOP                             IADDIU VI03, VI00, 79
+        NOP                             IADDIU VI05, VI00, 79   ; 16 + 9 * 7: VI01 after the last bump
+        NOP                             LQ.xyzw VF05, 0(VI01)   ; x of group 0
+
+; ---- prologue: group 0 ----------------------------------------------------------------------
+        NOP                             LQ.xyzw VF06, 1(VI01)   ; y of group 0
+        NOP                             LQ.xyzw VF07, 2(VI01)   ; z of group 0
+        NOP                             NOP
+        MULAx.xyzw ACC, VF01, VF05x     NOP
+        MADDAx.xyzw ACC, VF02, VF06x    NOP
+        MADDAx.xyzw ACC, VF03, VF07x    NOP
+        MADDw.xyzw VF08, VF04, VF00w    NOP                     ; vertex 0
+
+        NOP                             NOP
+        NOP                             NOP
+        NOP                             NOP
+        MULAy.xyzw ACC, VF01, VF05y     DIV Q, VF00w, VF08w     ; 1/w of vertex 0
+        MADDAy.xyzw ACC, VF02, VF06y    NOP
+        MADDAy.xyzw ACC, VF03, VF07y    NOP
+        MADDw.xyzw VF09, VF04, VF00w    NOP                     ; vertex 1
+
+        NOP                             NOP
+        NOP                             NOP
+        NOP                             NOP
+        MULAz.xyzw ACC, VF01, VF05z     DIV Q, VF00w, VF09w     ; 1/w of vertex 1
+        MADDAz.xyzw ACC, VF02, VF06z    NOP
+        MADDAz.xyzw ACC, VF03, VF07z    NOP
+        MADDw.xyzw VF10, VF04, VF00w    NOP                     ; vertex 2
+
+        NOP                             IADDIU VI01, VI01, 7    ; group 1
+        NOP                             IADDIU VI02, VI02, 8    ; 80
+        MULq.xyz VF08, VF08, Q          NOP                     ; vertex 0 / w
+        MULAw.xyzw ACC, VF01, VF05w     DIV Q, VF00w, VF10w     ; 1/w of vertex 2
+        MADDAw.xyzw ACC, VF02, VF06w    LQ.xyzw VF05, 0(VI01)   ; x of group 1
+        MADDAw.xyzw ACC, VF03, VF07w    NOP
+        MADDw.xyzw VF11, VF04, VF00w    NOP                     ; vertex 3
+
+; ---- kernel: start group j, finish group j-1 ------------------------------------------------
+group_loop:
+        FTOI4.xy VF12, VF08             LQ.xyzw VF06, 1(VI01)   ; vertex 4j-4 to 12.4; y of group j
+        FTOI0.z VF12, VF08              LQ.xyzw VF07, 2(VI01)   ; z of group j
+        MULq.xyz VF09, VF09, Q          NOP                     ; vertex 4j-3 / w
+        MULAx.xyzw ACC, VF01, VF05x     DIV Q, VF00w, VF11w     ; 1/w of vertex 4j-1
+        MADDAx.xyzw ACC, VF02, VF06x    NOP
+        MADDAx.xyzw ACC, VF03, VF07x    SQ.xyzw VF12, 1(VI02)   ; XYZ2 of vertex 4j-4
+        MADDw.xyzw VF08, VF04, VF00w    NOP                     ; vertex 4j
+
+        FTOI4.xy VF12, VF09             NOP                     ; vertex 4j-3
+        FTOI0.z VF12, VF09              NOP
+        MULq.xyz VF10, VF10, Q          NOP                     ; vertex 4j-2 / w
+        MULAy.xyzw ACC, VF01, VF05y     DIV Q, VF00w, VF08w     ; 1/w of vertex 4j
+        MADDAy.xyzw ACC, VF02, VF06y    NOP
+        MADDAy.xyzw ACC, VF03, VF07y    SQ.xyzw VF12, 3(VI02)   ; XYZ2 of vertex 4j-3
+        MADDw.xyzw VF09, VF04, VF00w    NOP                     ; vertex 4j+1
+
+        FTOI4.xy VF12, VF10             NOP                     ; vertex 4j-2
+        FTOI0.z VF12, VF10              NOP
+        MULq.xyz VF11, VF11, Q          NOP                     ; vertex 4j-1 / w
+        MULAz.xyzw ACC, VF01, VF05z     DIV Q, VF00w, VF09w     ; 1/w of vertex 4j+1
+        MADDAz.xyzw ACC, VF02, VF06z    NOP
+        MADDAz.xyzw ACC, VF03, VF07z    SQ.xyzw VF12, 5(VI02)   ; XYZ2 of vertex 4j-2
+        MADDw.xyzw VF10, VF04, VF00w    NOP                     ; vertex 4j+2
+
+        FTOI4.xy VF12, VF11             IADDIU VI01, VI01, 7    ; vertex 4j-1; group j+1
+        FTOI0.z VF12, VF11              IADDIU VI02, VI02, 8    ; output of group j
+        MULq.xyz VF08, VF08, Q          NOP                     ; vertex 4j / w
+        MULAw.xyzw ACC, VF01, VF05w     DIV Q, VF00w, VF10w     ; 1/w of vertex 4j+2
+        MADDAw.xyzw ACC, VF02, VF06w    LQ.xyzw VF05, 0(VI01)   ; x of group j+1 (x[w] read at w4)
+        MADDAw.xyzw ACC, VF03, VF07w    IBNE VI01, VI05, group_loop
+        MADDw.xyzw VF11, VF04, VF00w    SQ.xyzw VF12, -1(VI02)  ; vertex 4j+3; XYZ2 of vertex 4j-1
+
+; ---- epilogue: finish group 8 ---------------------------------------------------------------
+finish_group_8:
+        FTOI4.xy VF12, VF08             NOP                     ; vertex 32
+        FTOI0.z VF12, VF08              NOP
+        MULq.xyz VF09, VF09, Q          NOP                     ; vertex 33 / w
+        NOP                             DIV Q, VF00w, VF11w     ; 1/w of vertex 35
+        NOP                             NOP
+        NOP                             SQ.xyzw VF12, 1(VI02)   ; XYZ2 of vertex 32
+        NOP                             NOP
+
+        FTOI4.xy VF12, VF09             NOP                     ; vertex 33
+        FTOI0.z VF12, VF09              NOP
+        MULq.xyz VF10, VF10, Q          NOP                     ; vertex 34 / w
+        NOP                             NOP
+        NOP                             NOP
+        NOP                             SQ.xyzw VF12, 3(VI02)   ; XYZ2 of vertex 33
+        NOP                             NOP
+
+        FTOI4.xy VF12, VF10             NOP                     ; vertex 34
+        FTOI0.z VF12, VF10              NOP
+        MULq.xyz VF11, VF11, Q          NOP                     ; vertex 35 / w
+        NOP                             NOP
+        NOP                             NOP
+        NOP                             SQ.xyzw VF12, 5(VI02)   ; XYZ2 of vertex 34
+        NOP                             NOP
+
+        FTOI4.xy VF12, VF11             NOP                     ; vertex 35
+        FTOI0.z VF12, VF11              NOP
+        NOP                             NOP
+        NOP                             NOP
+        NOP                             NOP
+        NOP                             SQ.xyzw VF12, 7(VI02)   ; XYZ2 of vertex 35
+        NOP                             NOP
+        NOP                             NOP
+        NOP                             NOP
+        NOP                             XGKICK VI03             ; four words after the last SQ
+        NOP                             NOP
+        NOP[E]                          NOP
+        NOP                             NOP
+        .align 4
+cube_vu1_hand_end:

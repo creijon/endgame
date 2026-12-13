@@ -1,0 +1,580 @@
+     DESIGNING AND PROGRAMMING
+          THE EMOTION ENGINE
+                          EMOTION SYNTHESIS REQUIRES A HUGE AMOUNT OF CALCULATION FOR THE
+
+                          PHYSICAL AND THOUGHT SIMULATION NEEDED TO GENERATE HUMAN
+
+                          EMOTIONAL REPRESENTATION WITH REALISTIC COMPUTER GRAPHICS OUTPUT.
+
+                          TO ACHIEVE THIS, THE EMOTION ENGINE MAIN PROCESSOR CONTAINS THREE
+
+                          INDEPENDENT FLOATING-POINT PROCESSORS.
+
+
+                                    A home entertainment computer,           nology enables a very wide memory band-
+                          the so-called consumer video game, requires        width such as 2,048 bits in one die. By insert-
+                          perfect compatibility in its parts. The console    ing the EDRAM into the rendering engine,
+                          cannot change its functions or performance         we greatly reduced the demand for a high
+                          during its lifetime. As all CD disks can be        bandwidth between memory and processor.
+                          played on all CD players, all application titles   This eliminates a bottleneck with the pixel fill
+                          must execute on all versions of the console.       rate, which has been a problem with the pre-
+                          For this tight compatibility, no specification     sent rendering engine, and improves the draw-
+                          change, including frequency improvement, is        ing performance dynamically.
+                          allowed. Considering this, we have developed          Then the geometry process performance
+                          a new entertainment computer system                became relatively insufficient because of the
+         Masaaki Oka      designed to provide the highest performance.       improved drawing performance. To reinforce
+                          We adopted the latest technology and the           geometry processing and distribute the load,
+     Masakazu Suzuoki     most advanced manufacturing technology in          we designed the architecture differently from
+                          the early design stages to secure a long prod-     the previous version. Our new architecture
+         Sony Computer    uct life with the same high performance.           runs geometry engines in parallel and allows
+                             High-quality computer graphics and good-        two or more processors to share the same ren-
+          Entertainment   quality entertainment software require a huge      dering engine through timesharing. This
+                          amount of calculation to provide attractive        approach sets the rendering engines in paral-
+                          graphics and to simulate thinking inference        lel. Here, we describe the architecture of our
+                          and physical phenomenon. To produce these          system, the programming paradigm, and a
+                          features, the new product needs ample com-         programming example on this processor.
+                          puting resources.
+                             One of the most advanced manufacturing          Architecture overview
+                          technologies necessary for improving perfor-          Our system consists of a graphics synthe-
+                          mance in computer graphics is the embedded         sizer, the Emotion Engine, an I/O processor
+                          DRAM, which is equipped with both an               (IOP), and a sound-processing unit (SPU).
+                          operation circuit and memory. EDRAM tech-          Figure 1 shows the system’s block diagram.
+
+
+20                                                                                            0272-1732/99/$10.00  1999 IEEE
+   The IOP controls peripheral devices such verted from digital to analog, and the final
+as a controller and a disk drive and detects video image appears on a TV screen.
+controller input, which is sent to the Emotion       Figure 2 shows the block diagram of the
+Engine. According to this sig-
+nal, the Emotion Engine
+                                                         RDRAM            RDRAM
+updates the internal virtual                           (128 Mbytes) (128 Mbytes)
+world of the game program
+within the video frame rate.                                         16                                           Digital
+Many physical equations                                                                                            RGB
+                                                                  Emotion           64            Graphics
+need to be solved to deter-
+                                                                  Engine                         synthesizer
+mine the behavior of the                                                                                          Analog
+characters in the game world.                                                                                      RGB
+After this is determined, the
+                                                                        32                                        Analog
+calculated object position is
+                                      IEEE 1394                                                                     L/R
+transformed according to the                                   I/O processor
+                                                                                    32
+                                                                                           SDRAM          Sound
+viewpoint, and a drawing               USB  (2)
+                                                                   (IOP)                 (16 Mbytes)    processor
+                                      Controller
+command sequence (display                                                                                         Digital
+list) is generated. When the                                                                                        L/R
+                                                                              16
+graphics synthesizer receives
+the display list, it draws the                                                   Operating system
+                                                        PCMCIA interface                                      DVD
+primitive shape based on con-                                                          ROM
+nected triangles on the frame
+buffer. The contents of the         Figure 1. System block diagram.
+frame buffer are then con-
+
+                                                                                                                                 Graphics
+                                                                                                                                synthesizer
+                                     Complex operation                                                   Fixed operation
+
+    Cop1                                                                Cop2
+
+    FPU                IU 0      IU 1
+                                                                         VU                    EFU             VU
+                     (64 bits) (64 bits)               128
+                                                                                                                          GIF
+                  I$         D$        SPR                     Instruction Data               Instruction Data
+             (16 Kbytes) (8 Kbytes) (16 Kbytes)                 memory memory                  memory memory
+
+
+           RISC
+                                                                   VPU0                          VPU1
+           core
+
+                                            128
+
+                                                           Image
+                              10-channel                 processing               RDRAM                         I/O
+                                DMAC                         unit                 interface                  interface
+                                                            (IPU)
+
+
+
+
+                                                                              External memory              Peripherals
+
+
+                      Cop Coprocessor             EFU Elementary function unit                  IU Integer unit
+                       D$ Data cache memory       GIF Graphics synthesizer interface unit     SPR Scratchpad RAM
+                     DMAC DMA controller            I$ Instruction cache memory                VU Vector processor unit
+
+
+
+ Figure 2. Processor organization.
+
+
+
+
+                                                                                                NOVEMBER–DECEMBER 1999                    21
+              EMOTION ENGINE
+
+
+
+                                      Emotion Engine, the main processor. It con-                        floating-point coprocessor, which is the over-
+                                      sists of three independent processors. One is                      all controller. The others are floating-point
+                                      a traditional MIPS-based processor with a                          vector processors: VPU0 and VPU1. VPU0
+                                                                                                         processes thought simulation and physical
+                                                                                                         simulation while VPU1 supports fixed geom-
+                    Table 1. Main features of the Emotion Engine.
+                   FMAC: floating-point multiply-adder-calculator;
+                                                                                                         etry operations such as simple 4 × 4-matrix
+                             FDIV: floating-point divider.
+                                                                                                         operation and perspective correction. For local
+                                                                                                         parallelism, each VPU has a SIMD-VLIW
+                Feature                    Description                                                   architecture. In addition, the Emotion Engine
+                CPU                        MIPS III two-issue superscalar                                includes an image processing unit (IPU) for
+                                           with 128-bit multimedia extension                             real-time image data decompression to save
+                  Instruction cache        16 Kbytes, two-way                                            the main memory. Table 1 lists the basic fea-
+                  Data cache               8 Kbytes, two-way                                             tures of the Emotion Engine.1,2
+                  Scratchpad RAM (SPR) 16 Kbytes                                                            Figure 3 shows the VPU1 block diagram.
+                Data bus                   128 bits                                                      VPU0 has the same microarchitecture as the
+                FPU                        1 FMAC + 1 FDIV                                               VPU1 except for the coprocessor path and
+                VPU                        Five-way, 64-bit VLIW                                         the memory sizes. The data memory and the
+                  VPU0                     4 FMACs + 1 FDIV                                              floating-point registers have a 128-bit width
+                  VPU1                     4 FMACs + 1 FDIV                                              interface with the 128-bit registers divided
+                  Elementary function unit 1 FMAC + 1 FDIV                                               into four 32-bit fields (x,y,z,w). Four float-
+                IPU                        MPEG-2 decode accelerator                                     ing-point         multiply-adder-calculators
+                DMA controller (DMAC)      10 channels                                                   (FMACs) are applied to each field respec-
+                System clock               250 MHz                                                       tively. The throughput of an FMAC is one
+                                                                                                         clock cycle. This means the VPU can execute
+
+
+        VU                                                                                         128              Path 1
+                                          Upper instruction     Lower instruction
+                         64                                                                                16
+             128                                       32                           32
+
+
+                                                                                                           16
+
+                              Upper execution unit                    Lower execution unit
+
+
+
+
+                                                                       RANDU/etc.
+             Floating                                                                                            Integer
+
+                              FMACw    FMACz   FMACy   FMACx
+                                                                                                   FDIV
+                                                               FDIV                         IALU
+             registers                                                                                          registers
+                                                                                    LSU             EFU
+             (128 bits                                                                             FMAC          (16 bits       GIF
+               x 32)                                                                                              x 16)                     64
+
+
+                               128                                                                         16
+                                                                                          128
+
+
+
+                              Instruction memory                       Data memory                                     Path 2
+                                  (16 Kbytes)                           (16 Kbytes)
+                                                                                                                    128
+
+                                               64                                         128
+
+                                                                                                                                      128
+                                                                              VIF
+
+                                                                                          128                                         Path 3
+                                      Main Bus
+
+
+Figure 3. VPU1 block diagram.
+
+
+
+
+22                 IEEE MICRO
+the following vector calcula-
+tion in one cycle:                                                        PlayStation2
+                                      On 13 September in Japan, Sony Computer Entertainment (SCE) disclosed the next-gen-
+  x3 = x0 × x1 + x2                eration game console called PlayStation2. PS2 is the successor to the original PlayStation,
+  y3 = y0 × y1 + y2                50 million sets of which have been sold worldwide.
+  z3 = z0 × z1 + z2                   PS2 replaces the CD-ROM drive in PlayStation1
+  w3 = w0 × w1 + w2                with a DVD-ROM drive that can play DVD videodiscs.
+                                   PS2 also contains the whole circuit of the PS1 micro-
+This type of equation fre-         processor core as an I/O controller that enables PS1
+quently appears in computer        compatibility. Furthermore, PS2 supports some gen-
+graphics, physical simulation,     eral I/O formats such as the IEEE 1394 (iLink) and Uni-
+and other vector calculations.     versal Serial Bus for future extension, especially for
+   The instruction memory is       the future network extension planned for 2001 avail-
+64 bits wide; one instruction      ability.
+consists of 32-bit upper and          The Emotion Engine described in this article is the
+lower fields that execute on the   central processor in the PS2 system and is designed for
+same clock cycle. The upper        real-time entertainment. The PlayStation’s target appli- Figure A. PS2 outlook.
+field controls the FMACs, and      cation is entertainment, not office applications.
+the lower controls the load-
+store functions as well as the
+divider. Figure 4 shows the                                               64
+instruction format of the VPU,                            32                                 32
+and Table 2 lists basic com-
+                                                      Upper field                     Lower field
+puter graphics performance
+using VPU0 and VPU1.
+                                                Flags       dest     ft        fs       fd        opc
+VPU programming paradigm                          7            4     5         5        5           7
+   Figure 5 (next page) shows                                                                       Opcode
+the VPU1 macro data flow.                                                                           fd floating registers
+                                                                                                    fs floating registers
+Memory access cycles are hid-
+                                                                                                    ft floating registers
+den under the floating-point                                                                        Destination field
+operation cycles to achieve                                                                         Flags
+effective performance. The
+basic concept of the data flow      Figure 4. VPU instruction format.
+consists of
+
+ 1. loading source data from the large main                                        Table 2. VPU features.
+    memory to local data memory,
+ 2. reading from the local data memory,                 Feature                    Description          VPU0                VPU1
+ 3. calculating the data,                               Floating-point registers    128 bits × 32
+ 4. storing the result back to the local data           Integer registers            16 bits × 16
+    memory, and                                         FMAC                   Single-precision FP × 4
+ 5. sending the result to the graphics syn-               Multiply/add                 1 cycle
+    thesizer.                                             Min/max                      1 cycle
+                                                        FDIV                   Single-precision FP × 1
+   The local memory is quad-buffered,                     Divide                       7 cycles
+pipelining the execution of each step. For this           Square root (SQRT)           7 cycles
+requirement the local memory has a logical                Inverse SQRT                13 cycles
+triple port for the processor, direct memory            Instruction bus                 64 bits
+access between main memory and the local                Coprocessor bus                                128 bits                 —
+memory, and direct memory access between                Instruction memory                             4 Kbytes             16 Kbytes
+the local memory and the graphics synthesiz-            Data memory                                    4 Kbytes             16 Kbytes
+er interface unit (GIF).
+
+
+                                                                                                       NOVEMBER–DECEMBER 1999           23
+                EMOTION ENGINE
+
+
+
+                                                                                      play list format. After the DMAC sends the
+                                                             VPU1
+                                                                                      list from the main memory to the VIF, the
+           Registers            VU core             Instruction                       VIF decodes the header of the list (VIFcode).
+                                                     memory                           The VIFcode contains the size and location
+                                 Port 2                                               information of the following list. According
+                                  128                                                 to the VIFcode instruction, the VIF delivers
+                                                                                      the contents of the list to the proper address
+                                                                  64 Port 3           of the VPU instruction or data memory. The
+           Buffer 0       Buffer 1   Buffer 2         Buffer 3                        VIFcode also has special assignments that
+                                                                      DMA
+                                                                                      indicate when to start the VPU program. This
+                Port 1                  Data memory                                   special code is followed after all the VPU
+                                           Main bus
+                                                                                      memory setup is completed. Figure 7 shows
+         128     DMA                                                                  the VIFcode’s instruction format.
+                                                                                         After the VIF activates the VPU core (VU),
+                              Main memory
+                                                                                      the core executes the program in instruction
+                                                                                      memory. After a floating-point calculation is
+Figure 5. VPU macro data flow.                                                        completed, the VU sends the results to the
+                                                                                      graphics synthesizer through the GIF.
+
+                                                                        128                            VPU0/VPU1 collaboration
+                                                                                                           The processor connection
+                                                        VIFcode        Program                          topology is important for par-
+                                                            (sent to instruction memory)
+                                                                                                        allel processing performance.
+                                                        VIFcode       Matrix data                       The complete symmetrical
+                                                                (sent to data memory)                   duplication of the processors
+                  32                                    VIFcode      Texture data                       does not effectively increase
+                                                            (sent to graphics synthesizer)              the total system performance,
+      ID Size         Addr
+                                                        VIFcode                                         which includes software pro-
+        8      8     16
+                                                               1st chunk of vertex data                 ductivity. Our approach is to
+                       Destination address                      (sent to data memory)                   fix the role of VPU0 and
+                       Data size                        VIFcode                                         VPU1 in advance.
+                       Instruction                             2nd chunk of vertex data                    VPU1 works independent-
+                                                                (sent to data memory)                   ly for fixed, simple geometry
+     VIFcode format
+                                                                                                        operations that generate dis-
+Figure 6. Typical VPU display list format.                                                              play lists to be sent to the
+                                                                                                        graphics synthesizer. For
+                                                                                                        example, geometry transfor-
+          32                                                                           mation   of background    buildings in a racing
+   4a Size Addr       Send following size words to addr of instruction memory
+                                                                                       game  is very simple  because  the coordinate of
+    8 8        16                                                                      vertices comprising    a building  can be calcu-
+   60 Size Addr       Send following size words to addr of data memory                 lated with  one 4 ×  4  matrix and  one division
+                                                                                       operation. The main CPU, with its complex
+   14 -      Addr     Start VU program from addr                                       functions, is unnecessary in such a simple
+   13 -         -     Wait for all execution and DMA transaction                       operation. However, output data may be very
+                                                                                       large because simple geometry operations do
+Figure 7. VIF instruction example.                                                     not require the operation cycles per geometry
+                                                                                       transformation of the vertex. So VPU1’s out-
+                                                                                       put should not be transferred through the
+                                      The VPU program and data are provided main bus. To avoid disturbing other opera-
+                                   from the main memory through the DMA tions on the main data bus, we gave VPU1 an
+                                   controller (DMAC) and the VPU interface exclusive path to the graphics synthesizer.
+                                   unit (VIF). This input data is called the 3D           On the other hand, VPU0 works as a
+                                   display list. Figure 6 shows a typical 3D dis- coprocessor to the CPU core for complex pro-
+
+
+24                 IEEE MICRO
+cedures such as physical simulations. In the
+                                                                   Main
+racing game just mentioned, VPU0 may cal-                         memory
+                                                                                   VPU1
+                                                                                                           Rendering
+culate the behavior of the suspension and fric-                                                  +          engine
+                                                     VPU0
+tion to the ground. The result may be a                            SPR
+display list or front-end data for VPU1. In any      CPU                           DMA           Arbiter
+                                                                                                 (GIF)
+case, the size of the output data produced per
+unit time may not be as large because the          (a)
+VPU0 task to produce a similar amount of                                    (Secondary buffer)
+output is more complex and time consuming                          Main
+                                                                  memory
+than that of VPU1. Therefore the VPU0
+result is buffered temporarily in the scratchpad                                   DMA
+RAM. Using the scratchpad RAM as a hub,              VPU0
+                                                                                                           Rendering
+                                                                   SPR                   VPU1               engine
+the data is transferred to the graphics synthe-      CPU
+sizer or to VPU1 under software control.                        (Primary buffer)
+   Figure 8 shows a serial and parallel connec-    (b)
+tion example. In the serial connection appli-
+cation, the VPU0 output data is stored in the       Figure 8. Multiple display list data flow: parallel connection
+scratchpad memory temporarily and also is           (a) and serial connection (b).
+sent to VPU1. In this case, VPU0 works as
+VPU1’s preprocessor. In the parallel connec-
+tion application, it is possible to send two
+independent display lists asynchronously from
+VPU0 and VPU1. For this requirement, the
+graphics synthesizer contains two sets of inter-
+nal contexts (the drawing environment). Most
+rendering commands have a context ID field.
+It enables the graphics synthesizer to distin-
+guish which context each command uses.
+   Parallel connection has another merit. After
+simulating an application, we found that           (a)
+VPU1 did not continuously generate the
+resulting display list. This happened because
+VPU1 must suspend sending the output dis-
+play list until the entire input data chunk is
+prepared. However, the microrendering
+pipeline requires a constant input of data. As
+a result, the GIF monitors the status of the
+graphics synthesizer. If there is no data from
+VPU1 and the graphics synthesizer is idle, the
+GIF reads from the scratchpad RAM or main
+memory, where VPU0 may have prepared its           (b)
+own display list in parallel. Figure 9a shows       Figure 9. Multiple display list example:
+the image generated by VPU1. The additional         VPU1-generated image (a) and final VPU0-
+display list generated by VPU0 is merged with       merged image (b).
+this. Figure 9b shows the final image.
+
+Programming sample                                 of the terrain changes the speed of the wave
+   Here, we show an example of the collabo-        motion. Since the shallow bed decreases the
+ration of VPU1 and VPU0 serial connection.         speed of the wave, we can simulate the wave
+Image 1 in Figure 10 (next page) shows one         motion lapping along the terrain using the
+scene of a demonstration simulating the wave       integral of depth from a wave source to an
+motion along the terrain and the refraction        arbitrary point as the phase angle of the wave
+and reflection of the water surface. The shape     in a simple physical model.
+
+
+                                                                                                NOVEMBER–DECEMBER 1999   25
+              EMOTION ENGINE
+
+
+
+                                   To simulate refraction and reflection, we        2. Calculate the effect of the terrain’s shape for
+                                piled up an opaque surface and two semitrans-          wave motion. Integrate the water depth
+                                parent surfaces, as shown in Figure 11. The bot-       from a wave source to each point to
+                                tom layer is drawn as terrain, and the second          obtain/calculate the wave’s phase angle.
+                                and the third layers as the water’s surface. The    3. Render the terrain. Calculate the geome-
+                                second surface uses the modulated texture of           try operation and render the terrain.
+                                the terrain to render the refraction; the third     4. Generate the wave’s shape. Generate the
+                                surface uses the sky and cloud textures to ren-        wave’s shape from the phase angle using
+                                der the reflection. The flow of the calculation        a trochoid curve.
+                                and rendering occurs in the following six steps:    5. Render the wave’s refraction. Calculate view
+                                                                                       vectors to each point and the normal vec-
+                                 1. Generate the terrain. Generate the terrain’s       tors on it. Calculate refraction vectors
+                                    shape by the fractal method.                       from the view vectors and normal vectors.
+                                                                                       Modulate the underwater texture accord-
+                                                                                       ing to the refraction vectors. Render the
+                                                                                       semitransparent wave surface using the
+                                                                                       modulated underwater texture.
+                                                                                    6. Render the wave’s reflection. Calculate
+                                                                                       reflection vectors from view vectors and
+                                                                                       normal vectors. Modulate the sky and
+                                                                                       cloud textures according to the reflection
+                                                                                       vectors. Render the semitransparent wave
+                                                                                       surface using the modulated sky and
+                                                                                       cloud textures.
+
+
+                                                                                   Hardware resource allocation
+                                                                                      Considering the characteristics of the six
+                                                                                   process steps, we allocated the hardware
+                                                                                   resources (processor and memory) to each
+                                                                                   process in advance.
+Figure 10. Wave motion image.                                                         Steps 1 and 2 need to read and generate
+                                                                                   large-scale data and store it. The calculation
+                                                                                                    includes many conditional
+                                                                                                    branches and variable-length
+                                                                                                    loops. These processes are
+                                                                                                    suitable for the CPU core and
+                                                                                                    the main memory.
+          Triangle strip
+                                 3rd layer: Reflection surface                                         VPU1 and its local memo-
+                                                                                                    ry process step 3 most effec-
+                                                                                                    tively because the calculation
+                                                                                                    algorithm is a combination of
+                                                                                                    simple geometry operations
+          Triangle strip
+                                 2nd layer: Refraction surface                                      and the result is output to the
+                                                                                                    graphics synthesizer. We
+                                                                                                    divide the mesh data repre-
+                                                                                                    senting the terrain shape into
+                                                                                                    many triangle strips, the data
+          Triangle strip
+                                   1st layer: Terrain surface                                       length of which is small
+                                                                                                    enough to keep it in VPU1’s
+                                                                                                    local memory.
+Figure 11. Two semitransparent surfaces on top of one opaque surface.                                  Steps 4, 5, and 6 need vec-
+                                                                                                    tor normalization or vector
+
+
+26                IEEE MICRO
+products, and they are more complicated than                                                                   CPU core
+the simple geometry operations. These calcu-
+                                                                                                                    Terrain data
+lations are suitable for VPU0 using the CPU
+core’s conditional branch commands. We can
+                                                              Scratchpad
+also divide the wave surface mesh data into                                                3D display
+                                                                                           list of wave      Main memory
+small triangle strips to keep it in the VPU0
+local memory with steps 4 to 6. After the           3D display
+                                                    list of wave
+process of each strip in VPU0 completes,
+VPU1 processes the output data for geome-                                                                           Wave phase
+try operations. VPU0 passes the preoperated                                                3D display
+                                                                                           list of terrain
+data to VPU1 through the scratchpad mem-
+ory.
+   Figure 12 shows the data flow of this exam-               VPU1 memory                                     VPU0 memory
+ple according to our hardware allocation. In
+this example, the load of calculation is largest                         2D display
+in steps 4 to 6, but we can almost fully process     2D display          list of terrain
+                                                     list of wave
+them in VPU0, VPU1, and scratchpad mem-
+ory. The CPU core and main memory are
+used only for conditional branch and data                Graphics synthesizer
+input operations. This means the CPU core
+and the main memory can support other                Figure 12. VPU0 calculates the three-dimensional wave shape using the
+operations at the same time as steps 4 to 6.3-6      local memory then stores the result in the Scratchpad.
+
+
+
+                                                    Acknowledgments
+
+T    he Emotion Engine can optimize the allo-
+     cation of hardware resources according to
+the necessary amount of memory and the
+                                                      We thank all other members of the next-
+                                                    generation PlayStation team, especially Hide-
+                                                    taka Magoshi and Mena Sato for their careful
+complexity of calculation. This ability gives       review of this issue and helpful advice.
+the following advantages to programmers:
+                                                    References
+  • They can easily obtain local high perfor-        1. K. Kutaragi et al., “A Micro Processor with a
+    mance because each local processor is               128b CPU, 10 Floating-Point MACs, 4
+    designed to the specific application style.         Floating-Point Dividers, and an MPEG2
+  • They can easily obtain the highest per-             Decoder,” ISSCC (Int’l Solid-State Circuits
+    formance because the connection of each             Conf.) Digest of Tech. Papers, Feb. 1999, pp.
+    local processor is selectable by software           256-257.
+    through fast local scratchpad memory.            2. F.M. Raam et al., “A High Bandwidth
+                                                        Superscalar Microprocessor for Multimedia
+  In addition, although the macro dataflow              Applications,” ISSCC Digest of Technical
+path is different, the microarchitecture of             Papers, Feb. 1999, pp. 258-259.
+VPU0 and VPU1 is identical. It provides              3. B.B. Mandelbrot et al., “Fractional Brownian
+another merit:                                          Motions, Fractional Noises and Applica-
+                                                        tions,” SIAM Review, Vol. 10, No. 4, Oct.
+  • It is easy to obtain high reliability because       1968, pp. 422-437.
+    the prototyping on VPU0’s macroarchi-            4. B.B. Mandelbrot, The Fractal Geometry of
+    tecture before production on VPU1’s                 Nature, Freeman & Co., New York, 1982.
+    microarchitecture is possible.                   5. D.R. Peachey, “Modeling Waves and Surf”
+                                                        Proc. Siggraph 86, ACM, New York, Aug.
+   These advantages allow programmers to                1986, pp. 65-74.
+suggest many new ideas. We believe these             6. A. Fournier, “A Simple Model of Ocean
+challenges produce many good-quality enter-             Waves,” Proc. Siggraph 86, ACM, Aug.
+tainment software packages.             MICRO           1986, pp. 75-84.
+
+
+
+                                                                                               NOVEMBER–DECEMBER 1999         27
+     EMOTION ENGINE
+
+
+
+                    Masaaki Oka is vice president of Sony Com-             Laboratory, where he developed real-time
+                    puter Entertainment, Tokyo, where he is                computer graphics systems. His technical
+                    responsible for LSI architecture. His techni-          interests include image processing, computer
+                    cal interests include computer generation of           graphics, digital signal processing, and com-
+                    graphics images. Oka received the BS degree            piler optimization. Suzuoki received the MS
+                    in science from Kyoto University, Kyoto,               degree in electronic engineering from Tokyo
+                    Japan.                                                 University, Tokyo, Japan.
+
+                    Masakazu Suzuoki is a seminar director in the            Direct questions to Masakazu Suzuoki at
+                    Software Development Department in Sony                Sony Computer Entertainment, 7-1-1 Akasa-
+                    Computer Entertainment. Previously, he was             ka, Minato-ku, Tokyo, 107-0052 Japan,
+                    assigned to Sony’s Information Processing              suzu@rd.scei.sony.co.jp.
+
+
+
+
+               STIQUITO™ for beginners
+               An Introduction to Robotics
+               James M. Conrad and Jonathan W. Mills
+
+               This new book on Stiquito™ presents the a unique opportunity to learn about the field of engineering,
+               electronics, and robotics in an original way. Materials and instructions to build the Stiquito robot and
+               its electronic controls are included in the text.
+                                                                          168 pages. Dec. 1999. ISBN 0-8186-7514-4.
+                                                                    Catalog # BP07514 — 24.00 Members / $30.00 List
+                                                                                            Price includes the robot kit
+               STIQUITO™
+               Advanced Experiments with a Simple and Inexpensive Robot
+               James M. Conrad and Jonathan W. Mills
+
+               Experiments in this advanced text lead the reader on a tour of the current state of robotics research.
+               The authors describes the building process, modifications, and increased load capacity.
+               Other chapters examine designs for simple controllers to enhance functionality and hardware upgrades
+               that allow the robot to perform independent, intelligent operations.
+                                                                           328 pages. Dec. 1997. ISBN 0-8186-7408-3.
+                                                                   Catalog # BP07408 — $36.00 Members / $48.00 List
+                                                                                            Price includes the robot kit
+
+
+                                                     Order Today!
+                                      Online Catalog                 In the U.S. & Canada call
+                                    http://computer.org                +1 800 CS BOOKS
+
+
+
+
+28     IEEE MICRO
+

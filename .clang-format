@@ -1,0 +1,103 @@
+# Formatting for endgame, for clang-format 20 or newer (BinPackParameters: AlwaysOnePerLine needs 20;
+# /usr/bin/clang-format here is 21). The layout follows Spock: Allman braces, four-space indent,
+# references and pointers bound to the name, every parameter list with two or more parameters
+# broken after the open paren with one parameter per line, and constructor initialiser lists one
+# per line with the colon and each comma at the first tab stop:
+#
+#     Conductor::Conductor(
+#         Foundry &foundry,
+#         Presenter &presenter,
+#         uint32_t framesInFlight)
+#         : m_foundry(foundry)
+#         , m_presenter(presenter)
+#         , m_framesInFlight(framesInFlight)
+#     {
+#
+# Hand-laid tables, such as the packed register enums in hw.h, sit between
+# "// clang-format off" and "// clang-format on" comments.
+---
+Language: Cpp
+Standard: c++20
+BasedOnStyle: LLVM
+
+# Member initialiser lists
+BreakConstructorInitializers: BeforeComma
+ConstructorInitializerIndentWidth: 4
+PackConstructorInitializers: Never
+BreakInheritanceList: BeforeComma
+
+# Parameter and argument lists
+AlignAfterOpenBracket: AlwaysBreak
+BreakAfterReturnType: None
+PenaltyReturnTypeOnItsOwnLine: 1000
+BinPackParameters: AlwaysOnePerLine
+BinPackArguments: true
+AllowAllArgumentsOnNextLine: true
+
+# Indentation and line length
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ContinuationIndentWidth: 4
+ColumnLimit: 120
+AccessModifierOffset: -4
+IndentCaseLabels: false
+IndentPPDirectives: None
+IndentExternBlock: NoIndent
+NamespaceIndentation: None
+FixNamespaceComments: true
+
+# Braces: Allman everywhere except namespaces and extern blocks, whose brace stays on the line
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterCaseLabel: true
+  AfterClass: true
+  AfterControlStatement: Always
+  AfterEnum: true
+  AfterFunction: true
+  AfterNamespace: false
+  AfterStruct: true
+  AfterUnion: true
+  AfterExternBlock: false
+  BeforeCatch: true
+  BeforeElse: true
+  BeforeLambdaBody: false
+  BeforeWhile: false
+  IndentBraces: false
+  SplitEmptyFunction: true
+  SplitEmptyRecord: true
+  SplitEmptyNamespace: true
+AllowShortFunctionsOnASingleLine: All
+AllowShortBlocksOnASingleLine: Always
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortEnumsOnASingleLine: true
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortLambdasOnASingleLine: All
+Cpp11BracedListStyle: true
+
+# Declarations and expressions
+PointerAlignment: Right
+ReferenceAlignment: Pointer
+DerivePointerAlignment: false
+SpaceAfterCStyleCast: false
+BreakTemplateDeclarations: Yes
+AlignOperands: Align
+BreakBeforeBinaryOperators: None
+AlignTrailingComments: true
+AlignEscapedNewlines: Left
+AlignConsecutiveAssignments: None
+AlignConsecutiveDeclarations: None
+ReflowComments: false
+
+# Blank lines and includes
+MaxEmptyLinesToKeep: 1
+KeepEmptyLines:
+  AtStartOfBlock: false
+  AtStartOfFile: true
+  AtEndOfFile: false
+EmptyLineAfterAccessModifier: Never
+EmptyLineBeforeAccessModifier: LogicalBlock
+SeparateDefinitionBlocks: Leave
+IncludeBlocks: Preserve
+SortIncludes: CaseSensitive

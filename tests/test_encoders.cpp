@@ -1,0 +1,299 @@
+// Copyright (c) 2026 Jon Creighton
+// SPDX-License-Identifier: AFL-3.0
+
+// Host-side checks of everything in the framework that does not need the hardware: register
+// encoders against ps2sdk's macros, Packet alignment rules, and the cube's projection maths.
+
+#include "ps2/hw.h"
+#include "ps2/math.h"
+#include "ps2/packet.h"
+#include "ps2sdk_reference.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+
+int failures = 0;
+int checks = 0;
+
+void checkEq(
+    const char *what,
+    uint64_t got,
+    uint64_t want)
+{
+    ++checks;
+    if (got != want)
+    {
+        ++failures;
+        std::printf("FAIL %s: got %016llx want %016llx\n", what, (unsigned long long)got, (unsigned long long)want);
+    }
+}
+
+void checkTrue(
+    const char *what,
+    bool ok)
+{
+    ++checks;
+    if (!ok)
+    {
+        ++failures;
+        std::printf("FAIL %s\n", what);
+    }
+}
+
+#define CHECK_EQ(got, want) checkEq(#got, (uint64_t)(got), (uint64_t)(want))
+#define CHECK(cond) checkTrue(#cond, (cond))
+
+using namespace endgame;
+
+void testGsEncoders()
+{
+    CHECK_EQ(gs::frame(0, 10, gs::PSMCT32, 0), ref::frame(0, 10, 0, 0));
+    CHECK_EQ(gs::frame(140, 10, gs::PSMCT32, 0), ref::frame(140, 10, 0, 0));
+    CHECK_EQ(gs::frame(0x1FF, 0x3F, 0x3F, 0xFFFFFFFF), ref::frame(0x1FF, 0x3F, 0x3F, 0xFFFFFFFF));
+    CHECK_EQ(gs::frame(~0u, ~0u, ~0u, ~0u), ref::frame(~0u, ~0u, ~0u, ~0u));
+
+    CHECK_EQ(gs::zbuf(280, gs::PSMZ32, false), ref::zbuf(280, 0, 0));
+    CHECK_EQ(gs::zbuf(~0u, ~0u, true), ref::zbuf(~0u, ~0u, 1));
+
+    CHECK_EQ(gs::xyoffset(1728 << 4, 1824 << 4), ref::xyoffset(1728 << 4, 1824 << 4));
+    CHECK_EQ(gs::xyoffset(~0u, ~0u), ref::xyoffset(~0u, ~0u));
+
+    CHECK_EQ(gs::scissor(0, 639, 0, 447), ref::scissor(0, 639, 0, 447));
+    CHECK_EQ(gs::scissor(~0u, ~0u, ~0u, ~0u), ref::scissor(~0u, ~0u, ~0u, ~0u));
+
+    CHECK_EQ(gs::test(false, 0, 0, 0, false, false, true, gs::ZTest::gequal), ref::test(0, 0, 0, 0, 0, 0, 1, 2));
+    CHECK_EQ(gs::test(true, 7, 0xFF, 3, true, true, true, gs::ZTest::greater), ref::test(1, 7, 0xFF, 3, 1, 1, 1, 3));
+    CHECK_EQ(gs::depthTest(gs::ZTest::always), ref::test(0, 0, 0, 0, 0, 0, 1, 1));
+    CHECK_EQ(gs::depthTest(gs::ZTest::gequal), 0x50000);
+
+    CHECK_EQ(gs::prim(gs::Prim::triangle, true), ref::prim(3, 1, 0, 0, 0, 0, 0, 0, 0));
+    CHECK_EQ(gs::prim(gs::Prim::triangle, true), 0xB);
+    CHECK_EQ(gs::prim(gs::Prim::sprite, false), 6);
+    CHECK_EQ(
+        gs::prim(gs::Prim::sprite, true, true, true, true, true, true, true, true),
+        ref::prim(6, 1, 1, 1, 1, 1, 1, 1, 1));
+
+    CHECK_EQ(gs::rgbaq(1, 2, 3, 0x80, 1.0f), ref::rgbaq(1, 2, 3, 0x80, 0x3F800000));
+    CHECK_EQ(gs::rgbaq(0xFF, 0xFF, 0xFF, 0xFF, 0.0f), ref::rgbaq(0xFF, 0xFF, 0xFF, 0xFF, 0));
+
+    CHECK_EQ(gs::xyz(1728 << 4, 1824 << 4, 0), ref::xyz(1728 << 4, 1824 << 4, 0));
+    CHECK_EQ(gs::xyz(~0u, ~0u, ~0u), ref::xyz(~0u, ~0u, ~0u));
+    CHECK_EQ(gs::xyz(0x1234, 0x5678, 0x9ABCDEF0), 0x9ABCDEF056781234ull);
+
+    CHECK_EQ(gs::prmodecont(true), ref::prmodecont(1));
+    CHECK_EQ(gs::finish(), 0);
+}
+
+void testPrivilegedEncoders()
+{
+    using namespace gs::priv;
+    CHECK_EQ(pmode(false, true, true, true, false, 0xFF), ref::pmode(0, 1, 1, 1, 0, 0xFF));
+    CHECK_EQ(pmode(false, true, true, true, false, 0xFF), 0xFF66);
+    CHECK_EQ(pmode(true, true, false, false, true, 0), ref::pmode(1, 1, 0, 0, 1, 0));
+    CHECK_EQ(smode2(true, false), ref::smode2(1, 0, 0));
+    CHECK_EQ(smode2(true, true, 3), ref::smode2(1, 1, 3));
+    CHECK_EQ(dispfb(140, 10, gs::PSMCT32), ref::dispfb(140, 10, 0, 0, 0));
+    CHECK_EQ(dispfb(~0u, ~0u, ~0u, ~0u, ~0u), ref::dispfb(~0u, ~0u, ~0u, ~0u, ~0u));
+    CHECK_EQ(display(636, 50, 2, 0, 1919, 447), ref::display(636, 50, 2, 0, 1919, 447));
+    CHECK_EQ(display(~0u, ~0u, ~0u, ~0u, ~0u, ~0u), ref::display(~0u, ~0u, ~0u, ~0u, ~0u, ~0u));
+    CHECK_EQ(bgcolor(1, 2, 3), ref::bgcolor(1, 2, 3));
+    CHECK_EQ(CSR, ref::gsRegCsr());
+    CHECK_EQ(PMODE, ref::gsRegPmode());
+    CHECK_EQ(csrFinish, 2);
+    CHECK_EQ(csrVsint, 8);
+    CHECK_EQ(csrReset, 0x200);
+}
+
+void testGif()
+{
+    // The cube's tag: 36 loops, EOP, PRE with a Gouraud triangle, PACKED, two registers.
+    const Qword tag = gif::tag(
+        36, true, true, gs::prim(gs::Prim::triangle, true), gif::Flg::packed, 2, gif::regs(gif::RGBAQ, gif::XYZ2));
+    CHECK_EQ(tag.lo, ref::gifTag(36, 1, 1, 0xB, 0, 2));
+    CHECK_EQ(tag.hi, 0x51);
+    CHECK_EQ(tag.lo, 0x2005C00000008024ull); // NREG 2, PRIM 0xB<<47, PRE, EOP, NLOOP 36
+
+    const Qword ad = gif::adTag(9);
+    CHECK_EQ(ad.lo, ref::gifTag(9, 1, 0, 0, 0, 1));
+    CHECK_EQ(ad.hi, 0xE);
+    CHECK_EQ(gif::adTag(1, false).lo, ref::gifTag(1, 0, 0, 0, 0, 1));
+    CHECK_EQ(gif::tag(0x7FFF, true, true, 0x7FF, gif::Flg::image, 0xF, 0).lo, ref::gifTag(0x7FFF, 1, 1, 0x7FF, 2, 0xF));
+
+    CHECK_EQ(gif::regs(gif::AD, gif::NOP, gif::ST, gif::PRIM), 0x2FE); // first descriptor lowest
+    CHECK_EQ(gif::ad(gs::FRAME_1, 0x1234).lo, 0x1234);
+    CHECK_EQ(gif::ad(gs::FRAME_1, 0x1234).hi, 0x4C);
+
+    const Qword c = gif::packedRgbaq(0x11, 0x22, 0x33, 0x80);
+    CHECK_EQ(c.lo, 0x0000002200000011ull);
+    CHECK_EQ(c.hi, 0x0000008000000033ull);
+    const Qword v = gif::packedXyz2(0x1234, 0x5678, 0x9ABCDEF0);
+    CHECK_EQ(v.lo, 0x0000567800001234ull);
+    CHECK_EQ(v.hi, 0x000000009ABCDEF0ull);
+    CHECK_EQ(gif::packedXyz2(0, 0, 0, true).hi, 0x0000800000000000ull);
+}
+
+void testVif()
+{
+    CHECK_EQ(vif::unpackV4_32(0, 4, true), 0x6C048000);
+    CHECK_EQ(vif::unpackV4_32(0, 4, true), ref::vifCode(0x8000, 4, ref::vifUnpackCmd(0, 3, 0), 0));
+    CHECK_EQ(vif::unpackV4_32(16, 72, false), ref::vifCode(16, 72, ref::vifUnpackCmd(0, 3, 0), 0));
+    CHECK_EQ(vif::unpackV4_32(88, 1, false, true, true), ref::vifCode(88 | 0x4000, 1, ref::vifUnpackCmd(1, 3, 0), 0));
+    CHECK_EQ(vif::stcycl(1, 1), ref::vifCode(0x0101, 0, ref::vifCmdStcycl(), 0));
+    CHECK_EQ(vif::mscalf(0), ref::vifCode(0, 0, ref::vifCmdMscalf(), 0));
+    CHECK_EQ(vif::mscalf(0), 0x15000000);
+    CHECK_EQ(vif::flush(), ref::vifCode(0, 0, ref::vifCmdFlush(), 0));
+    CHECK_EQ(vif::direct(10), ref::vifCode(10, 0, ref::vifCmdDirect(), 0));
+    CHECK_EQ(vif::direct(65536), 0x50000000);
+    CHECK_EQ(vif::mpg(256, 0), ref::vifCode(0, 0, ref::vifCmdMpg(), 0));
+    CHECK_EQ(vif::mpg(44, 0), 0x4A2C0000);
+    CHECK_EQ(vif::mpg(1, 100), 0x4A010064);
+    CHECK_EQ(vif::base(0), 0x03000000);
+    CHECK_EQ(vif::offset(8), 0x02000008);
+    CHECK_EQ(vif::nop(), 0);
+    CHECK_EQ(vif::code(0x7F, 0xFF, 0xFFFF, true), 0xFFFFFFFF);
+}
+
+void testDma()
+{
+    CHECK_EQ(dma::tag(10, dma::Id::ref, 0x00123450), ref::dmaTag(10, 0, ref::dmaIdRef(), 0, 0x00123450, 0));
+    CHECK_EQ(dma::tag(2, dma::Id::refe, 0x01FFFFF0), ref::dmaTag(2, 0, ref::dmaIdRefe(), 0, 0x01FFFFF0, 0));
+    CHECK_EQ(dma::tag(5, dma::Id::cnt), ref::dmaTag(5, 0, ref::dmaIdCnt(), 0, 0, 0));
+    CHECK_EQ(dma::tag(0xFFFF, dma::Id::end, 0x7FFFFFFF, true, true), ref::dmaTag(0xFFFF, 0, 7, 1, 0x7FFFFFFF, 1));
+    CHECK_EQ(dma::tag(5, dma::Id::cnt), 0x10000005);
+    CHECK_EQ(dma::CHCR(dma::Channel::vif1), 0x10009000);
+    CHECK_EQ(dma::TADR(dma::Channel::gif), 0x1000A030);
+    CHECK_EQ(dma::chcrDirFromMemory | dma::chcrModeChain | dma::chcrTte | dma::chcrStr, 0x145);
+}
+
+void testPacket()
+{
+    alignas(16) Qword storage[8]{};
+    Packet p(storage, 8);
+    CHECK_EQ(p.qwords(), 0);
+    CHECK(p.qwordAligned());
+
+    p.alignForMpg();
+    CHECK_EQ(p.words(), 1); // word 0 -> 1
+    p.alignForMpg();
+    CHECK_EQ(p.words(), 1); // already odd
+    p.word(1);
+    p.alignForMpg();
+    CHECK_EQ(p.words(), 3); // word 2 -> 3
+    p.alignQword();
+    CHECK_EQ(p.words(), 4);
+    p.alignForDirect();
+    CHECK_EQ(p.words(), 7); // word 4 -> 7
+    p.alignForDirect();
+    CHECK_EQ(p.words(), 7);
+    p.word(2);
+    CHECK_EQ(p.qwords(), 2);
+    CHECK_EQ(storage[0].lo, 0x0000000100000000ull); // word 1 holds the 1 written above
+
+    p.reset();
+    const uint32_t t = p.reserveQwords(2);
+    CHECK_EQ(t, 0);
+    p.word(0xAAAA);
+    CHECK_EQ(p.qwords(), 3); // 9 words round up to 3 qwords
+    p.alignQword(0x5555);
+    CHECK_EQ(p.words(), 12);
+    p.setQword(1, 0x1122334455667788ull, 0x99AABBCCDDEEFF00ull);
+    CHECK_EQ(storage[1].lo, 0x1122334455667788ull);
+    CHECK_EQ(storage[1].hi, 0x99AABBCCDDEEFF00ull);
+    CHECK_EQ(storage[2].lo, 0x000055550000AAAAull);
+    CHECK_EQ(storage[2].hi, 0x0000555500005555ull);
+
+    p.reset();
+    p.gifTag(gif::adTag(1));
+    p.ad(gs::FINISH, gs::finish());
+    CHECK_EQ(p.qwords(), 2);
+    CHECK_EQ(storage[1].hi, 0x61);
+}
+
+// The cube's projection: every corner lands inside the window with Z in (0, Z_MAX], for both
+// video modes and all the way round the orbit. The numbers mirror s01_cube.cpp.
+void testCubeProjection()
+{
+    const float zMax = 16777216.0f;
+    const float fov = 45.0f * 3.14159265f / 180.0f;
+    const uint32_t sizes[2][2] = {{640, 448}, {640, 512}};
+    int outside = 0;
+    for (const auto &size : sizes)
+    {
+        const float w = (float)size[0], h = (float)size[1];
+        const float originX = 2048 - w / 2, originY = 2048 - h / 2;
+        const Mat4 vp = gsViewport(w, h, zMax) * perspective(fov, 4.0f / 3.0f, 1.0f, 20.0f);
+        for (int step = 0; step < 64; ++step)
+        {
+            const float t = (float)step * 0.1f;
+            const Vec3 eye{5.0f * std::sin(t), 3.0f, 5.0f * std::cos(t)};
+            const Mat4 m = vp * lookAt(eye, Vec3{0, 0, 0}, Vec3{0, 1, 0});
+            for (int corner = 0; corner < 8; ++corner)
+            {
+                const Vec4 c =
+                    m * Vec4{corner & 1 ? 1.0f : -1.0f, corner & 2 ? 1.0f : -1.0f, corner & 4 ? 1.0f : -1.0f, 1.0f};
+                const float x = c.x / c.w, y = c.y / c.w, z = c.z / c.w;
+                if (!(c.w > 0 && x >= originX && x <= originX + w && y >= originY && y <= originY + h && z > 0 &&
+                      z <= zMax))
+                    ++outside;
+            }
+        }
+    }
+    CHECK_EQ(outside, 0);
+
+    // The centre of the view projects to the centre of the screen, near maps to zMax, far to 0.
+    const Mat4 vp = gsViewport(640, 448, zMax) * perspective(fov, 4.0f / 3.0f, 1.0f, 20.0f);
+    const Vec4 nearPoint = vp * Vec4{0, 0, -1.0f, 1};
+    const Vec4 farPoint = vp * Vec4{0, 0, -20.0f, 1};
+    CHECK(std::fabs(nearPoint.x / nearPoint.w - 2048.0f) < 1e-3f);
+    CHECK(std::fabs(nearPoint.y / nearPoint.w - 2048.0f) < 1e-3f);
+    CHECK(std::fabs(nearPoint.z / nearPoint.w - zMax) < 4.0f);
+    CHECK(std::fabs(farPoint.z / farPoint.w) < 4.0f);
+    // A point to the right and above the axis goes right and up on screen (GS y grows downwards).
+    const Vec4 upRight = vp * Vec4{1, 1, -5.0f, 1};
+    CHECK(upRight.x / upRight.w > 2048.0f);
+    CHECK(upRight.y / upRight.w < 2048.0f);
+
+    // lookAt puts the eye at the origin of view space, looking down -z.
+    const Vec3 eye{3, 4, 5};
+    const Mat4 view = lookAt(eye, Vec3{0, 0, 0}, Vec3{0, 1, 0});
+    const Vec4 e = view * Vec4{eye.x, eye.y, eye.z, 1};
+    CHECK(std::fabs(e.x) < 1e-5f && std::fabs(e.y) < 1e-5f && std::fabs(e.z) < 1e-5f);
+    const Vec4 target = view * Vec4{0, 0, 0, 1};
+    CHECK(std::fabs(target.x) < 1e-5f && std::fabs(target.y) < 1e-5f && target.z < 0);
+
+    // Matrix memory layout: column c, row r is m[c][r], and columns are what VU1 loads.
+    const Mat4 i = Mat4::identity();
+    CHECK_EQ(floatBits(i.column(3)[3]), floatBits(1.0f));
+    CHECK_EQ(floatBits(gsViewport(640, 448, zMax).column(3)[0]), floatBits(2048.0f));
+}
+
+} // namespace
+
+namespace endgame {
+
+[[noreturn]] void fail(
+    const char *file,
+    int line,
+    const char *what)
+{
+    std::printf("PS2_ASSERT failed: %s at %s:%d\n", what, file, line);
+    std::abort();
+}
+
+} // namespace endgame
+
+int main()
+{
+    testGsEncoders();
+    testPrivilegedEncoders();
+    testGif();
+    testVif();
+    testDma();
+    testPacket();
+    testCubeProjection();
+    std::printf("%d checks, %d failures\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}

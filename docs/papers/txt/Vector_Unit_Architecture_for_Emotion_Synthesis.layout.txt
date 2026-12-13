@@ -1,0 +1,565 @@
+ VECTOR UNIT ARCHITECTURE FOR
+      EMOTION SYNTHESIS
+                               TWO VECTOR UNITS EMBEDDED IN THE EMOTION ENGINE CHIP SUPPORT
+
+                               HIGH-QUALITY 3D GRAPHICS, EMOTION SYNTHESIS, AND 300-MHZ, 5.5-
+
+                               GFLOPS OPERATION FOR THE RECENTLY INTRODUCED PLAYSTATION2 GAME
+
+                               ENTERTAINMENT SYSTEM.
+     Atsushi Kunimatsu
+            Nobuhiro Ide             Processors designed for computer tions in collaboration with the CPU core.                      2
+
+                           entertainment must perform 3D graphics cal- Both calculation types are indispensable in
+          Toshinori Sato culations, especially geometry and perspective producing emotion synthesis. By employing
+                           transformations. In the PlayStation2, we intro- software pipelining techniques, a vector unit
+             Yukio Endo duced the idea of synthesizing emotion called can execute 3D perspective transformations
+                           Emotion Synthesis and devised a new proces- with seven-cycle throughput at 300 MHz (85
+      Hiroaki Murakami sor architecture to support its graphics Mvectors/sec). The vector unit in the 0.25-
+                                         1
+                           demands. The architecture is embodied in the micron CMOS Emotion Engine chip contains
+        Takayuki Kamei PlayStation2’s Emotion Engine CPU, which 5.8 million transistors in 8.76 mm × 7.87 mm.
+                                                         3
+                                                                       2
+
+                           uses vector units (VUs) as the key units for
+        Masashi Hirano floating-point calculations.                        Architecture design strategy
+                              Emotion synthesis means the real-time syn-     The 3D graphics calculations in emotion
+           Fujio Ishihara thesis of a computer graphics animation scene synthesis require perspective transformation
+                           that projects a great deal of atmosphere. For and lighting calculations, which are achieved
+          Haruyuki Tago example, when a female character walks into a through well-established algorithms. We
+                           video game scene, her motion must be deter- designed vector unit VU1 for this purpose,
+       Toshiba Corporation mined by solving physical equations in enabling larger instruction and data memo-
+                               response to interactive events instead of replay-   ry comparison with vector unit VU0 and
+                               ing prerecorded data. Moreover, differential        equipping it with better stand-alone perfor-
+         Masaaki Oka           equations with a large number of variables          mance. There is no direct control path from
+                               must be used to describe, for example, the wav-     the CPU core.
+            Akio Ohba          ing motions of her hair in a breeze. For authen-       An example of flexible calculation is a motion
+                               ticity in emotion synthesis, the CPU must           calculation of a body or a liquid; their algo-
+           Teiji Yutaka        execute these calculations in real time.            rithms are rich in variety. To collaborate with
+                                  The Emotion Engine has achieved a peak           the CPU core, we closely coupled VU0 with
+        Toyoshi Okada          performance of 5.5 Gflops at an operation fre-      the CPU core via a 128-bit coprocessor bus. An
+                               quency of 300 MHz. Its vector units operate         example of the roles that VU0 and VU1 play
+     Masakazu Suzuoki          in two modes: VLI, for use as a stand-alone         in a fighting game is a scene that consists of main
+                               processor and coprocessor for use as a MIPS         characters fighting each other and background
+          Sony Computer        COP2. This arrangement allows a vector unit         objects such as buildings or a cheering audience.
+                               to simultaneously execute huge amounts of           Since the main characters need to move and
+           Entertainment       3D graphics calculations and flexible calcula-      change their shapes in real time for a player’s
+
+
+40                                                                                                   0272-1732/00/$10.00  2000 IEEE
+                                                      COP2
+
+
+
+
+                                                                                                                          To rendering engine (GS LSI)
+                                                                                     VU1             EFU
+     COP1              128-bit
+      FPU          processor core
+                                                       VU0
+
+                                       128                                                                          GIF
+                                                                              Instruction       Data
+                                                                               memory          memory
+                                               Instruction   Data            (16 Kbytes)     (16 Kbytes)
+                           Scratch-             memory memory
+   Instruction     Data                        (4 Kbytes) (4 Kbytes)
+                             pad
+     cache        cache
+                            RAM
+                                                       VIF0                               VIF1
+
+
+  CPU                                        VPU0                          VPU1
+
+                                                    System bus
+                                                     (128 bits)
+
+                            Image
+     10-channel                                                                Memory               I/O
+                          processing
+       DMAC                                                                   interface          interface
+                             unit
+
+
+                                                                  External memory                     Peripherals
+
+
+
+ Figure 1. Emotion Engine block diagram.
+
+
+
+input, the flexible calculations in VU0 process    synthesizer interface (GIF). These interfaces
+these needs. On the other hand, VU1 process-       are responsible for DMA access from and to
+es the background objects, which consist of        the vector unit memories together with data
+many polygons.                                     expansion and compression. By using these
+   The vector units feature four parallel          interfaces, the vector unit, and its memory
+fMACs (floating-point multiply accumula-           double-buffering techniques simultaneously,
+tion units),4 a high-speed fDIV (floating-point    we achieve nonstop, continuous processes.
+division unit), a broadcast mechanism, and a          As mentioned earlier, while the VLIW
+VLIW architecture. To compute 4 × 4 matrix         mode is available in both VU0 and VU1, the
+operations efficiently, we use the four parallel   coprocessor mode is available only in VU0.
+fMACs with the broadcast mechanism. We             For the interfaces, VU0 also includes the
+also employ VLIW instruction formats and           coprocessor interface and VIF0, while VU1
+the high-speed fDIV for efficient perspective      includes VIF1 and the graphics synthesizer
+transformations and vector normalizations.         interface. VU0 includes a 4-Kbyte instruction
+                                                   RAM and a 4-Kbyte data RAM. VU1
+VU architecture                                    includes a 16-Kbyte instruction RAM and a
+   Figure 1 shows the Emotion Engine block         16-Kbyte data RAM. VU1 also has an ele-
+diagram. The chip contains three processors:       mentary function unit (EFU). By using the
+the CPU core, VU0, and VU1. The CPU                fMAC’s 0.6 Gflops and the fDIV’s 0.04
+core2,5 contains 128-bit registers, 128-bit        Gflops for performance calculation, the VU0
+ALUs for multimedia processing, and a              reaches a peak performance of 2.44 Gflops,
+coprocessor interface for VU0 and VU1.             and VU1 achieves 3.08 Gflops for a total per-
+   A vector processing unit (VPU) block            formance of 5.52 Gflops.
+includes vector units VPU0 and VPU1,                  VU1 is a stand-alone processor mainly
+instruction and data memories, and some inter-     responsible for conventional 3D graphics cal-
+face units. The interfaces are VU interface 0      culations. Therefore VU1 must process larg-
+(VIF0), VU interface 1 (VIF1), and graphics        er amounts of data and calculations than the
+
+
+                                                                                                     MARCH–APRIL 2000                41
+                  VECTOR UNIT ARCHITECTURE
+
+
+
+
+     Vector unit (VU)                                                                                             128        Path 1
+                                               Upper instruction          Lower instruction
+                          64                                                                                            16
+            128                                            32                             32
+                                                                                                                        16
+
+
+
+
+                                                                                                                                                         To rendering engine (GS LSI)
+                                Upper execution unit                            Lower execution unit
+
+
+
+
+                                                                              RANDU/etc
+           Floating                                                                                                            Integer
+
+                               fMACw
+                                                                                                                              registers
+                                       fMACz    fMACy   fMACx
+           registers                                                                                           fDIV                        GIF
+        (128 bits × 32)                                            fDIV                   LSU         iALU     EFU
+                                                                                                              fMAC
+                                                                                                                               (16 bits
+                                                                                                                                                  64
+                                                                                                                                × 16)
+
+
+                               128                                                              128                      16
+
+
+
+
+                               Instruction memory                           Instruction memory
+                                                                                                                                  Path 2
+                                   (16 Kbytes)                                  (16 Kbytes)
+                                                                                                                               128
+
+                                               64                                               128
+
+                                                                                          VIF                                                Path 3
+
+                                                                                                128
+                                                                                                                                                 128
+                                               System bus
+
+
+Figure 2. VPU1 block diagram.
+
+
+
+                                                                             Table 1. VU0 and VU 1 features.
+
+                                        Feature                     VU0                                                 VU1
+                                        Main task                   Flexible calculation with CPU control               Well-defined 3D calculations
+                                        VLIW mode                   Available                                           Available
+                                        Coprocessor mode            Available                                           Not available
+                                        VPU                         Instruction memory (4 Kbytes)                       Instruction memory (16 Kbytes)
+                                                                    Data memory (4 Kbytes)                              Data memory (16 Kbytes)
+                                                                    VIF (system bus interface)                          VIF (system bus interface)
+                                                                                                                        GIF (graphics interface)
+                                                                                                                        EFU (vector unit option)
+                                        Total performance           fMAC × 4 (2.40 Gflops)                              fMAC × 4 (2.40 Gflops)
+                                        (5.5 Gflops)                fDIV (0.04 Gflops)                                  fDIV (0.04 Gflops)
+                                                                                                                        EFU (0.64 Gflops)
+
+
+
+                                       VU0. VU1 has four times more memory than                              tor units is just one of the examples of emo-
+                                       VU0 and the additional elementary function                            tion synthesis. Individual user programmers
+                                       unit. This unit includes an fMAC and an                               can alter it, depending on interpretation of
+                                       fDIV to calculate elementary functions such                           the chip. For example, they can execute con-
+                                       as exp, sin, and so on.                                               ventional 3D graphics calculations on both of
+                                          However, this job assignment for the vec-                          the vector units.
+
+
+42                      IEEE MICRO
+                                              Upper 32 bits                                                                                                    Lower 32 bits
+ 63 62 61 60 59 58 57 56 55 54 53 52 51 50 49 48 47 46 45 44 43 42 41 40 39 38 37 36 35 34 33 32 31 30 29 28 27 26 25 24 23 22 21 20 19 18 17 16 15 14 13 12 11 10 09 08 07 06 05 04 03 02 01 00
+ 1     1   1   1    1   1    1    4 bits      5 bits      5 bits        5 bits              4 bits            2 bits      7 bits              4 bits          5 bits         5 bits               11 bits
+ I E M D T - - dest                         ft reg
+                                                FMAC xfs4reg          fd reg          MADD b c                         Lower OP.           dest               ft regload/store,
+                                                                                                                                                            FDIV,        is reg iALU     LQI
+ - - - - - 0 0 ----                          -----       -----          -----          0010                     --     1,000,000            ----              -----       -----    01101   1111                   00
+
+ Figure 3. VLIW-mode, 64-bit VLIW instruction format.
+
+
+
+                                              Upper 32 bits                                                                                                    Lower 32 bits
+ 63 62 61 60 59 58 57 56 55 54 53 52 51 50 49 48 47 46 45 44 43 42 41 40 39 38 37 36 35 34 33 32 31 30 29 28 27 26 25 24 23 22 21 20 19 18 17 16 15 14 13 12 11 10 09 08 07 06 05 04 03 02 01 00
+ 1   1     1   1    1   1    1    4 bits      5 bits      5 bits        5 bits          4 bits                2 bits      7 bits              4 bits          5 bits         5 bits               11 bits
+ I E M D T - - dest                         ftOpcode
+                                                reg   fs reg
+                                                     body             fd reg         MADD b c                          Lower OP.          dest               ft regOpcode
+                                                                                                                                                                       is reg
+                                                                                                                                                                           body       LQI
+ - - - - - 0 0 ----                           -----    -----           -----           0010                    --      1,000,000           ----              -----      -----   01101   1111                      00
+ (a)
+ 31 30 29 28 27 26 25 24 23 22 21 20 19 18 17 16 15 14 13 12 11 10 09 08 07 06 05 04 03 02 01 00                        31 30 29 28 27 26 25 24 23 22 21 20 19 18 17 16 15 14 13 12 11 10 09 08 07 06 05 04 03 02 01 00
+           6 bits           1    4 bits     5 bits     5 bits       5 bits         4 bits            2 bits                    6 bits     1        4 bits         5 bits        5 bits             11 bits
+
+      COP2                  codest         ft reg                                                                          COP2          co                              is reg
+                                              Opcodefsbody
+                                                       reg         fd reg        VMADD bc                                                         dest         ft reg
+                                                                                                                                                                    Opcode   body              VLQI
+     010010                 1 ----          -----    -----          -----         0010 --                                 010010         1        ----          -----     -----          01101   1111             00
+ (b )
+
+ Figure 4. Instruction format to support two modes: 64-bit VLIW (a) and 32-bit COP2 (b).
+
+
+
+  Figure 2 shows the block diagram of the                                        The fDIV executes a single-precision floating-
+VPU1.5 The major internal blocks of the vec-                                     point divide/square-root operation with a
+tor unit are                                                                     throughput/latency of seven cycles. Floating-
+                                                                                 point numbers calculated by the VU are com-
+ 1. an upper execution unit with four paral-                                     patible with the IEEE-754 format, while its
+    lel fMACs,                                                                   rounding technique is not.
+ 2. a lower execution unit with fDIV,                                               The coprocessor mode has two kinds of
+    load/store, iALU, and branch,                                                instructions. One corresponds to an upper
+ 3. 128-bit × 32 floating registers, and                                         instruction, a lower instruction, and a COP2
+ 4. 16-bit × 16 integer registers.                                               instruction. The other is a “call VLIW mode”
+                                                                                 instruction. Prior to using this instruction, the
+Table 1 lists the VU0 and VU1 features.                                          program stores VLIW mode instructions and
+   In the VLIW mode, each 64-bit VLIW                                            large data to the VU0 memory first using DMA
+instruction format is split into upper instruc-                                  via VIF0. Then the program executes a call
+tion and lower instruction parts. In the                                         VLIW mode instruction as a subroutine call
+coprocessor mode, each 32-bit COP2 instruc-                                      instruction. For example, in the case of calcu-
+tion consists of a COP2 header and an                                            lating a physical dynamics simulation, an inner
+“opcode body” of the upper or lower instruc-                                     loop may be coded as a VLIW mode program,
+tion parts. Only an upper or a lower instruc-                                    while the CPU core controls complicated flows.
+tion can be selected in a COP2 instruction.
+   Figure 3 provides operation examples of the                                   Instruction sets
+four parallel fMACs. The upper half of this                                         The vector units have various instruction
+figure shows a normal four-parallel SIMD                                         sets. The VLIW mode has 164 instructions:
+multiply-accumulation operation. The lower                                       95 upper instructions (which include 68
+half shows a four-parallel SIMD multiply-                                        instructions with broadcasts) and 69 lower
+accumulation operation with broadcasting.                                        instructions. The coprocessor mode has 130
+   Figure 4 shows the VLIW mode pipeline                                         instructions, including most of the upper
+stages and the coprocessor mode pipeline                                         instructions and the lower instructions, and
+stages. The fMAC executes sequential single-                                     all of the COP2 instructions.
+precision floating-point multiply-accumulate                                        Table 2 (next page) summarizes the upper
+operations with a throughput of one cycle.                                       instruction varieties.
+
+
+                                                                                                                                                                           MARCH–APRIL 2000                         43
+                 VECTOR UNIT ARCHITECTURE
+
+
+
+                                                                                    • Integer addition/integer subtract/integer
+ Table 2. Upper instruction. (GPR: general-purpose register; ACC:
+ accumulation register; w/w.o.: with/without; 1/2/3/4: selectable
+                                                                                      AND/integer OR;
+                                                                                    • Integer addition with immediate
+                         one to 4 parallel)
+                                                                                      operand;
+                                              Variation                             • Move floating register to floating register;
+                                              Parallel              Output          • Move from the integer register to the
+Operation                  Broadcast          degree                register          floating register;
+Addition                   w/w.o.             1/2/3/4               GPR/ACC         • Move from the floating register unit to
+Subtraction                w/w.o.             1/2/3/4               GPR/ACC           the integer register unit;
+Multiply                   w/w.o.             1/2/3/4               GPR/ACC         • Rotate the 32-bit floating register;
+Multiply-add               w/w.o.             1/2/3/4               GPR/ACC         • Load 128 bits with post increment/pre-
+Multiply-subtract          w/w.o.             1/2/3/4               GPR/ACC           decrement;
+Maximum                    w/w.o.             1/2/3/4               GPR/ACC         • Store 128 bits with post increment/pre-
+Minimum                    w/w.o.             1/2/3/4               GPR/ACC           decrement;
+Outer product (pre)        w/w.o.             —                     ACC             • Integer load/store;
+Outer product (post)       w/w.o.             —                     GPR             • Random unit instructions;
+Absolute                   —                  1/2/3/4               GPR             • Wait instruction for division operation;
+Convert F to I             —                  1/2/3/4               GPR             • Flag operation instructions;
+Convert I to F             —                  1/2/3/4               GPR             • Branch instructions; and
+Clipping check             —                  —                     Status flag     • EFU instructions.
+
+
+                                                                                  Examples
+                                                   Source register 1
+                                                                                     By employing a broadcast mechanism and
+             w             z             y            x                           the four parallel fMACs with a throughput of
+                                                               Source             one cycle, the vector unit can execute a 4 × 4-
+                                                             register 2
+                                                                                  matrix geometry transformation with only
+                       w           z             y           x
+                                                                                  four instructions (see Figure 5a,b). By using
+                                                                                  two operation issues in the VLIW mode, the
+                                                                                  fDIV with seven-cycle latency, a 128-bit
+                 fMACw +       fMACz +    fMACy +         fMACx +
+                                                                                  load/store unit, and software pipelining tech-
+                                                                                  niques, the vector unit can execute a perspec-
+                 ACCw           ACCz         ACCy         ACCx                    tive transformation with a throughput of
+       (a)                                                                        seven cycles.
+                                                                                     The flow of software pipelining for per-
+                                                   Source register 1
+                                                                                  spective transformation follows:
+             w             z             y             x
+                                                                Source
+                                                               register 2          1. Read four single-precision floating num-
+                       w           z             y             x                      bers (x, y, z, w) by a 128-bit load instruc-
+                                                                                      tion with address post increment.
+                                                                                   2. Execute geometry transformation.
+                 fMACw +       fMACz +    fMACy +         fMACx +                  3. Calculate 1/w using the results of the
+                                                                                      geometry transformation, which move to
+                                                                                      a temporary register to keep the current
+                 ACCw           ACCz         ACCy         ACCx
+       (b)                                                                            x, y, z.
+                                                                                   4. Multiply x, y, z in the temporary register
+Figure 5. Geometry transformation pipeline: four parallel FMADDs without              by 1/w.
+broadcast (a) and with broadcast (b).                                              5. Write final results to memory by a 128-
+                                                                                      bit store instruction with address post
+                                                                                      increment.
+                                   The operations in the lower instruction are
+                                                                                    With this flow, vector unit performance
+                                   •   Division/square root/reciprocal square     reaches as high as 85 Mvectors/sec at 300
+                                       root;                                      MHz. This seven-cycle loop of perspective
+
+
+44                 IEEE MICRO
+transformation includes load/store operations                              180
+of vertex data and loop controls.                                          160                150                             Pentium III (600 MHz)
+                                                                           140                                                Emotion Engine (300 MHz)
+Performance
+
+                                                            Mvectors/sec
+                                                                           120
+   Figure 6 compares our chip’s performance                                100
+                                                                                                                  85                85
+with that of the Intel Pentium III SSE. The                                 80           75
+right bar indicates the performance of the                                  60
+                                                                                                                                                    46
+Emotion Engine at 300 MHz, and the left bar                                 40                             33
+                                                                                                                               21
+shows that of the Pentium III SSE at 600                                    20                                                                 13
+MHz. Table 3 lists the conditions and                                        0
+assumptions for this comparison.                                                    Geometry      Perspective                  Distance        1/distance
+                                                                                 transformation transformation
+   For the vector unit performance values, we
+developed an actual program and counted the       Figure 6. Performance comparison: Emotion Engine (right bars) and Pen-
+number of execution clocks. Figure 6 reflects     tium III SSE (left bars).
+the combined performance of VU0 and VU1.
+For Pentium III SSE, we assume the maxi-
+mum software pipelining efficiency where the                                      Table 3. Conditions and assumptions for
+latencies of the instructions limit the perfor-                                     performance comparison in Figure 6.
+mance. We employ the latency values from
+Intel reference manuals.6 In the Pentium III      Task                                                             Critical operation
+SSE, we do not use approximate functions in       Geometry transformation                                          4 × 4 parallel multiply-adds
+order to keep the same condition on compu-        Perspective transformation                                       Division
+tational precisions. With respect to physical     Distance calculation                                             Square root
+dynamics simulations frequently processed in      Reciprocal distance calculation                                  Reciprocal square root
+emotion synthesis, we believe approximate
+functions are not usable.
+   This performance chart reveals that the
+Emotion Engine at 300 MHz performs at                                                 VI1data           VI1data
+                                                                                       RAM               RAM
+                                                     fMAC       fMAC
+twice that of the 600-MHz Pentium III SSE.                                           16 Kbytes         16 Kbytes
+In practical applications, the performance gap
+                                                                                                                                                 IPU
+may be wider. This is because by using DMA                                                    Vector unit 1                              GIF
+
+transfer and the VIF/GIF, the vector units can       fMAC       fMAC                VGPR1
+operate without stopping as long as the 128-                                                               fDIV
+                                                                                                                       VIF1                                 RAC
+bit system bus at 150 MHz and the two-chan-                                                          VI1data
+                                                                                                      RAM
+nel Direct RDRAM interface are not jammed.
+                                                     fMAC       fMAC              fMAC   EFU        4 Kbytes
+                                                                                          fDIV
+Implementation                                                                                      Vector unit 0
+                                                                                                                                     DMAC
+   We implemented the Emotion Engine in
+                                                     fMAC       fMAC
+                                                                                                             VI1data      VIF0      SYSBUS
+                                                                                   VGPR0                                                         RMC
+0.25-micron CMOS process technology with                                                            fDIV      RAM                     etc.
+                                                                                                            4 Kbytes
+a 0.18-micron gate length. Figure 7 shows a
+micrograph of this chip. The 15.02-mm ×
+                                                                                    ALU/shifter/LSU/fMAC
+15.04-mm die contains 13.5 million transis-
+tors; it operates at 300 MHz and typically
+                                                                                                                                                            RAC
+consumes 18 watts of power. The literature
+describes the detail of design methodology.7-                                    Superscalar RISC_Core D cache
+10                                                                                                                             4 Kbytes
+   The vector unit portion of the die, shown in     fDIV                                                                                          SIF
+                                                                                                                                                 PGIF
+the micrograph in Figure 8 (next page), con-
+tains 5.8 thousand transistors and measures                                 1 cache
+                                                     fMAC
+                                                                                                       TLB
+                                                                           16 Kbytes                                           SPRAM
+8.76 mm × 7.87 mm.                                                                                                            16 Kbytes
+                                                                                                                                                            PLL
+
+
+
+O     ur goal of achieving high-quality 3D
+      graphics performance and emotion syn-
+thesis in the vector unit architecture has been
+                                                  Figure 7. Emotion Engine micrograph.
+
+
+
+
+                                                                                                                               MARCH–APRIL 2000               45
+     VECTOR UNIT ARCHITECTURE
+
+
+
+                              VU1 data       VU1 instruction                    (ESSCIRC 99), Editions Frontieres, Gif-sur-
+                                RAM               RAM
+       fMAC   fMAC
+                                                                                Yvette, France, ISBN 2-86332-246-X, 1999.
+                              16 Kbytes        16 Kbytes
+                                                                                pp. 106-109.
+                                                                           5.   M. Oka and M. Suzuoki, “Designing and
+                                                                                Programming the Emotion Engine,” IEEE
+                                        Vector unit 1
+       fMAC   fMAC
+                                                                                Micro, Jan.-Feb 2000, pp. 20-28.
+                              VGPR                                         6.   Intel Corporation, “Streaming SIMD Exten-
+                                                  fDIV
+                                                           VIF1                 sions Throughput and Latency,” Intel(R) Archi-
+                                                                                tecture Optimization Reference Manual,
+                                           VU0 data
+                                             RAM                                1999, pp. D-1; http://support.intel.com/design/
+
+       fMAC   fMAC     fMAC
+                              EFU          4 Kbytes                             pentiumiimanuals/245127.htm.
+                                 fDIV                                      7.   H. Tago et al., “Importance of CAD Tools
+                                                                                and Methodologies in High Speed CPU
+                                           Vector unit 0
+                                                                                Design.” Proc. Asia and South Pacific Design
+       fMAC   fMAC
+                                                               VIF0             Automation Conf. (ASP-DAC 2000), ACM,
+                         VGPR                      VU0 inst.
+                                           fDIV      RAM                        New York, Jan. 2000, pp. 631-633.
+                                                   4 Kbytes
+                                                                           8.   T. Kamei et al., “300MHz Design Methodol-
+     Figure 8. Vector unit micrograph.                                          ogy of VU for Emotion Synthesis,” Proc. ASP-
+                                                                                DAC 2000, ACM, Jan. 2000, pp. 635-640.
+                                                                           9.   N. Kojima et al., “Repeater Insertion Method
+                     successful. The architecture—including the                 and Its Application to the 300MHz 128-Bit 2-
+                     two different vector units equipped with both              Way Superscalar Microprocessor,” Proc. ASP-
+                     VLIW and coprocessor modes—can simulta-                    DAC 2000, ACM, Jan. 2000, pp. 641-646.
+                     neously process flexible calculations as well as     10.   F. Ishihara et al., “Clock Design of 300MHz
+                     conventional 3D graphics calculations. By                  128-Bit 2-Way Superscalar Microprocessor,”
+                     using a broadcast mechanism, the fMACs                     Proc. ASP-DAC 2000, ACM, Jan. 2000, pp.
+                     with a throughput of one cycle, and the fDIVs              647-652.
+                     with a latency of seven cycles, the vector units
+                     achieve 85-Mvectors/sec perspective trans-                Atsushi Kunimatsu, Nobuhiro Ide, Yukio
+                     formation performance.                               Endo, Hiroaki Murakami, Takayuki Kamei,
+                        We are now researching processor architec-        Masashi Hirano, Fujio Ishihara, and Haruyu-
+                     ture for the next-generation computer enter-         ki Tago work for the Toshiba Semiconductor
+                     tainment system.                             MICRO   Company in the System ULSI Engineering
+                                                                          Laboratory in Kawasaki, Japan. Kunimatsu
+                     References                                           develops logic LSI chips. He received his BSEE
+                      1. K. Kutaragi et al., “A Microprocessor with       and MS in computer science from Keio Uni-
+                         128b CPU, 10 Floating-Point MACs, 4              versity, Kanagawa, and is a member of the
+                         Floating-Point Dividers, and MPEG2               IEEE. Ide holds BSEE and MSEE degrees from
+                         Decoder,” ISSCC (Int’l Solid-States Circuit      Waseda University, Tokyo, and is a member of
+                         Conf.) Digest Tech. Papers, IEEE Press,          the IEEE. Endo develops logic LSI chips. He
+                         Piscataway, New Jersey, Feb. 1999, pp.           received the BS degree in material engineering
+                         256-257.                                         from Tokyo University. Murakami works in
+                      2. F. Michael Raam et al., “A High-Bandwidth        the Microprocessor Design Department. He
+                         Superscalar Microprocessor for Multimedia        holds a BS degree in mathematical engineer-
+                         Applications,” ISSCC Digest Tech. Papers,        ing from the University of Osaka Prefecture in
+                         IEEE Press, Feb. 1999, pp. 258-259.              Osaka, Japan. Kamei is a processor develop-
+                      3. A. Kunimatsu et al., “5.5 GFLOPS Vector          ment engineer. He received a BEEE and MS
+                         Units for Emotion Synthesis,” Hot Chips 11       in computer Science from Keio University.
+                         Conf. Record, Aug. 1999, pp. 71-82.              Hirano is engaged in the research and devel-
+                      4. N. Ide et al., “2.44 GFLOPS 300MHz               opment of CMOS logic VLSI chips. He grad-
+                         Floating-Point vector Processing Unit for        uated from the Ohsawano Technical High
+                         High-Performance 3D Graphics Computing,”         School in Toyama, Japan. Ishihara holds BSEE
+                         Proc. European Solid-State Circuits Conf.        and MSEE degrees from Keio University. Tago
+
+
+46     IEEE MICRO
+is working on the design of a microprocessor             University. Ohba works in the Architecture Lab-
+core and a system LSI chip for entertainment             oratory and holds an MS degree in biophysical
+applications. Earlier, he was a visiting scholar         engineering from Osaka University. Yutaka
+at the Computer Science Department of the                received his BSEE from Keio University, Tokyo,
+University of Illinois.                                  and develops real-time computer graphics sys-
+     Toshinori Sato is an associate professor            tems such as the PlayStation. Okada received
+in the Department of Artificial Intelligence at          the BEng degree in electrical engineering from
+Kyushu Institute of Technology in Iizuka,                Keio University and develops video game con-
+Japan. Sato holds BE, ME, and PhD degrees                soles such as the PlayStation. Suzoki works in
+in electronic engineering from Kyoto Uni-                the Software Development Department and
+versity. He is a member of the IEEE Com-                 holds an MS degree in electronic engineering
+puter Society; ACM; Institute of Electronics,            from Tokyo University.
+Information and Communication Engineers;
+and Information Processing Society of Japan.                Direct comments concerning this article to
+     Masaaki Oka, Akio Ohba, Teiji Yutaka,               Atsushi Kunimatsu, System ULSI Engineer-
+Toyoshi Okada, and Masakazu Suzuoki work                 ing Laboratory, Toshiba Corporation;
+for Sony Computer Entertainment in Tokyo.                atsushi.kunimatsu@toshiba.co.jp.
+Oka holds a BS degree in science from Kyoto
+
+
+
+                              Call for Papers
+                          IEEE Micro Special Issue on Embedded Fault-Tolerant Systems
+     The Guest Editors seek original manuscripts for this special issue on embedded fault-tolerant systems. Submissions should discuss fundamental
+  research as well as experimental design and evaluation. The topics of interest include, but are not limited to:
+   • Fault-tolerant hardware-software codesign of embedded com-                     • Applications of embedded fault-tolerant design to medical diag-
+       puting systems                                                                  nostics equipment and financial-banking transactions systems
+   • Verification/validation of complex embedded computing systems                  • Formal methods and tools for verification and validation of
+   • Hardware-software fault-tolerance trade-offs                                      embedded fault-tolerant systems
+   • Chip-level design of embedded fault-tolerant systems                           • Case studies
+   • Embedded fault-tolerant systems in the aerospace, automotive,
+       and telecommunications industries
+                                             Submission deadline: December 1, 2000
+                                                        Acceptance notice: May 1, 2001
+                                                    Final manuscript deadline: July 1, 2001
+                                              Publication Date: September/October issue of 2001
+     To submit, send six (6) copies of the manuscript, in English, to Dr. Barry Johnson at the address below.
+     Submitted manuscripts must not have been previously published or currently submitted elsewhere for journal or magazine publication. Each
+  manuscript must not exceed 35 double-spaced, A4 or 8.5 x 11-inch pages, including figures and tables. Type size must be at least 12 point. One copy
+  of the manuscript must have a cover page containing author contact information (name, postal address, telephone number, and e-mail address) and a
+  100-word abstract. Requests for blind review will be honored. Manuscripts must be cleared for publication. A signed IEEE copyright transfer form
+  should accompany the submission. The copyright form and detailed information for authors is available at the Computer Society Web site at
+  http://www.computer.org/micro.
+
+                                                                 Guest Editors
+         Dr. B. Johnson                        Dr. D. Avresky                        Dr. F. Lombardi                     Dr. K. Grosspietsch
+      University of Virginia                  Boston University                  Northeastern University             German Nat. Research Center
+        Dept. of El. Eng.                 Dept. of El. & Comp. Eng.              Dept. El. & Comp. Eng.                 Center for I.T. (GMD)
+     Charlottesville, VA 22903               Boston, MA 02215                      Boston, MA 02115                 D-53754 St. Augustin, Germany
+     Phone: +1 804 924 7623                Phone: +1 617 353 9850                Phone: +1 617 373 4159               Phone: +49 2241 14 2750
+     Email: bwj@virginia.edu               E-mail: avresky@bu.edu              E-mail: lombardi@ece.neu.edu          E-mail: grosspietsch@gmd.de
+
+
+
+
+                                                                                                                 MARCH–APRIL 2000                   47
+
