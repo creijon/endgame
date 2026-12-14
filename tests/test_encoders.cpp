@@ -877,12 +877,12 @@ void testClippingConstants()
     CHECK(clipping_vu1::BUFFERS >= clipping_vu1::CONSTANTS + clipping_vu1::CONSTANT_QWORDS);
     CHECK_EQ(clipping_vu1::BUFFERS + 2 * clipping_vu1::bufferQwords(mesh), 786);
 
-    // It does not draw a mesh with other attributes, or one whose packets leave no room: at 124
-    // vertices the buffers end at qword 1010, at 128 they would end at 1042.
+    // It does not draw a mesh with other attributes, or one whose packets leave no room: at 120
+    // vertices the fan buffers end at qword 996, at 124 they would end at 1028.
     const MeshFile withNormals(VuMesh::position | VuMesh::normal | VuMesh::color, 64);
     const MeshFile positionsOnly(VuMesh::position, 96);
-    const MeshFile largest(VuMesh::position | VuMesh::color, 124);
-    const MeshFile tooLarge(VuMesh::position | VuMesh::color, 128);
+    const MeshFile largest(VuMesh::position | VuMesh::color, 120);
+    const MeshFile tooLarge(VuMesh::position | VuMesh::color, 124);
     CHECK(!clipping_vu1::draws(VuMesh(withNormals.bytes)));
     CHECK(!clipping_vu1::draws(VuMesh(positionsOnly.bytes)));
     CHECK(clipping_vu1::draws(VuMesh(largest.bytes)));
@@ -906,7 +906,6 @@ void testClippingConstants()
     CHECK(c.gsOffset[0] == 2048.0f && c.gsOffset[1] == 2048.0f && c.gsOffset[2] == 524288.0f && c.gsOffset[3] == 0.0f);
     CHECK_EQ(c.outputOffset, 192);
     CHECK_EQ(c.endOfPacket, 0x8000);
-    CHECK(c.unused[0] == 0 && c.unused[1] == 0);
     CHECK_EQ(c.gifTag.lo, clipping_vu1::gifTag(0).lo);
     CHECK_EQ(c.gifTag.hi, clipping_vu1::gifTag(0).hi);
     bool tagsAsBuilt = true;
@@ -927,17 +926,17 @@ void testClippingConstants()
     frame.contentTag = p.reserveQwords(1);
     frame.contentStart = p.qwords();
     clipping_vu1::draw(frame, mesh, c);
-    uint32_t words[10 * 4];
+    uint32_t words[11 * 4];
     std::memcpy(words, p.data() + 3, sizeof words);
     CHECK_EQ(words[0], 0x10000000); // FLUSHE
     CHECK_EQ(words[1], 0x03000010); // BASE 16
     CHECK_EQ(words[2], 0x02000181); // OFFSET 385
     CHECK_EQ(words[3], 0x01000101); // STCYCL CL 1, WL 1
-    CHECK_EQ(words[4], 0x6C080000); // UNPACK V4-32 of 8 qwords to address 0
+    CHECK_EQ(words[4], 0x6C090000); // UNPACK V4-32 of 9 qwords to address 0
     CHECK(std::memcmp(words + 5, &c, sizeof c) == 0);
-    CHECK_EQ(words[37], 0x14000000); // MSCAL 0
-    CHECK(words[38] == 0 && words[39] == 0);
-    CHECK_EQ(p.data()[2].lo, dma::tag(10, dma::Id::call, mem::physical(mesh.chain())));
+    CHECK_EQ(words[41], 0x14000000); // MSCAL 0
+    CHECK(words[42] == 0 && words[43] == 0);
+    CHECK_EQ(p.data()[2].lo, dma::tag(11, dma::Id::call, mem::physical(mesh.chain())));
 }
 
 void testClippingModel()
@@ -1057,6 +1056,100 @@ void testClippingModel()
 
 // The guard band's bound, guardBandReach(), against triangles thrown at the model: whatever is
 // drawn must be within the GS's reach when guardBandHolds() says so.
+// The clipper's fans, on triangles cut by hand. With clipTestProjection() the near plane is one
+// unit ahead, so a cut vertex has z = -1 in eye space, w = 1, and Z the whole of its range.
+void testClippingFan()
+{
+    using namespace clipping_model;
+    const MeshFile file(VuMesh::position | VuMesh::color, 96);
+    const VuMesh mesh(file.bytes);
+    const clipping_vu1::Constants c =
+        clipping_vu1::makeConstants(clipTestProjection(), Mat4::identity(), CLIP_EXTENT, mesh);
+    const auto vertices = [&c](const Group &group, Vertex v[4]) {
+        History history;
+        for (int lane = 0; lane < 4; ++lane)
+            v[lane] = vertex(c, group, lane, history);
+    };
+    const auto at = [](const Fan &f, uint32_t i, float pixelsRight, int32_t z) {
+        return i < f.count && std::abs(f.xyz[i][0] - (int32_t)((2048 + pixelsRight) * 16)) <= 2 &&
+               f.xyz[i][1] == 2048 * 16 && std::abs(f.xyz[i][2] - z) <= 32;
+    };
+    const int32_t nearZ = 16777216;
+    Vertex v[4];
+
+    // The fan's memory: above both buffers, and inside VU1's.
+    CHECK_EQ(clipping_vu1::fanBuffer(mesh, 0), clipping_vu1::BUFFERS + 2 * clipping_vu1::bufferQwords(mesh));
+    CHECK_EQ(clipping_vu1::fanBuffer(mesh, 1), clipping_vu1::fanBuffer(mesh, 0) + 9);
+    CHECK(clipping_vu1::fanBuffer(mesh, 2) <= clipping_vu1::VU_MEMORY_QWORDS);
+    CHECK_EQ(c.fanAddress, clipping_vu1::fanBuffer(mesh, 0));
+    CHECK_EQ(c.fanAddresses - c.fanAddress, clipping_vu1::fanBuffer(mesh, 1));
+    CHECK_EQ((uint32_t)c.fanTag.lo, 0x8000u); // the microprogram writes this word, NLOOP and EOP
+    CHECK_EQ((uint32_t)(clipping_vu1::fanTag(4).lo & 0xFFFF), 0x8004u);
+    CHECK_EQ((uint32_t)((clipping_vu1::fanTag(4).lo >> 47) & 0x7), 5u); // PRIM: a triangle fan
+
+    // One vertex cut off, the last, half a unit behind the eye: the furthest comes first as it is,
+    // and four vertices are left. The cut on the second edge is two fifths of the way along it,
+    // 0.3 of a unit right at one unit ahead, where 0.552285 is the screen's edge, 320 pixels.
+    vertices(clipGroup({0, 0, -2.5f}, {0.5f, 0, -2}, {0, 0, 0.5f}, {0, 0, -2}), v);
+    CHECK(cuts(v[0], v[1], v[2]));
+    {
+        const Fan f = fan(c, v[0], v[1], v[2]);
+        CHECK(f.count == 4 && f.certain);
+        CHECK(f.xyz[0][0] == v[0].xyz[0] && f.xyz[0][2] == v[0].xyz[2]);
+        CHECK(f.xyz[1][0] == v[1].xyz[0] && f.xyz[1][2] == v[1].xyz[2]);
+        CHECK(at(f, 2, 0.3f / 0.552285f * 320.0f, nearZ) && at(f, 3, 0, nearZ));
+        CHECK(f.rgba[0] == v[2].rgba[0] && f.rgba[1] == v[2].rgba[1] && f.rgba[3] == v[2].rgba[3]);
+    }
+
+    // Two cut off, and the furthest vertex in the middle: the fan starts there and has three.
+    // The cuts are half way from it, at 0.25 and 0 right, one unit ahead.
+    vertices(clipGroup({0, 0, 0.5f}, {0, 0, -2.5f}, {0.5f, 0, 0.5f}, {0, 0, -2}), v);
+    CHECK(cuts(v[0], v[1], v[2]));
+    {
+        const Fan f = fan(c, v[0], v[1], v[2]);
+        CHECK(f.count == 3 && f.certain);
+        CHECK(f.xyz[0][0] == v[1].xyz[0] && f.xyz[0][2] == v[1].xyz[2]);
+        CHECK(at(f, 1, 0.25f / 0.552285f * 320.0f, nearZ) && at(f, 2, 0, nearZ));
+    }
+
+    // Two triangles of a strip that share a cut edge get the same point on it, to the last bit,
+    // though they meet the edge in opposite directions.
+    vertices(clipGroup({0.3f, 0, -2.7f}, {-0.2f, 0, -1.9f}, {0.7f, 0, -0.3f}, {0.9f, 0, -2.2f}), v);
+    CHECK(cuts(v[0], v[1], v[2]) && cuts(v[1], v[2], v[3]));
+    {
+        const Fan f = fan(c, v[0], v[1], v[2]);
+        const Fan g = fan(c, v[1], v[2], v[3]);
+        CHECK(f.count == 4 && g.count == 4);
+        bool shared = false;
+        for (uint32_t i = 0; i < f.count; ++i)
+            for (uint32_t j = 0; j < g.count; ++j)
+                shared =
+                    shared || (f.xyz[i][0] == g.xyz[j][0] && f.xyz[i][2] == g.xyz[j][2] && f.xyz[i][2] != v[1].xyz[2]);
+        CHECK(shared);
+    }
+
+    // Two vertices as far away as each other: which comes first is not to be relied on.
+    vertices(clipGroup({0, 0, -2}, {0.5f, 0, -2}, {0, 0, 0.5f}, {0, 0, -2}), v);
+    CHECK(cuts(v[0], v[1], v[2]) && !fan(c, v[0], v[1], v[2]).certain);
+
+    // What is not cut: a triangle wholly inside; one the mesh does not draw; one with a vertex
+    // beyond the far plane as well; one wholly nearer than the near plane; one wholly off a side.
+    vertices(clipGroup({0, 0, -2}, {0.5f, 0, -2}, {0, 0.5f, -2}, {0, 0, 0}), v);
+    CHECK(!cuts(v[0], v[1], v[2]) && cuts(v[1], v[2], v[3]));
+    {
+        Group group = clipGroup({0, 0, -2.5f}, {0.5f, 0, -2}, {0, 0, 0}, {0, 0, -2});
+        group.kick[2] = VuMesh::NO_KICK;
+        vertices(group, v);
+        CHECK(!cuts(v[0], v[1], v[2]) && cuts(v[1], v[2], v[3]));
+    }
+    vertices(clipGroup({0, 0, -4}, {0.5f, 0, -2}, {0, 0, 0}, {0, 0, -2}), v);
+    CHECK(!cuts(v[0], v[1], v[2]));
+    vertices(clipGroup({0, 0, -0.5f}, {0.5f, 0, -0.5f}, {0, 0, 0}, {0, 0, -2}), v);
+    CHECK(!cuts(v[0], v[1], v[2]));
+    vertices(clipGroup({5, 0, -2}, {6, 0, -2}, {5, 0, -0.5f}, {0, 0, -2}), v);
+    CHECK(!cuts(v[0], v[1], v[2]));
+}
+
 void testClippingGuardBand()
 {
     using namespace clipping_model;
@@ -1236,6 +1329,7 @@ int main()
     testBunnyOrbit();
     testClippingConstants();
     testClippingModel();
+    testClippingFan();
     testClippingGuardBand();
     testCamera();
     testControllerSticks();

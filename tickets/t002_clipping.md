@@ -19,7 +19,7 @@ Then we have to write the triangle clipper:
 
 ### Status
 
-In progress: the first stage (guard band, rejection of triangles outside it and of those across the near plane) and the controller run on PCSX2 (2026-12-14). The triangle clipper, the second stage, is not started, and nothing has run on hardware.
+Both stages run on PCSX2 (2026-12-14): guard band, rejection, controller, and the near-plane clipper. The second stage is awaiting review; nothing has run on hardware.
 
 ### Related
 
@@ -28,7 +28,7 @@ In progress: the first stage (guard band, rejection of triangles outside it and 
 
 ### Claude
 
-**Done (2026-12-14), uncommitted until reviewed: the first stage**
+**The first stage (2026-12-14, committed)**
 
 ![The board on PCSX2](../docs/images/t002_pcsx2_board.png)
 
@@ -80,7 +80,31 @@ In progress: the first stage (guard band, rejection of triangles outside it and 
 - **The board as a committed OBJ** (660 KB) with the script that writes it, so that it goes through the same export as any model.
 - **`OrbitCamera` stays in s04** for now; it belongs beside `FlyCamera`, with a controller driving it, which [t004] is waiting for.
 
-**Next: the second stage**
+**The second stage: the clipper (2026-12-14), uncommitted until reviewed**
 
-- Keep each vertex's clip-space position and flags; for a triangle with a vertex beyond the near plane, cut it there into a fan of three or four vertices, starting from the vertex furthest away, and kick the fans after the packet.
-- Where the fans go in VU memory, and how their kicks alternate with the packets', is the first thing to settle.
+![The same low view, cut at the near plane](../docs/images/t002_pcsx2_clipped.png)
+
+- **What it does**, in `s02_clipping_vu1.vcl` after a packet's kick:
+  - Runs only if a vertex of the packet was beyond the near or far plane.
+  - Walks the packet again, one vertex at a time, same transform as the main loop.
+  - Cuts each triangle that crosses the near plane and is not rejected otherwise.
+  - Fan starts at the vertex with the largest w; 3 or 4 vertices; kicked at once.
+  - New vertices are worked out from the inside vertex outwards, so a shared edge gets the same point from both triangles.
+  - Colour: the triangle's last vertex's, for the whole fan. Enough for flat-coloured squares; a shaded mesh would need colours interpolated.
+- **Memory**: two 9-qword fan buffers above the VIF's buffers (786 and 795 for the board), used alternately. Constants grew to 9 qwords (fan GIFtag, fan addresses). Largest packet is now 120 vertices, not 124.
+- **Main loop**: unchanged except one `IOR` a vertex to note near/far flags; 78 cycles a group.
+- **Cost** (openvcl's estimate): about 24 cycles per vertex of a packet the clipper walks, some 270 per cut triangle. A flagged packet costs a little over twice an unflagged one.
+- **openvcl**: its register allocator loses values carried round a loop with branches inside. The clipper keeps those in registers withheld from it (`.init_vf vf01-vf18`, `.init_vi vi01-vi12`) and names them directly; the table is in the source.
+- **Tests**:
+  - `tests/clipping_model.h`: `cuts()` and `fan()`.
+  - `tests/test_encoders.cpp`: 382 checks, 0 failures. Fans worked by hand (one vertex cut, two cut, shared edge, tie, the cases not cut).
+  - `tests/ee_clipping.cpp` on PCSX2: 134 checks, 0 failures. 88 fans from 14 cameras compared word for word with the model; worst difference x/y 0, z 4.
+  - Two broken clippers (no turn to the furthest vertex; no buffer swap) both fail it.
+- **Sample on PCSX2**: 900 frames, 899 presented, no FINISH waits, no assertion. No holes at the near plane.
+
+**Not verified (second stage)**
+
+- Hardware: fan kicks rely on XGKICK waiting for the one before, which the emulator does not time.
+- The EE test compares only the last two fans after each group: complete for separate quads, not for long strips.
+- A fan's winding is not checked (nothing culls yet).
+- Frame time when many packets are flagged.

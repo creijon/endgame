@@ -9,14 +9,14 @@
 // one call to the mesh's own chain. What is new is that the camera can be anywhere, so the board
 // reaches off the screen and behind the eye, and the GS can draw neither: it has no clipping, only
 // a scissor, and takes its coordinates in a range of 4096 pixels. The microprogram,
-// s02_clipping_vu1.vcl, therefore judges every vertex against a clip volume and leaves out the
-// triangles the GS must not be given. s02_clipping_vu1.h holds what this file and the microprogram
-// share, and says what the guard band is.
+// s02_clipping_vu1.vcl, therefore judges every vertex against a clip volume, leaves out the
+// triangles the GS must not be given and cuts the ones that cross the near plane.
+// s02_clipping_vu1.h holds what this file and the microprogram share, and says what the guard
+// band is.
 //
-// This is the first stage of [t002]: a triangle is drawn whole or not at all. One that is wholly
-// off one side of the guard band is left out, and so is one that crosses the near plane, which
-// shows: fly low and look down, and squares go missing along the bottom of the screen. The second
-// stage will cut those instead.
+// A triangle that is wholly off one side of the guard band is left out. One that crosses the near
+// plane is cut there and what is left of it drawn as a fan: fly low and look down, and the squares
+// along the bottom of the screen end at the near plane.
 //
 // THE CONTROLS, on a DualShock:
 //     left stick            forwards and backwards, the way the camera looks; sideways

@@ -29,10 +29,10 @@ The development process will follow a similar strategy to Spock; build functiona
 | s02_clipping      | A large checkerboard plane made up of yellow and green quads.  Camera moves over it under player control.  No collisions. | Clipping of individual triangles in a model on the VU1. Controller input.  Separate controller and camera classes. |        |
 | s03_textured_cube | A spinning textured cube.                                    | Pre-processing a PNG file into memory-ready format.  Uploading textures to GS over PATH2 and PATH3. | Done   |
 | s04_bunny         | The Stanford Bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. | Done   |
-| s05_particles     | A fire with flame and smoke.                                 | Particle rendering, blending modes.                          |        |
-| s06_hud           | A collection of text and graphic elements.                   | Immediate-mode rendering of dynamic text and other widgets.  |        |
-| s07_scene         | A simple scene with a collection of meshes duplicated in different colors. | JSON serialisation, scene graph, materials, scene exported from Godot into a custom format. |        |
-| s08_display_lists | The sample scene but with particle effects mixed in.         | Generic mesh classes.  The use of multiple display lists to sort the rendering of large scenes. |        |
+| s05_scene         | A simple scene with a collection of meshes duplicated in different colors. | JSON serialisation, scene graph, materials, scene exported from Godot into a custom format. |        |
+| s06_display_lists | The sample scene but with particle effects mixed in.         | Generic mesh classes.  The use of multiple display lists to sort the rendering of large scenes. |        |
+| s07_hud           | A collection of text and graphic elements.                   | Immediate-mode rendering of dynamic text and other widgets.  |        |
+| s09_particles     | A fire with flame and smoke.                                 | Particle rendering, blending modes.                          |        |
 | s09_post_effects  | Fog, color grading and depth of field.                       | Full screen post effects using depth and color buffer readback. |        |
 | s10_collisions    | A small scene with objects that the player character collides with. | Bounding volumes: spheres, capsules and boxes.  These are defined in Godot and exported as part of the scene. |        |
 | s11_flight        | A large rolling terrain that you can fly over.               | Bring together all of the existing samples to make a simple game.  Heightmap rendering.  Collision with a heightmap. |        |
@@ -111,7 +111,7 @@ builds the framework library `libps2fw.a`, exports the assets from the Godot pro
 | s01_cube.elf         | `samples/src/s01_cube.cpp` with the EE transforming, PATH3   |
 | s01_cube_vu1.elf     | the same file with VU1 transforming, running `samples/src/s01_cube_vu1.vcl` (openvcl schedules it into a vsm in the build directory, dvp-as assembles that) |
 | s01_cube_vu1_hand.elf | the same again, running the hand-scheduled `samples/src/s01_cube_vu1_hand.vsm` |
-| s02_clipping.elf     | `samples/src/s02_clipping.cpp`: a camera flown with the controller over a checkerboard that VU1 draws over PATH1, running `samples/src/s02_clipping_vu1.vcl`, which leaves out the triangles outside the guard band or across the near plane; the mesh is the Godot project's export of `tools/checkerboard.py`'s board, embedded in the ELF |
+| s02_clipping.elf     | `samples/src/s02_clipping.cpp`: a camera flown with the controller over a checkerboard that VU1 draws over PATH1, running `samples/src/s02_clipping_vu1.vcl`, which leaves out the triangles outside the guard band and cuts the ones across the near plane into fans; the mesh is the Godot project's export of `tools/checkerboard.py`'s board, embedded in the ELF |
 | s03_textured_cube.elf | `samples/src/s03_textured_cube.cpp` with the EE transforming, PATH3; the texture is uploaded over PATH3 |
 | s03_textured_cube_vu1.elf | the same file with VU1 transforming, running `samples/src/s03_textured_cube_vu1.vcl`; the texture is uploaded over PATH2 |
 | s04_bunny.elf        | `samples/src/s04_bunny.cpp`: VU1 transforms and lights the bunny over PATH1, running `samples/src/s04_bunny_vu1.vcl` on each packet of the mesh; the mesh is the Godot project's export, embedded in the ELF |

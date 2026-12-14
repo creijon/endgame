@@ -1,4 +1,4 @@
-[t007] Scene
+[t005] Scene
 
 ### Goal
 
@@ -23,8 +23,8 @@ Each scene has three root nodes:
 Very simple structure with:
 
 - Relative index to first child and first sibling, which make moving things around cheap.  (8 bytes)
-- Bitmask for dispatch list, transparency, deleted, etc (4 bytes)
-- Index of the first Component (4 bytes)
+- Bitmask for dispatch list (16 bits), hidden, deleted, frozen, etc (4 bytes)
+- Index of the first Component, or 0xFFFFFFFF if there isn't any (4 bytes)
 - Transform - position, uniform scale, orientation.  (3 + 1 + 4 floats = 32 bytes)
 - Bounds - sphere centre and radius.  (4 floats = 16 bytes)
 
@@ -38,7 +38,7 @@ The selection of components for a node is immutable after loading.  This isn't a
 
 **Components:**
 
-The components are laid out in one big array, with each Node having an index into the first one.  The others follow after in the list. The component ID has
+The component lookups are laid out in one big array, with each Node having an index into the first one.  The others follow after in the list. The component ID has
 
 - 8 bits for Component type
 - 1 bit for "last component in Node"
@@ -46,13 +46,9 @@ The components are laid out in one big array, with each Node having an index int
 - 6 bits spare
 - 16 bits for index in that type array
 
-24 bits for the index might be too much, so we could pack something else in there too.
-
-
-
 The first set of components will be:
 
-- Instance - references another node.  This allows complex models to be built up and then instanced around the scene.  Its bounding sphere fully encloses the prefab.
+- Instance - references another node.  This allows complex models to be built up and then instanced around the scene.  The node's bounding sphere fully encloses the prefab.
 
 - Drawable - a Mesh, a StateBlock and an optional DynamicState
   - Mesh - a direct index into the mesh table.

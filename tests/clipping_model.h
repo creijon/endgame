@@ -6,6 +6,8 @@
 // checks it against cases worked out by hand; tests/ee_clipping.cpp compares what VU1 really wrote
 // with it. It keeps the three vertices' flags as three numbers and asks the two questions of them
 // directly, where the microprogram has the clipping flag register and some integer arithmetic.
+// cuts() and fan() are the clipper: whether a triangle is cut at the near plane, and the fan that
+// is drawn in its place.
 //
 // The arithmetic is done in the microprogram's order, but a VU does not round as the EE's FPU or
 // the host does. For a coordinate that is a unit in the last place; for a flag it is all or
@@ -49,6 +51,8 @@ struct Vertex
     int32_t xyz[3];   // the XYZ2 qword: x and y in sixteenths of a pixel, z
     bool adc;         // bit 15 of its fourth word: the vertex draws nothing
 
+    float clip[4];     // where it is in clip space
+    bool noKick;       // the mesh says it completes no triangle
     uint32_t flags;    // what CLIP made of it
     bool flagsCertain; // false when a coordinate is within rounding of a plane
     bool adcCertain;   // the flags of all three vertices behind adc are certain
@@ -77,7 +81,7 @@ inline Vertex vertex(
         v.rgba[i] = group.rgba[lane][i];
 
     const float (*m)[4] = c.objectToClip.m;
-    float clip[4];
+    float *clip = v.clip;
     for (int row = 0; row < 4; ++row)
         clip[row] = m[0][row] * group.x[lane] + m[1][row] * group.y[lane] + m[2][row] * group.z[lane] + m[3][row];
 
@@ -99,6 +103,7 @@ inline Vertex vertex(
     const uint32_t any = v.flags | history.flags[0] | history.flags[1];
     const uint32_t all = v.flags & history.flags[0] & history.flags[1];
     const bool noKick = (group.kick[lane] & 0x8000) != 0;
+    v.noKick = noKick;
     v.adc = noKick || (any & (near | far)) != 0 || all != 0;
     v.adcCertain = v.flagsCertain && history.certain[0] && history.certain[1];
     history.certain[1] = history.certain[0];
@@ -120,6 +125,95 @@ inline Vertex vertex(
         for (int i = 0; i < 3; ++i)
             v.xyz[i] = ftoi4(gs[i]);
     return v;
+}
+
+// A cut triangle as the clipper leaves it in a fan buffer: three or four vertices, all in the
+// colour of the triangle's last vertex, the first the one that was furthest from the camera.
+struct Fan
+{
+    uint32_t count;
+    uint32_t rgba[4];
+    int32_t xyz[4][3];
+    bool certain; // false when rounding could change which vertex is first, or which are cut off
+};
+
+// Whether the clipper cuts the triangle that c completes, of a, b and c in the packet's order: it
+// has a vertex beyond the near plane, the mesh draws it, and it is not left out for good, with a
+// vertex beyond the far plane or all three outside the same plane.
+inline bool cuts(
+    const Vertex &a,
+    const Vertex &b,
+    const Vertex &c)
+{
+    const uint32_t any = a.flags | b.flags | c.flags;
+    const uint32_t all = a.flags & b.flags & c.flags;
+    return !c.noKick && (any & near) != 0 && (any & far) == 0 && all == 0;
+}
+
+// The fan for a triangle that cuts() says is cut.
+inline Fan fan(
+    const clipping_vu1::Constants &k,
+    const Vertex &a,
+    const Vertex &b,
+    const Vertex &c)
+{
+    Fan f{};
+    for (int i = 0; i < 4; ++i)
+        f.rgba[i] = c.rgba[i];
+    f.certain = a.flagsCertain && b.flagsCertain && c.flagsCertain;
+
+    // Turned until the first vertex is the furthest, the one with the largest w.
+    const Vertex *v[3] = {&a, &b, &c};
+    int first = 0;
+    for (int turns = 0; turns < 2; ++turns)
+    {
+        const float w1 = v[(first + 1) % 3]->clip[3];
+        const float w2 = v[(first + 2) % 3]->clip[3];
+        if (v[first]->clip[3] < (w1 > w2 ? w1 : w2))
+            first = (first + 1) % 3;
+    }
+    for (int i = 1; i < 3; ++i)
+    {
+        const float w0 = v[first]->clip[3];
+        if (std::fabs(w0 - v[(first + i) % 3]->clip[3]) <= 4e-6f * (std::fabs(w0) + 1.0f))
+            f.certain = false; // as good as a tie: either could come first
+    }
+
+    // Round the three edges: a vertex that is inside the plane, and the point where an edge
+    // crosses it, worked out from the inside vertex towards the outside one.
+    float points[4][4];
+    for (int e = 0; e < 3 && f.count < 4; ++e)
+    {
+        const float *p = v[(first + e) % 3]->clip;
+        const float *n = v[(first + e + 1) % 3]->clip;
+        const float insideP = p[3] + p[2];
+        const float insideN = n[3] + n[2];
+        const bool outP = insideP < 0.0f;
+        const bool outN = insideN < 0.0f;
+        if (!outP)
+        {
+            for (int i = 0; i < 4; ++i)
+                points[f.count][i] = p[i];
+            ++f.count;
+        }
+        if (outP != outN && f.count < 4)
+        {
+            const float *in = outP ? n : p;
+            const float *out = outP ? p : n;
+            const float q = outP ? insideN / (insideN - insideP) : insideP / (insideP - insideN);
+            for (int i = 0; i < 4; ++i)
+                points[f.count][i] = in[i] + (out[i] - in[i]) * q;
+            ++f.count;
+        }
+    }
+
+    for (uint32_t j = 0; j < f.count; ++j)
+    {
+        const float q = 1.0f / points[j][3];
+        for (int i = 0; i < 3; ++i)
+            f.xyz[j][i] = ftoi4((points[j][i] * k.gsScale[i] + k.gsOffset[i] * points[j][3]) * q);
+    }
+    return f;
 }
 
 } // namespace clipping_model

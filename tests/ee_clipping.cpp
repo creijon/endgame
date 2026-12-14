@@ -12,6 +12,11 @@
 // completes. The cameras are chosen so that between them the board crosses every plane of the clip
 // volume, and the test says how many triangles each one drew and why it left out the others.
 //
+// The clipper's fans are checked the same way. Only the last two are still in VU memory after a
+// packet, one in each fan buffer, so a packet with cut triangles is sent again cut short after
+// each group that has one, and the last two fans compared each time: every fan of a mesh with no
+// more than two cut triangles to a group, which a mesh of separate quads is.
+//
 // It also checks the guard band's promise on the real mesh: no vertex of a triangle that is drawn
 // lies outside the GS's coordinate range.
 
@@ -54,6 +59,10 @@ constexpr float FAR_DISTANCE = 160.0f;
 constexpr int XY_TOLERANCE = 1; // sixteenths of a pixel
 constexpr int Z_TOLERANCE = 32; // of 16,777,216
 
+// A fan's new vertices come out of a divide and a multiply more than the others.
+constexpr int FAN_XY_TOLERANCE = 2;
+constexpr int FAN_Z_TOLERANCE = 64;
+
 // What a camera's pass over the mesh found.
 struct Tally
 {
@@ -66,7 +75,82 @@ struct Tally
     uint32_t outOfReach = 0;     // drawn, with a vertex the GS cannot hold
     int worstXy = 0;
     int worstZ = 0;
+
+    uint32_t fans = 0;          // cut triangles compared
+    uint32_t fanVertices = 0;   // their vertices
+    uint32_t fansUncertain = 0; // not compared: the model cannot say what the fan is, or where
+    uint32_t fansOutOfReach = 0;
+    int worstFanXy = 0;
+    int worstFanZ = 0;
 };
+
+// The cut triangles of a packet, in the order the clipper meets them.
+struct PacketFan
+{
+    uint32_t vertex; // the index of the vertex that completes the triangle
+    clipping_model::Fan fan;
+    bool known; // false once the model cannot say how many fans came before, so which buffer
+};
+
+// Fills fans with the model's fans for the packet and returns how many there are.
+uint32_t modelFans(
+    const MeshPacket &packet,
+    const clipping_vu1::Constants &constants,
+    PacketFan *fans)
+{
+    uint32_t count = 0;
+    bool known = true;
+    clipping_model::History history;
+    clipping_model::Vertex before[2]{};
+    for (uint32_t index = 0; index < packet.vertices; ++index)
+    {
+        clipping_model::Group group;
+        std::memcpy(&group, packet.data + (index / 4) * 32, sizeof group);
+        const clipping_model::Vertex v = clipping_model::vertex(constants, group, index % 4, history);
+        const bool certain = v.flagsCertain && before[0].flagsCertain && before[1].flagsCertain;
+        if (!v.noKick && !certain)
+            known = false; // cut or not, there is no telling
+        else if (clipping_model::cuts(before[1], before[0], v))
+            fans[count++] = {index, clipping_model::fan(constants, before[1], before[0], v), known};
+        before[1] = before[0];
+        before[0] = v;
+    }
+    return count;
+}
+
+// Compares a fan buffer with the fan that should be in it. Returns the number of words wrong.
+uint32_t compareFan(
+    uint32_t buffer,
+    const clipping_model::Fan &want,
+    Tally &tally)
+{
+    uint32_t wrong = 0;
+    const Qword tag = clipping_vu1::fanTag(want.count);
+    wrong += vuWord(buffer, 0) != (uint32_t)tag.lo;
+    wrong += vuWord(buffer, 1) != (uint32_t)(tag.lo >> 32);
+    wrong += vuWord(buffer, 2) != (uint32_t)tag.hi;
+    wrong += vuWord(buffer, 3) != (uint32_t)(tag.hi >> 32);
+    for (uint32_t j = 0; j < want.count; ++j)
+    {
+        const uint32_t at = buffer + 1 + clipping_vu1::OUTPUT_QWORDS_PER_VERTEX * j;
+        for (int i = 0; i < 4; ++i)
+            wrong += vuWord(at, i) != want.rgba[i];
+        for (int i = 0; i < 3; ++i)
+        {
+            const int d = std::abs((int32_t)vuWord(at + 1, i) - want.xyz[j][i]);
+            int &worst = i < 2 ? tally.worstFanXy : tally.worstFanZ;
+            worst = d > worst ? d : worst;
+            wrong += d > (i < 2 ? FAN_XY_TOLERANCE : FAN_Z_TOLERANCE);
+        }
+        wrong += vuWord(at + 1, 3) != 0; // ADC clear
+        const float reach = clipping_vu1::GS_REACH * 16.0f;
+        tally.fansOutOfReach += std::fabs((float)want.xyz[j][0] - 2048.0f * 16.0f) > reach ||
+                                std::fabs((float)want.xyz[j][1] - 2048.0f * 16.0f) > reach || want.xyz[j][2] < 0;
+    }
+    ++tally.fans;
+    tally.fanVertices += want.count;
+    return wrong;
+}
 
 // Compares the buffer at the given place in VU memory with the packet that should be in it and
 // with what the model makes of that packet. Returns the number of words that are wrong.
@@ -162,42 +246,87 @@ clipping_vu1::Constants constantsFor(
 // where it lies in the file behind a ref tag that carries its ITOP and its UNPACK, then an MSCNT
 // and a FLUSH. That is the chain's own sequence for one packet, so the packet lands in the buffer
 // at BASE + OFFSET.
+// The first so many vertices of a packet through the microprogram by itself.
+void sendPacket(
+    Packet &p,
+    const VuMesh &mesh,
+    const MeshPacket &packet,
+    uint32_t vertices,
+    const clipping_vu1::Constants &constants)
+{
+    const uint32_t offset = clipping_vu1::bufferQwords(mesh);
+    p.reset();
+    const uint32_t setUp = p.reserveQwords(1);
+    p.vif(vif::base(clipping_vu1::BUFFERS));
+    p.vif(vif::offset(offset));
+    p.vif(vif::stcycl(1, 1));
+    p.vif(vif::unpackV4_32(clipping_vu1::CONSTANTS, clipping_vu1::CONSTANT_QWORDS, false));
+    p.words(reinterpret_cast<const uint32_t *>(&constants), clipping_vu1::CONSTANT_QWORDS * 4);
+    p.vif(vif::mscal(clipping_vu1::PROGRAM_START));
+    p.alignQword(vif::nop());
+    p.setQword(setUp, dma::tag(p.qwords() - setUp - 1, dma::Id::cnt), dword(vif::nop(), vif::nop()));
+    p.qword(
+        dma::tag(packet.qwords, dma::Id::ref, mem::physical(packet.data)),
+        dword(vif::itop(vertices), vif::unpackV4_32(0, packet.qwords, true)));
+    p.qword(dma::tag(0, dma::Id::end), dword(vif::mscnt(), vif::flush()));
+    dma::wait(dma::Channel::vif1);
+    dma::sendChain(dma::Channel::vif1, p.data(), true);
+    waitForIdle();
+}
+
 Tally testPackets(
     const VuMesh &mesh,
     const MeshPacket *packets,
     uint32_t packetCount,
     const clipping_vu1::Constants &constants,
-    const char *name)
+    const char *name,
+    bool report = true)
 {
-    const uint32_t offset = clipping_vu1::bufferQwords(mesh);
-    const uint32_t buffer = clipping_vu1::BUFFERS + offset;
+    const uint32_t buffer = clipping_vu1::BUFFERS + clipping_vu1::bufferQwords(mesh);
     PacketBuffer chain(32);
     Packet &p = chain.packet();
+    const auto fans = std::make_unique<PacketFan[]>(mesh.packetVertices());
     Tally tally;
     uint32_t wrongPackets = 0;
     uint32_t wrongWords = 0;
+    uint32_t wrongFans = 0;
     for (uint32_t i = 0; i < packetCount; ++i)
     {
         const MeshPacket &packet = packets[i];
-        p.reset();
-        const uint32_t setUp = p.reserveQwords(1);
-        p.vif(vif::base(clipping_vu1::BUFFERS));
-        p.vif(vif::offset(offset));
-        p.vif(vif::stcycl(1, 1));
-        p.vif(vif::unpackV4_32(clipping_vu1::CONSTANTS, clipping_vu1::CONSTANT_QWORDS, false));
-        p.words(reinterpret_cast<const uint32_t *>(&constants), clipping_vu1::CONSTANT_QWORDS * 4);
-        p.vif(vif::mscal(clipping_vu1::PROGRAM_START));
-        p.alignQword(vif::nop());
-        p.setQword(setUp, dma::tag(p.qwords() - setUp - 1, dma::Id::cnt), dword(vif::nop(), vif::nop()));
-        p.qword(
-            dma::tag(packet.qwords, dma::Id::ref, mem::physical(packet.data)),
-            dword(vif::itop(packet.vertices), vif::unpackV4_32(0, packet.qwords, true)));
-        p.qword(dma::tag(0, dma::Id::end), dword(vif::mscnt(), vif::flush()));
-        dma::wait(dma::Channel::vif1);
-        dma::sendChain(dma::Channel::vif1, p.data(), true);
-        waitForIdle();
+        sendPacket(p, mesh, packet, packet.vertices, constants);
+        uint32_t wrong = compareBuffer(buffer, packet, constants, tally);
 
-        const uint32_t wrong = compareBuffer(buffer, packet, constants, tally);
+        // The fans: after each group that has one, the last two the clipper made by then. The
+        // constants go with every send, so the first fan is always in fan buffer 0.
+        const uint32_t fanCount = modelFans(packet, constants, fans.get());
+        for (uint32_t f = 0; f < fanCount; ++f)
+        {
+            const uint32_t group = fans[f].vertex / 4;
+            if (f + 1 < fanCount && fans[f + 1].vertex / 4 == group)
+                continue; // not the group's last
+            const uint32_t sent = (group + 1) * 4 < packet.vertices ? (group + 1) * 4 : packet.vertices;
+            if (sent != packet.vertices)
+                sendPacket(p, mesh, packet, sent, constants);
+            for (uint32_t back = 0; back < 2 && back <= f; ++back)
+            {
+                const PacketFan &want = fans[f - back];
+                if (back == 1 && want.vertex / 4 != group)
+                    break; // compared with its own group
+                if (!want.known || !want.fan.certain)
+                {
+                    ++tally.fansUncertain;
+                    continue;
+                }
+                const uint32_t fanWrong = compareFan(clipping_vu1::fanBuffer(mesh, (f - back) % 2), want.fan, tally);
+                if (fanWrong != 0 && wrongFans < 5)
+                    std::printf(
+                        "ee_clipping: %s: packet %u: the fan of vertex %u has %u wrong words\n", name, (unsigned)i,
+                        (unsigned)want.vertex, (unsigned)fanWrong);
+                wrongFans += fanWrong != 0;
+            }
+        }
+        if (fanCount != 0)
+            sendPacket(p, mesh, packet, packet.vertices, constants); // as the last check below expects
         if (wrong != 0 && wrongPackets < 5)
             std::printf(
                 "ee_clipping: %s: packet %u of %u vertices has %u wrong words\n", name, (unsigned)i,
@@ -207,11 +336,15 @@ Tally testPackets(
     }
     checkEq(wrongPackets, 0, "packets VU1 and the model disagree about");
     checkEq(wrongWords, 0, "words VU1 and the model disagree about");
+    checkEq(wrongFans, 0, "fans VU1 and the model disagree about");
+    checkEq(tally.fansOutOfReach, 0, "fan vertices outside the GS's coordinate range");
     checkEq(tally.outOfReach, 0, "drawn triangles with a vertex outside the GS's coordinate range");
     checkEq(
         tally.drawn + tally.leftOutNearFar + tally.leftOutOutside + tally.uncertain, mesh.triangleCount(),
         "triangles accounted for");
     check((read32(vif1::STAT) & STAT_ER1) == 0, "VIF1 met no VIFcode it did not know");
+    if (!report)
+        return tally;
     std::printf(
         "ee_clipping: %s: %u vertices; %u triangles drawn (%u across the guard band's edge), %u left out at the near "
         "or far plane, %u outside the guard band, %u too close to a plane to check; worst difference from the model: "
@@ -219,6 +352,11 @@ Tally testPackets(
         name, (unsigned)tally.vertices, (unsigned)tally.drawn, (unsigned)tally.crossingGuard,
         (unsigned)tally.leftOutNearFar, (unsigned)tally.leftOutOutside, (unsigned)tally.uncertain, tally.worstXy,
         tally.worstZ);
+    std::printf(
+        "ee_clipping: %s: %u triangles cut at the near plane into fans of %u vertices, %u more not compared; worst "
+        "difference from the model: x or y %d, z %d\n",
+        name, (unsigned)tally.fans, (unsigned)tally.fanVertices, (unsigned)tally.fansUncertain, tally.worstFanXy,
+        tally.worstFanZ);
     return tally;
 }
 
@@ -273,6 +411,8 @@ int main()
     const clipping_vu1::Constants low = constantsFor(mesh, extent, cameraAt({3.3f, 1.5f, 7.7f}, 0.7f, -0.65f));
     const Tally lowTally = testPackets(mesh, packets.get(), packetCount, low, "low, looking down");
     check(lowTally.leftOutNearFar > 0, "low down some triangles cross the near plane");
+    check(lowTally.fans > 0 && lowTally.fanVertices > 3 * lowTally.fans, "low down some are cut, some into four");
+    checkEq(highTally.fans + highTally.fansUncertain, 0, "from high above nothing is cut");
     check(lowTally.crossingGuard > 0, "low down some drawn triangles cross the guard band's edge");
 
     // Standing on the board, level: the board goes through the eye, behind it and to both sides.
@@ -287,6 +427,29 @@ int main()
     const clipping_vu1::Constants distant = constantsFor(mesh, extent, cameraAt({110, 8, 110}, -0.785398f, -0.05f));
     const Tally distantTally = testPackets(mesh, packets.get(), packetCount, distant, "from far off a corner");
     check(distantTally.leftOutNearFar > 0, "from far off some triangles are beyond the far plane");
+
+    // Skimming the board from a dozen places, for the clipper: the near plane meets only a few
+    // squares at a time, and different ones each time.
+    uint32_t skimFans = 0, skimVertices = 0, skimUncertain = 0;
+    int skimXy = 0, skimZ = 0;
+    for (int i = 0; i < 12; ++i)
+    {
+        const float t = (float)i;
+        const FlyCamera camera =
+            cameraAt({-20.0f + 3.7f * t, 0.2f + 0.15f * t, 15.0f - 2.9f * t}, 0.55f * t, -0.9f + 0.12f * t);
+        const Tally tally =
+            testPackets(mesh, packets.get(), packetCount, constantsFor(mesh, extent, camera), "skimming", false);
+        skimFans += tally.fans;
+        skimVertices += tally.fanVertices;
+        skimUncertain += tally.fansUncertain;
+        skimXy = tally.worstFanXy > skimXy ? tally.worstFanXy : skimXy;
+        skimZ = tally.worstFanZ > skimZ ? tally.worstFanZ : skimZ;
+    }
+    std::printf(
+        "ee_clipping: skimming, 12 cameras: %u triangles cut at the near plane into fans of %u vertices, %u more not "
+        "compared; worst difference from the model: x or y %d, z %d\n",
+        (unsigned)skimFans, (unsigned)skimVertices, (unsigned)skimUncertain, skimXy, skimZ);
+    check(skimFans >= 50 && skimVertices > 3 * skimFans, "skimming, many triangles are cut");
 
     // The comparison has to be able to fail: the last packet is still in its buffer as the last
     // camera left it, which is not what the model makes of it with the first.

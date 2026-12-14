@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AFL-3.0
 
 // The EE's side of s02_clipping_vu1.vcl, the microprogram that draws a .vum mesh with vertex
-// colours and leaves out the triangles the GS cannot be given: where things are in VU1's memory,
+// colours, leaves out the triangles the GS cannot be given and cuts the ones that cross the near
+// plane: where things are in VU1's memory,
 // clip space and the guard band, the constants the microprogram reads once a frame, and the VIF1
 // codes that draw a mesh with it. s02_clipping.cpp draws with it; tests/ee_clipping.cpp runs the
 // same codes and compares what the microprogram wrote with tests/clipping_model.h.
@@ -28,14 +29,18 @@ namespace clipping_vu1 {
 
 // VU1's memory, in qwords: the constants at the bottom, then the VIF's two buffers at BASE and
 // BASE + OFFSET, in each a packet of the mesh as the VIF unpacks it and, behind that, the GS packet
-// the microprogram makes of it, a GIFtag and an RGBAQ and an XYZ2 for every vertex. What is left
-// above the second buffer is for the clipper of [t002]'s second stage.
+// the microprogram makes of it, a GIFtag and an RGBAQ and an XYZ2 for every vertex. Above the
+// second buffer are the clipper's two fan buffers, each a GIFtag and the three or four vertices of
+// one cut triangle; two, because the GIF may still be reading one fan while the next is made.
 constexpr uint32_t VU_MEMORY_QWORDS = 1024;
 constexpr uint32_t PROGRAM_START = 0; // an instruction index
 constexpr uint32_t CONSTANTS = 0;
-constexpr uint32_t CONSTANT_QWORDS = 8;
+constexpr uint32_t CONSTANT_QWORDS = 9;
 constexpr uint32_t BUFFERS = 16;
 constexpr uint32_t OUTPUT_QWORDS_PER_VERTEX = 2;
+constexpr uint32_t FAN_VERTICES = 4; // a triangle cut by one plane has at most four corners
+constexpr uint32_t FAN_QWORDS = 1 + OUTPUT_QWORDS_PER_VERTEX * FAN_VERTICES;
+constexpr uint32_t FAN_BUFFERS = 2;
 
 // The microprogram reads positions and colours and nothing else.
 constexpr uint32_t ATTRIBUTES = endgame::VuMesh::position | endgame::VuMesh::color;
@@ -69,7 +74,7 @@ constexpr float GS_REACH = 2047.0f;
 // other vertex A has x_A <= x_B + L <= g w_B + L <= g (w_A + L) + L, so
 //     x_A / w_A <= g + (1 + g) L / near
 // and in pixels, where the guard band's edge is at GUARD_BAND * halfExtent and g * scale is
-// GUARD_BAND, that is the line below. The second stage's clipper keeps to it: it only makes
+// GUARD_BAND, that is the line below. The clipper keeps to it: it only makes
 // vertices inside triangles that are already there, and none nearer than the near plane.
 constexpr float guardBandReach(
     float longestEdge,
@@ -98,10 +103,18 @@ inline uint32_t bufferQwords(const endgame::VuMesh &mesh)
     return mesh.packetQwords() + 1 + OUTPUT_QWORDS_PER_VERTEX * mesh.packetVertices();
 }
 
-// Whether the microprogram can draw the mesh: the attributes it reads, and room for both buffers.
+// Where fan buffer 0 or 1 is: above the VIF's two buffers.
+inline uint32_t fanBuffer(
+    const endgame::VuMesh &mesh,
+    uint32_t index)
+{
+    return BUFFERS + 2 * bufferQwords(mesh) + index * FAN_QWORDS;
+}
+
+// Whether the microprogram can draw the mesh: the attributes it reads, and room for the buffers.
 inline bool draws(const endgame::VuMesh &mesh)
 {
-    return mesh.attributes() == ATTRIBUTES && BUFFERS + 2 * bufferQwords(mesh) <= VU_MEMORY_QWORDS;
+    return mesh.attributes() == ATTRIBUTES && fanBuffer(mesh, FAN_BUFFERS) <= VU_MEMORY_QWORDS;
 }
 
 // The constants as they lie in VU memory from CONSTANTS up, a qword a line. s02_clipping_vu1.vcl
@@ -114,11 +127,14 @@ struct Constants
     endgame::Qword gifTag;      // 6     the microprogram puts NLOOP and EOP into the first word
     uint32_t outputOffset;      // 7     x: from the start of a buffer to the GS packet in it
     uint32_t endOfPacket;       //       y: 0x8000, EOP as the microprogram ORs it into NLOOP
-    uint32_t unused[2];
+    uint32_t fanAddress;        //       z: the fan buffer the next fan goes to; the microprogram
+                                //          changes it after every fan
+    uint32_t fanAddresses;      //       w: the two fan buffers' addresses added together
+    endgame::Qword fanTag;      // 8     as gifTag, for a fan
 };
 static_assert(
     sizeof(Constants) == CONSTANT_QWORDS * 16 && alignof(Constants) == 16,
-    "the constants are eight qwords");
+    "the constants are nine qwords");
 
 // The GIFtag of every packet: a Gouraud-shaded triangle strip, RGBAQ and XYZ2 for each vertex.
 constexpr endgame::Qword gifTag(uint32_t vertices)
@@ -126,6 +142,15 @@ constexpr endgame::Qword gifTag(uint32_t vertices)
     using namespace endgame;
     return gif::tag(
         vertices, true, true, gs::prim(gs::Prim::triangleStrip, true), gif::Flg::packed, OUTPUT_QWORDS_PER_VERTEX,
+        gif::regs(gif::RGBAQ, gif::XYZ2));
+}
+
+// The GIFtag of a cut triangle: a triangle fan about its first vertex.
+constexpr endgame::Qword fanTag(uint32_t vertices)
+{
+    using namespace endgame;
+    return gif::tag(
+        vertices, true, true, gs::prim(gs::Prim::triangleFan, true), gif::Flg::packed, OUTPUT_QWORDS_PER_VERTEX,
         gif::regs(gif::RGBAQ, gif::XYZ2));
 }
 
@@ -158,6 +183,9 @@ inline Constants makeConstants(
     c.gifTag = gifTag(0);
     c.outputOffset = mesh.packetQwords();
     c.endOfPacket = 0x8000;
+    c.fanAddress = fanBuffer(mesh, 0);
+    c.fanAddresses = fanBuffer(mesh, 0) + fanBuffer(mesh, 1);
+    c.fanTag = fanTag(0);
     return c;
 }
 
