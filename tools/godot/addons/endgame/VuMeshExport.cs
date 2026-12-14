@@ -48,22 +48,22 @@ public partial class VuMeshExport : Resource
 
     /// <summary>The first set of texture coordinates (Godot's UV).</summary>
     [Export]
-    public bool TexCoord0 { get; set; }
+    public bool ST0 { get; set; }
 
     /// <summary>The second set of texture coordinates (Godot's UV2).</summary>
     [Export]
-    public bool TexCoord1 { get; set; }
+    public bool ST1 { get; set; }
 
     /// <summary>The vertex colour, as the bytes the GS takes: 0 to 255, alpha 0 to 0x80.</summary>
     [Export]
-    public bool VertexColor { get; set; }
+    public bool Color { get; set; }
 
     public VuMeshAttributes Attributes =>
         VuMeshAttributes.Position
         | (Normal ? VuMeshAttributes.Normal : 0)
-        | (TexCoord0 ? VuMeshAttributes.TexCoord0 : 0)
-        | (TexCoord1 ? VuMeshAttributes.TexCoord1 : 0)
-        | (VertexColor ? VuMeshAttributes.Color : 0);
+        | (ST0 ? VuMeshAttributes.ST0 : 0)
+        | (ST1 ? VuMeshAttributes.ST1 : 0)
+        | (Color ? VuMeshAttributes.Color : 0);
 
     public VuMeshOptions ToOptions()
     {

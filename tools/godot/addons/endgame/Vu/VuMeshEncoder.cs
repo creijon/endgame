@@ -207,11 +207,11 @@ public static class VuMeshEncoder
             throw new VuMeshException("the mesh has no vertices");
         int count = source.VertexCount;
         float[]? normals = attributes.HasFlag(VuMeshAttributes.Normal) ? Required(source.Normals, 3, count, "normal") : null;
-        float[]? texCoord0 = attributes.HasFlag(VuMeshAttributes.TexCoord0) ? Required(source.TexCoord0, 2, count, "tex coord 0") : null;
-        float[]? texCoord1 = attributes.HasFlag(VuMeshAttributes.TexCoord1) ? Required(source.TexCoord1, 2, count, "tex coord 1") : null;
-        float[]? colors = attributes.HasFlag(VuMeshAttributes.Color) ? Required(source.Colors, 4, count, "vertex color") : null;
+        float[]? st0 = attributes.HasFlag(VuMeshAttributes.ST0) ? Required(source.ST0, 2, count, "ST0") : null;
+        float[]? st1 = attributes.HasFlag(VuMeshAttributes.ST1) ? Required(source.ST1, 2, count, "ST1") : null;
+        float[]? colors = attributes.HasFlag(VuMeshAttributes.Color) ? Required(source.Colors, 4, count, "color") : null;
 
-        stride = 3 + (normals != null ? 3 : 0) + (texCoord0 != null ? 2 : 0) + (texCoord1 != null ? 2 : 0) + (colors != null ? 1 : 0);
+        stride = 3 + (normals != null ? 3 : 0) + (st0 != null ? 2 : 0) + (st1 != null ? 2 : 0) + (colors != null ? 1 : 0);
         var words = new uint[count * stride];
         for (int v = 0; v < count; ++v)
         {
@@ -229,22 +229,22 @@ public static class VuMeshEncoder
                 words[at++] = Bits((float)(y * scale), "normal", v);
                 words[at++] = Bits((float)(z * scale), "normal", v);
             }
-            if (texCoord0 != null)
+            if (st0 != null)
             {
-                words[at++] = Bits(texCoord0[v * 2], "tex coord 0", v);
-                words[at++] = Bits(texCoord0[v * 2 + 1], "tex coord 0", v);
+                words[at++] = Bits(st0[v * 2], "ST0", v);
+                words[at++] = Bits(st0[v * 2 + 1], "ST0", v);
             }
-            if (texCoord1 != null)
+            if (st1 != null)
             {
-                words[at++] = Bits(texCoord1[v * 2], "tex coord 1", v);
-                words[at++] = Bits(texCoord1[v * 2 + 1], "tex coord 1", v);
+                words[at++] = Bits(st1[v * 2], "ST1", v);
+                words[at++] = Bits(st1[v * 2 + 1], "ST1", v);
             }
             if (colors != null)
             {
                 for (int i = 0; i < 4; ++i)
                 {
                     if (!float.IsFinite(colors[v * 4 + i]))
-                        throw new VuMeshException($"vertex {v} has a vertex color that is not a finite number");
+                        throw new VuMeshException($"vertex {v} has a color that is not a finite number");
                 }
                 words[at++] = (uint)GsColor(colors[v * 4])
                             | (uint)GsColor(colors[v * 4 + 1]) << 8
@@ -500,14 +500,14 @@ public static class VuMeshEncoder
                 from += 3;
                 qword += 3;
             }
-            if (attributes.HasFlag(VuMeshAttributes.TexCoord0))
+            if (attributes.HasFlag(VuMeshAttributes.ST0))
             {
                 image[(qword + 0) * 4 + lane] = words[from];
                 image[(qword + 1) * 4 + lane] = words[from + 1];
                 from += 2;
                 qword += 2;
             }
-            if (attributes.HasFlag(VuMeshAttributes.TexCoord1))
+            if (attributes.HasFlag(VuMeshAttributes.ST1))
             {
                 image[(qword + 0) * 4 + lane] = words[from];
                 image[(qword + 1) * 4 + lane] = words[from + 1];

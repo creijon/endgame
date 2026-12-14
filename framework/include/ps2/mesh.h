@@ -27,8 +27,8 @@ namespace endgame {
 //     [x0 x1 x2 x3] [y0 y1 y2 y3] [z0 z1 z2 z3]     positions, floats, swizzled
 //     [k0 k1 k2 k3]                                 kick words, see below
 //     [nx0 nx1 nx2 nx3] [ny0 ..] [nz0 ..]           with normal: unit normals, swizzled
-//     [s0 s1 s2 s3] [t0 t1 t2 t3]                   with texCoord0: floats, swizzled
-//     [s0 s1 s2 s3] [t0 t1 t2 t3]                   with texCoord1
+//     [s0 s1 s2 s3] [t0 t1 t2 t3]                   with st0: floats, swizzled
+//     [s0 s1 s2 s3] [t0 t1 t2 t3]                   with st1
 //     (r g b a) for each of the four vertices       with color: integers, r g b 0..255 and
 //                                                   a 0..0x80, which is the GS's 1.0
 //
@@ -112,8 +112,8 @@ public:
     {
         position = 1 << 0, // always there
         normal = 1 << 1,
-        texCoord0 = 1 << 2,
-        texCoord1 = 1 << 3,
+        st0 = 1 << 2,
+        st1 = 1 << 3,
         color = 1 << 4,
     };
 
@@ -124,7 +124,7 @@ public:
     // VU memory a group of four vertices takes with these attributes.
     static constexpr uint32_t groupQwordsFor(uint32_t attributes)
     {
-        return 4 + (attributes & normal ? 3 : 0) + (attributes & texCoord0 ? 2 : 0) + (attributes & texCoord1 ? 2 : 0) +
+        return 4 + (attributes & normal ? 3 : 0) + (attributes & st0 ? 2 : 0) + (attributes & st1 ? 2 : 0) +
                (attributes & color ? 4 : 0);
     }
 

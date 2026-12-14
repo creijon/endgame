@@ -33,8 +33,8 @@ BUNNY_OBJ = os.path.join(PROJECT, "assets", "models", "stanford-bunny.obj")
 ASSEMBLY = os.path.join(PROJECT, ".godot", "mono", "temp", "bin", "Debug", "endgame_tools.dll")
 GODOT = os.environ.get("GODOT") or shutil.which("godot")
 
-FLAGS = {"normals": "--normal", "texCoord0": "--texcoord0", "texCoord1": "--texcoord1", "colors": "--color"}
-BITS = {"normals": vum.NORMAL, "texCoord0": vum.TEXCOORD0, "texCoord1": vum.TEXCOORD1, "colors": vum.COLOR}
+FLAGS = {"normals": "--normal", "st0": "--st0", "st1": "--st1", "colors": "--color"}
+BITS = {"normals": vum.NORMAL, "st0": vum.ST0, "st1": vum.ST1, "colors": vum.COLOR}
 
 
 def godot(*args):
@@ -66,18 +66,18 @@ def expected_key(mesh, index, kept):
     """What vum.vertex_key gives for the mesh's vertex if only the kept attributes are exported."""
     single = [struct.unpack("<f", struct.pack("<f", v))[0] for v in mesh["positions"][index * 3:index * 3 + 3]]
     position = tuple(bits(v) for v in single)
-    normal = texcoord0 = texcoord1 = color = None
+    normal = st0 = st1 = color = None
     if "normals" in kept:
         n = [struct.unpack("<f", struct.pack("<f", v))[0] for v in mesh["normals"][index * 3:index * 3 + 3]]
         normal = tuple(bits(v) for v in unit(*n))
-    if "texCoord0" in kept:
-        texcoord0 = tuple(bits(v) for v in mesh["texCoord0"][index * 2:index * 2 + 2])
-    if "texCoord1" in kept:
-        texcoord1 = tuple(bits(v) for v in mesh["texCoord1"][index * 2:index * 2 + 2])
+    if "st0" in kept:
+        st0 = tuple(bits(v) for v in mesh["st0"][index * 2:index * 2 + 2])
+    if "st1" in kept:
+        st1 = tuple(bits(v) for v in mesh["st1"][index * 2:index * 2 + 2])
     if "colors" in kept:
         r, g, b, a = (struct.unpack("<f", struct.pack("<f", v))[0] for v in mesh["colors"][index * 4:index * 4 + 4])
         color = (gs_byte(r, 255.0), gs_byte(g, 255.0), gs_byte(b, 255.0), gs_byte(a, 128.0))
-    return (position, normal, texcoord0, texcoord1, color)
+    return (position, normal, st0, st1, color)
 
 
 def expected_triangles(mesh, kept):
@@ -100,13 +100,13 @@ def drawn_triangles(mesh):
 def grid(columns, rows, seed=1):
     """A sheet of quads, each cut in two one way or the other, with every attribute different at every vertex."""
     rnd = random.Random(seed)
-    mesh = {"positions": [], "normals": [], "texCoord0": [], "texCoord1": [], "colors": [], "triangles": []}
+    mesh = {"positions": [], "normals": [], "st0": [], "st1": [], "colors": [], "triangles": []}
     for y in range(rows + 1):
         for x in range(columns + 1):
             mesh["positions"] += [x * 0.5 - 1.0, y * 0.25, rnd.uniform(-0.5, 0.5)]
             mesh["normals"] += [rnd.uniform(-1, 1), rnd.uniform(-1, 1), 2.0 + rnd.random()]  # not unit length
-            mesh["texCoord0"] += [x / columns, y / rows]
-            mesh["texCoord1"] += [rnd.uniform(-4, 4), rnd.uniform(-4, 4)]
+            mesh["st0"] += [x / columns, y / rows]
+            mesh["st1"] += [rnd.uniform(-4, 4), rnd.uniform(-4, 4)]
             mesh["colors"] += [rnd.randrange(256) / 255.0, rnd.randrange(256) / 255.0, rnd.randrange(256) / 255.0, rnd.randrange(129) / 128.0]
     for y in range(rows):
         for x in range(columns):
@@ -148,7 +148,7 @@ def separate(count):
 
 def cube():
     """Four vertices a face, so that normals, texture coordinates and colours break at the edges."""
-    mesh = {"positions": [], "normals": [], "texCoord0": [], "colors": [], "triangles": []}
+    mesh = {"positions": [], "normals": [], "st0": [], "colors": [], "triangles": []}
     faces = [((1, 0, 0), (0, 1, 0), (0, 0, 1)), ((-1, 0, 0), (0, 0, 1), (0, 1, 0)), ((0, 1, 0), (0, 0, 1), (1, 0, 0)),
              ((0, -1, 0), (1, 0, 0), (0, 0, 1)), ((0, 0, 1), (1, 0, 0), (0, 1, 0)), ((0, 0, -1), (0, 1, 0), (1, 0, 0))]
     for number, (n, u, v) in enumerate(faces):
@@ -156,7 +156,7 @@ def cube():
         for s, t in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
             mesh["positions"] += [n[i] + s * u[i] + t * v[i] for i in range(3)]
             mesh["normals"] += list(n)
-            mesh["texCoord0"] += [(s + 1) / 2, (t + 1) / 2]
+            mesh["st0"] += [(s + 1) / 2, (t + 1) / 2]
             mesh["colors"] += [number / 5.0, 1.0 - number / 5.0, 0.5, 1.0]
         mesh["triangles"] += [first, first + 2, first + 1, first, first + 3, first + 2]
     return mesh
@@ -264,10 +264,10 @@ class GodotMesh(unittest.TestCase):
     def test_a_group_with_every_attribute_is_these_words(self):
         mesh = {"positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
                 "normals": [0, 0, 1, 0, 0, 1, 0, 0, 1],
-                "texCoord0": [0.25, 0.5, 0.75, 0.125, 0.375, 1.0],
-                "texCoord1": [2, 3, 4, 5, 6, 7],
+                "st0": [0.25, 0.5, 0.75, 0.125, 0.375, 1.0],
+                "st1": [2, 3, 4, 5, 6, 7],
                 "colors": [1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0.5]}
-        _, data, _ = self.encode(mesh, "every", ("normals", "texCoord0", "texCoord1", "colors"))
+        _, data, _ = self.encode(mesh, "every", ("normals", "st0", "st1", "colors"))
         # attributes, qwords a group, vertices a packet, qwords a packet
         self.assertEqual(struct.unpack_from("<4H", data, 12), (31, 15, 64, 240))
         self.assertEqual(struct.unpack_from("<8I", data, 80),
@@ -295,17 +295,17 @@ class GodotMesh(unittest.TestCase):
 
     def test_every_choice_of_attributes(self):
         mesh = grid(5, 3)
-        choices = [(), ("normals",), ("texCoord0",), ("texCoord1",), ("colors",), ("normals", "texCoord0"),
-                   ("texCoord1", "colors"), ("normals", "texCoord0", "texCoord1", "colors")]
+        choices = [(), ("normals",), ("st0",), ("st1",), ("colors",), ("normals", "st0"),
+                   ("st1", "colors"), ("normals", "st0", "st1", "colors")]
         for kept in choices:
             read = self.check(mesh, "grid_" + "_".join(kept), kept)
-            self.assertEqual(read.header.group_qwords, 4 + 3 * ("normals" in kept) + 2 * ("texCoord0" in kept)
-                             + 2 * ("texCoord1" in kept) + 4 * ("colors" in kept))
+            self.assertEqual(read.header.group_qwords, 4 + 3 * ("normals" in kept) + 2 * ("st0" in kept)
+                             + 2 * ("st1" in kept) + 4 * ("colors" in kept))
             for packet in read.packets:
                 for vertex in packet.slots:
                     self.assertEqual(vertex.normal is not None, "normals" in kept)
-                    self.assertEqual(vertex.texcoord0 is not None, "texCoord0" in kept)
-                    self.assertEqual(vertex.texcoord1 is not None, "texCoord1" in kept)
+                    self.assertEqual(vertex.st0 is not None, "st0" in kept)
+                    self.assertEqual(vertex.st1 is not None, "st1" in kept)
                     self.assertEqual(vertex.color is not None, "colors" in kept)
                     if vertex.normal:
                         self.assertAlmostEqual(math.hypot(*vum.floats(vertex.normal)), 1.0, places=6)
@@ -325,7 +325,7 @@ class GodotMesh(unittest.TestCase):
         mesh = cube()
         # Eight corners; three normals or colours at each; and texture coordinates that two of a
         # corner's three faces sometimes agree on.
-        for kept, distinct in (((), 8), (("normals",), 24), (("texCoord0",), 20), (("colors",), 24)):
+        for kept, distinct in (((), 8), (("normals",), 24), (("st0",), 20), (("colors",), 24)):
             read = self.check(mesh, "cube_" + "_".join(kept), kept)
             keys = {vum.vertex_key(v) for packet in read.packets for v in packet.vertices}
             self.assertEqual(len(keys), distinct, kept)
@@ -406,7 +406,7 @@ class GodotMesh(unittest.TestCase):
             mesh = soup(seed, 14, 60)
             for size in (4, 12, 64):
                 self.check(mesh, f"soup_{seed}_{size}", packet_vertices=size)
-        self.check(grid(40, 30, seed=7), "sheet", ("normals", "texCoord0"), packet_vertices=128)
+        self.check(grid(40, 30, seed=7), "sheet", ("normals", "st0"), packet_vertices=128)
 
     def test_a_packet_longer_than_one_unpack(self):
         # 1020 vertices of positions alone are 1020 qwords: the whole of VU memory but four, so
@@ -437,13 +437,13 @@ class GodotMesh(unittest.TestCase):
             self.assertFalse(os.path.exists(output), "nothing is written")
 
         fails("normal is to be exported, but the mesh has none", plain, "no_normals", ("normals",))
-        fails("vertex color is to be exported, but the mesh has none", plain, "no_colours", ("colors",))
+        fails("color is to be exported, but the mesh has none", plain, "no_colours", ("colors",))
         fails("a multiple of four vertices from 4 to 1020, not 6", plain, "packet_6", packet_vertices=6)
         fails("a multiple of four vertices from 4 to 1020, not 1024", plain, "packet_1024", packet_vertices=1024)
         fails("takes 1785 qwords, and VU1 memory holds 1024", mesh, "packet_big", ("normals",), packet_vertices=1020)
         fails("uses vertex 9, and the mesh has 9", dict(plain, triangles=[0, 1, 9]), "index")
         fails("do not make whole triangles", dict(plain, triangles=[0, 1, 2, 3]), "indices")
-        fails("the mesh has 9 vertices but 4 numbers of tex coord 0, not 18", dict(plain, texCoord0=[0, 0, 1, 1]), "short", ("texCoord0",))
+        fails("the mesh has 9 vertices but 4 numbers of ST0, not 18", dict(plain, st0=[0, 0, 1, 1]), "short", ("st0",))
         fails("the JSON mesh has no positions", {"triangles": [0, 1, 2]}, "empty")
 
         output = os.path.join(self.tmp, "error.vum")
@@ -462,10 +462,10 @@ class GodotMesh(unittest.TestCase):
         with open(box, "w") as out:
             out.write('[gd_resource type="BoxMesh" format=3]\n\n[resource]\nsize = Vector3(1, 2, 3)\nadd_uv2 = true\n')
         output = os.path.join(self.tmp, "box.vum")
-        result = godot("encode-mesh", box, "-o", output, "--normal", "--texcoord0", "--texcoord1")
+        result = godot("encode-mesh", box, "-o", output, "--normal", "--st0", "--st1")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         read = vum.load(output)
-        self.assertEqual(read.header.attributes, vum.POSITION | vum.NORMAL | vum.TEXCOORD0 | vum.TEXCOORD1)
+        self.assertEqual(read.header.attributes, vum.POSITION | vum.NORMAL | vum.ST0 | vum.ST1)
         self.assertEqual((read.header.triangle_count, read.header.vertex_count), (12, 24), "six faces, a strip each")
         self.assertEqual((read.header.bounds_min[:3], read.header.bounds_max[:3]), ((-0.5, -1.0, -1.5), (0.5, 1.0, 1.5)))
         half = (0.5, 1.0, 1.5)
@@ -490,8 +490,8 @@ class GodotMesh(unittest.TestCase):
             cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
             self.assertGreater(sum(cross[i] * n[i] for i in range(3)), 0)
             for vertex in triangle:
-                first.add(vum.floats(vertex.texcoord0))
-                second.add(vum.floats(vertex.texcoord1))
+                first.add(vum.floats(vertex.st0))
+                second.add(vum.floats(vertex.st1))
         self.assertEqual(len(faces), 6)
         for coordinates in (first, second):
             self.assertGreater(len(coordinates), 4)
@@ -499,7 +499,7 @@ class GodotMesh(unittest.TestCase):
         self.assertNotEqual(first, second, "UV and UV2 are different layouts")
 
         # What a mesh does not have cannot be ticked.
-        for flag, text in (("--color", "has no vertex color"), ("--texcoord1", "has no tex coord 1 (UV2)")):
+        for flag, text in (("--color", "has no color"), ("--st1", "has no ST1 (UV2)")):
             sphere = os.path.join(self.tmp, "sphere.tres")
             with open(sphere, "w") as out:
                 out.write('[gd_resource type="SphereMesh" format=3]\n\n[resource]\nradial_segments = 16\nrings = 8\n')

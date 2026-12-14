@@ -40,32 +40,29 @@ public:
 
     // Synchronous transfers for setting things up; each waits until the DMAC has consumed the
     // packet. Not for per-frame work, which goes through the Conductor.
-    void sendVif1(const Packet &packet);
-    void sendGif(const Packet &packet);
+    void sendVIF1(const Packet &packet);
+    void sendGIF(const Packet &packet);
 
     // Sends GS data that lives anywhere in main memory, a packet embedded in the ELF say, to the GS
     // over PATH3 (gif) or PATH2 (vif1, each piece behind a DIRECT), and waits for it. The data
     // cache is written back first. Pieces are cut at GIFtag boundaries so that none is longer than
     // one DMA transfer, which also means no GS packet may be longer than 65535 qwords.
-    void sendGs(
+    void sendGS(
         const Qword *data,
         uint32_t qwords,
         Path path);
-    void sendGs(
+    void sendGS(
         const Packet &packet,
         Path path)
     {
-        sendGs(packet.data(), packet.qwords(), path);
+        sendGS(packet.data(), packet.qwords(), path);
     }
 
-    // Writes the data cache back to main memory. The DMAC reads main memory and knows nothing of
-    // the cache, so data a chain will refer to where it lies, an asset embedded in the ELF that a
-    // frame calls say, needs this once before the first transfer that reads it. Packets written
-    // through a PacketBuffer never need it, and sendGs() does it for itself.
+    // Writes the data cache back to main memory so that the DMAC reads are consistent.
     void writeBackDataCache();
 
     // Loads a VU1 microprogram at the given instruction index with VIFcode MPG and waits for it.
-    void uploadVu1Program(
+    void uploadVU1Program(
         const uint64_t *begin,
         const uint64_t *end,
         uint32_t instructionIndex = 0);

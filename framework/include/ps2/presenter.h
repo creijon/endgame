@@ -17,8 +17,7 @@ struct Extent
 };
 
 // The display lifespan, standing in for Spock's Window and Presenter: two frame buffers and a
-// Z buffer in GS memory, the read circuit that shows one of them, and the flip. Replaced only
-// if the video mode changes, which this project never does.
+// Z buffer in GS memory, the read circuit that shows one of them, and the flip.
 //
 // The frame buffer being drawn into is the swapchain image: its lifespan ends when the GS has
 // raised FINISH for the frame and the next vertical blank has pointed DISPFB at it.

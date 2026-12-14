@@ -22,9 +22,9 @@ public sealed class VuMeshSource
     public float[]? Normals { get; init; }
 
     /// <summary>s, t per vertex, with (0, 0) the top left of the picture, as Godot has them.</summary>
-    public float[]? TexCoord0 { get; init; }
+    public float[]? ST0 { get; init; }
 
-    public float[]? TexCoord1 { get; init; }
+    public float[]? ST1 { get; init; }
 
     /// <summary>r, g, b, a per vertex, each 0 to 1.</summary>
     public float[]? Colors { get; init; }
@@ -38,8 +38,8 @@ public sealed class VuMeshSource
 
     /// <summary>
     /// Reads a mesh from JSON: an object with the flat arrays "positions" (3 numbers a vertex) and
-    /// "triangles" (3 indices a triangle), and optionally "normals" (3), "texCoord0" (2),
-    /// "texCoord1" (2) and "colors" (4, each 0 to 1).
+    /// "triangles" (3 indices a triangle), and optionally "normals" (3), "st0" (2),
+    /// "st1" (2) and "colors" (4, each 0 to 1).
     /// </summary>
     public static VuMeshSource FromJson(string text)
     {
@@ -61,8 +61,8 @@ public sealed class VuMeshSource
             {
                 Positions = Floats(root, "positions") ?? throw new VuMeshException("the JSON mesh has no positions"),
                 Normals = Floats(root, "normals"),
-                TexCoord0 = Floats(root, "texCoord0"),
-                TexCoord1 = Floats(root, "texCoord1"),
+                ST0 = Floats(root, "st0"),
+                ST1 = Floats(root, "st1"),
                 Colors = Floats(root, "colors"),
                 Triangles = Indices(root, "triangles") ?? throw new VuMeshException("the JSON mesh has no triangles"),
             };

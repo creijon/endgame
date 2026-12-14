@@ -47,12 +47,11 @@ My focus has been:
 
 - Design the code architecture, following from my work in Spock.
 - Break down the project develop stages into self-contained samples.  This is critical as a reference tool for myself in the future or any other developers who are interested in the project.
-- Some of these samples I will write by hand, others I'll rely on the AI to generate.
 - Define the asset conditioning tools in Godot, but allow Claude to write them.
 - Working through the use of VCL.  Claude initially wrote the VU1 code directly as vsm but I want it to be human readable so I directed it to use VCL.  My early experiments show that Claude can produce extremely efficient vsm code, so I might do that as a final optimisation.  That is really exciting, since I remember the countless hours I spent trying to squeeze the last few cycles out of the VU1 in order to ship games.
 - Direct it to make key optimisations, such as the swizzling of vertex data and the use of 32-pixel wide strips when doing full-screen renders.
 
-I think this makes sense; I want to produce something useful here and if I spent all my time optimising VU1 code and DMA packets it wouldn't be possible.  The goal is to use AI productively and to ensure that the generated code is of a high standard and can be read and understood by a human developer with good technical skills.
+I think this makes sense; I want to produce something useful here and if I spent all my time optimising VU1 code and DMA packets it wouldn't be possible.
 
 Once more of the fundamentals are in place I will add clean APIs for the scene tree, mesh representation, animation etc.  These will be easier for humans to use directly.
 
@@ -135,6 +134,8 @@ Textures have a `GsTextureExport` a metadata resource beside them that defines:
 - color reduction
 - dithering
 
+![The GsTextureExport resource in Godot's inspector](docs/images/t003_godot_inspector.png)
+
 The export writes one `.gst` file per resource: a small header and a GS packet that uploads the texture and its CLUT (if it has one) to the pages chosen.  This is compatible with PATH3 or PATH2 uploads.
 
 #### Meshes
@@ -146,6 +147,8 @@ Meshes have a `VuMeshExport` metadata resource next to them.  The inspector show
 - ST0
 - ST1
 - color
+
+![The VuMeshExport resource in Godot's inspector](docs/images/t004_godot_inspector.png)
 
 The export writes one `.vum` file per resource: a header, then a DMA chain for VIF1 that unpacks the mesh into VU1 memory a packet at a time and runs the microprogram on each.  This allows the whole mesh to be rendered with one `call` tag.
 

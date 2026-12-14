@@ -107,7 +107,7 @@ public:
         , m_mesh(stanford_bunny_vum)
     {
         PS2_ASSERT(bunny_vu1::draws(m_mesh));
-        m_foundry.uploadVu1Program(bunny_vu1_CodeStart, bunny_vu1_CodeEnd, bunny_vu1::PROGRAM_START);
+        m_foundry.uploadVU1Program(bunny_vu1_CodeStart, bunny_vu1_CodeEnd, bunny_vu1::PROGRAM_START);
 
         // The frames' chains call the mesh where the loader put it, and the DMAC reads main memory.
         m_foundry.writeBackDataCache();

@@ -151,7 +151,7 @@ constexpr uint8_t WHITE = 0x80; // 1.0 to the texture function
 
 // The GIFtag both passes use: 36 vertices as a textured triangle list with perspective-correct
 // (STQ) coordinates, each vertex an ST, an RGBAQ (which takes the ST's Q) and an XYZ2.
-constexpr Qword cubeGifTag()
+constexpr Qword cubeGIFTag()
 {
     return gif::tag(
         VERTEX_COUNT, true, true, gs::prim(gs::Prim::triangle, true, true), gif::Flg::packed, 3,
@@ -201,7 +201,7 @@ public:
         m_mvp = m_viewProjection;
         uploadTexture();
 #if CUBE_VU1
-        m_foundry.uploadVu1Program(textured_cube_vu1_CodeStart, textured_cube_vu1_CodeEnd, VU_PROGRAM_START);
+        m_foundry.uploadVU1Program(textured_cube_vu1_CodeStart, textured_cube_vu1_CodeEnd, VU_PROGRAM_START);
         uploadResidentData();
 #endif
         std::printf("cube: %u vertices, %s pass\n", (unsigned)VERTEX_COUNT, PASS_NAME);
@@ -221,7 +221,7 @@ protected:
         p.vif(vif::mscalf(VU_PROGRAM_START));
         p.vif(vif::flush());
 #else
-        p.gifTag(cubeGifTag());
+        p.gifTag(cubeGIFTag());
         for (const VertexGroup &g : CUBE)
         {
             for (int lane = 0; lane < 4; ++lane)
@@ -253,7 +253,7 @@ private:
         p.ad(gs::TEX1_1, gs::tex1(true, 0, gs::Filter::linear, 1, false, 0, 0));
         p.ad(gs::CLAMP_1, gs::clamp(gs::Wrap::clamp, gs::Wrap::clamp));
         p.ad(gs::TEX0_1, m_texture.tex0());
-        m_foundry.sendGs(p, PATH);
+        m_foundry.sendGS(p, PATH);
     }
 
 #if CUBE_VU1
@@ -279,7 +279,7 @@ private:
         // The output packet: the GIFtag, then every vertex's RGBAQ in place with its ST and XYZ2
         // zero, for the program to fill in.
         p.vif(vif::unpackV4_32(VU_GIFTAG, 1 + VU_OUTPUT_QWORDS, false));
-        writeQword(p, cubeGifTag());
+        writeQword(p, cubeGIFTag());
         for (uint32_t v = 0; v < VERTEX_COUNT; ++v)
         {
             writeQword(p, gif::packedSt(0.0f, 0.0f, 1.0f));
@@ -287,7 +287,7 @@ private:
             writeQword(p, gif::packedXyz2(0, 0, 0));
         }
         p.alignQword();
-        m_foundry.sendVif1(p);
+        m_foundry.sendVIF1(p);
         std::printf("cube: resident vertices and output packet in VU1 Mem (%u qwords sent)\n", (unsigned)p.qwords());
     }
 #endif

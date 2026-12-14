@@ -22,7 +22,7 @@ MAGIC = b"VUMS"
 VERSION = 1
 HEADER = struct.Struct("<4sHHIHHHHIII4f4f4f")
 
-POSITION, NORMAL, TEXCOORD0, TEXCOORD1, COLOR = 1, 2, 4, 8, 16
+POSITION, NORMAL, ST0, ST1, COLOR = 1, 2, 4, 8, 16
 KICK = 0x00000000
 NO_KICK = 0x47008000
 VU_MEM_QWORDS = 1024
@@ -49,12 +49,12 @@ Header = collections.namedtuple(
 # A vertex as VU memory holds it. position, normal and the texture coordinates are tuples of bit
 # patterns (so that equal means equal), color is (r, g, b, a) integers; what the file does not
 # carry is None. kick is the kick word.
-Vertex = collections.namedtuple("Vertex", "position kick normal texcoord0 texcoord1 color")
+Vertex = collections.namedtuple("Vertex", "position kick normal st0 st1 color")
 
 
 def vertex_key(vertex):
     """Everything about a vertex but whether it draws."""
-    return (vertex.position, vertex.normal, vertex.texcoord0, vertex.texcoord1, vertex.color)
+    return (vertex.position, vertex.normal, vertex.st0, vertex.st1, vertex.color)
 
 
 def floats(words):
@@ -76,7 +76,7 @@ def read_header(data):
 def group_qwords(attributes):
     """Qwords a group of four vertices takes: x y z kick, nx ny nz, s t for each set of texture
     coordinates, then a qword a vertex for the colours."""
-    return (4 + (3 if attributes & NORMAL else 0) + sum(2 for bit in (TEXCOORD0, TEXCOORD1) if attributes & bit)
+    return (4 + (3 if attributes & NORMAL else 0) + sum(2 for bit in (ST0, ST1) if attributes & bit)
             + (4 if attributes & COLOR else 0))
 
 
@@ -283,7 +283,7 @@ def parse(data, base=0, offset=None):
                 normals = [vif.qword(q + i) for i in range(3)]
                 q += 3
             texcoords = []
-            for bit in (TEXCOORD0, TEXCOORD1):
+            for bit in (ST0, ST1):
                 if header.attributes & bit:
                     texcoords.append((vif.qword(q), vif.qword(q + 1)))  # [s s s s] [t t t t]
                     q += 2
@@ -298,8 +298,8 @@ def parse(data, base=0, offset=None):
                     position=(xs[lane], ys[lane], zs[lane]),
                     kick=kicks[lane],
                     normal=tuple(n[lane] for n in normals) if normals else None,
-                    texcoord0=(texcoords[0][0][lane], texcoords[0][1][lane]) if texcoords[0] else None,
-                    texcoord1=(texcoords[1][0][lane], texcoords[1][1][lane]) if texcoords[1] else None,
+                    st0=(texcoords[0][0][lane], texcoords[0][1][lane]) if texcoords[0] else None,
+                    st1=(texcoords[1][0][lane], texcoords[1][1][lane]) if texcoords[1] else None,
                     color=tuple(colors[lane]) if colors else None,
                 ))
         packets.append(Packet(vif.top, count, slots))
@@ -355,8 +355,8 @@ def load(path, **kwargs):
 
 def describe(mesh):
     h = mesh.header
-    names = [name for bit, name in ((POSITION, "position"), (NORMAL, "normal"), (TEXCOORD0, "tex coord 0"),
-                                    (TEXCOORD1, "tex coord 1"), (COLOR, "vertex color")) if h.attributes & bit]
+    names = [name for bit, name in ((POSITION, "position"), (NORMAL, "normal"), (ST0, "ST0"),
+                                    (ST1, "ST1"), (COLOR, "color")) if h.attributes & bit]
     drawn, starts, turns, carried = mesh.costs()
     total = drawn + starts + turns + carried
     lines = [

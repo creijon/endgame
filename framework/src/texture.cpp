@@ -11,7 +11,7 @@ void GsTexture::upload(
     Foundry &foundry,
     Path path) const
 {
-    foundry.sendGs(packet(), packetQwords(), path);
+    foundry.sendGS(packet(), packetQwords(), path);
     std::printf(
         "texture: %ux%u psm 0x%02x at page %u%s, %u qwords sent over %s\n", (unsigned)width(), (unsigned)height(),
         (unsigned)psm(), (unsigned)(m_header.tbp / 32), hasClut() ? " with CLUT" : "", (unsigned)packetQwords(),

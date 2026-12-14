@@ -66,7 +66,7 @@ Foundry::Foundry(VideoStandard standard)
         standard == VideoStandard::pal ? "PAL" : "NTSC");
 }
 
-void Foundry::sendVif1(const Packet &packet)
+void Foundry::sendVIF1(const Packet &packet)
 {
     PS2_ASSERT(packet.qwordAligned());
     dma::wait(dma::Channel::vif1);
@@ -74,7 +74,7 @@ void Foundry::sendVif1(const Packet &packet)
     dma::wait(dma::Channel::vif1);
 }
 
-void Foundry::sendGif(const Packet &packet)
+void Foundry::sendGIF(const Packet &packet)
 {
     PS2_ASSERT(packet.qwordAligned());
     dma::wait(dma::Channel::gif);
@@ -82,7 +82,7 @@ void Foundry::sendGif(const Packet &packet)
     dma::wait(dma::Channel::gif);
 }
 
-void Foundry::sendGs(
+void Foundry::sendGS(
     const Qword *data,
     uint32_t qwords,
     Path path)
@@ -138,7 +138,7 @@ void Foundry::sendGs(
 
 void Foundry::writeBackDataCache() { FlushCache(0); }
 
-void Foundry::uploadVu1Program(
+void Foundry::uploadVU1Program(
     const uint64_t *begin,
     const uint64_t *end,
     uint32_t instructionIndex)
@@ -160,7 +160,7 @@ void Foundry::uploadVu1Program(
         done += chunk;
     }
     packet.alignQword();
-    sendVif1(packet);
+    sendVIF1(packet);
     std::printf("foundry: VU1 program of %u instructions loaded at %u\n", (unsigned)count, (unsigned)instructionIndex);
 }
 

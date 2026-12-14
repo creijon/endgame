@@ -111,7 +111,7 @@ constexpr VertexGroup CUBE[GROUP_COUNT] = {
 // clang-format on
 
 // The GIFtag both passes use: 36 vertices, each an RGBAQ then an XYZ2, as a Gouraud triangle list.
-constexpr Qword cubeGifTag()
+constexpr Qword cubeGIFTag()
 {
     return gif::tag(
         VERTEX_COUNT, true, true, gs::prim(gs::Prim::triangle, true), gif::Flg::packed, 2,
@@ -167,7 +167,7 @@ public:
             gsViewport((float)m_extent.width, (float)m_extent.height, Z_MAX) * perspective(FOV_Y, ASPECT, NEAR, FAR);
         m_mvp = m_viewProjection;
 #if CUBE_VU1
-        m_foundry.uploadVu1Program(VU1_PROGRAM_START, VU1_PROGRAM_END, VU_PROGRAM_START);
+        m_foundry.uploadVU1Program(VU1_PROGRAM_START, VU1_PROGRAM_END, VU_PROGRAM_START);
         uploadResidentData();
 #endif
         std::printf("cube: %u vertices, %s pass\n", (unsigned)VERTEX_COUNT, PASS_NAME);
@@ -190,7 +190,7 @@ protected:
         p.vif(vif::mscalf(VU_PROGRAM_START));
         p.vif(vif::flush());
 #else
-        p.gifTag(cubeGifTag());
+        p.gifTag(cubeGIFTag());
         for (const VertexGroup &g : CUBE)
         {
             for (int lane = 0; lane < 4; ++lane)
@@ -233,7 +233,7 @@ private:
         // The hand-scheduled program stores only the XYZ2 qwords, so the whole output packet goes
         // up once: the GIFtag, then every vertex's RGBAQ in place and its XYZ2 zero.
         p.vif(vif::unpackV4_32(VU_GIFTAG, 1 + VU_OUTPUT_QWORDS, false));
-        writeQword(p, cubeGifTag());
+        writeQword(p, cubeGIFTag());
         for (const VertexGroup &g : CUBE)
         {
             for (const Rgb &c : g.colour)
@@ -244,10 +244,10 @@ private:
         }
 #else
         p.vif(vif::unpackV4_32(VU_GIFTAG, 1, false));
-        writeQword(p, cubeGifTag());
+        writeQword(p, cubeGIFTag());
 #endif
         p.alignQword();
-        m_foundry.sendVif1(p);
+        m_foundry.sendVIF1(p);
         std::printf("cube: resident vertices and GIFtag in VU1 Mem (%u qwords sent)\n", (unsigned)p.qwords());
     }
 #endif

@@ -119,8 +119,8 @@ public static class AssetExporter
     {
         var positions = new List<float>();
         var normals = attributes.HasFlag(VuMeshAttributes.Normal) ? new List<float>() : null;
-        var texCoord0 = attributes.HasFlag(VuMeshAttributes.TexCoord0) ? new List<float>() : null;
-        var texCoord1 = attributes.HasFlag(VuMeshAttributes.TexCoord1) ? new List<float>() : null;
+        var st0 = attributes.HasFlag(VuMeshAttributes.ST0) ? new List<float>() : null;
+        var st1 = attributes.HasFlag(VuMeshAttributes.ST1) ? new List<float>() : null;
         var colors = attributes.HasFlag(VuMeshAttributes.Color) ? new List<float>() : null;
         var triangles = new List<int>();
 
@@ -161,25 +161,25 @@ public static class AssetExporter
                     normals.Add(n.Z);
                 }
             }
-            if (texCoord0 != null)
+            if (st0 != null)
             {
-                foreach (Vector2 uv in Attribute(Mesh.ArrayType.TexUV, "tex coord 0 (UV)").AsVector2Array())
+                foreach (Vector2 uv in Attribute(Mesh.ArrayType.TexUV, "ST0 (UV)").AsVector2Array())
                 {
-                    texCoord0.Add(uv.X);
-                    texCoord0.Add(uv.Y);
+                    st0.Add(uv.X);
+                    st0.Add(uv.Y);
                 }
             }
-            if (texCoord1 != null)
+            if (st1 != null)
             {
-                foreach (Vector2 uv in Attribute(Mesh.ArrayType.TexUV2, "tex coord 1 (UV2)").AsVector2Array())
+                foreach (Vector2 uv in Attribute(Mesh.ArrayType.TexUV2, "ST1 (UV2)").AsVector2Array())
                 {
-                    texCoord1.Add(uv.X);
-                    texCoord1.Add(uv.Y);
+                    st1.Add(uv.X);
+                    st1.Add(uv.Y);
                 }
             }
             if (colors != null)
             {
-                foreach (Color c in Attribute(Mesh.ArrayType.Color, "vertex color").AsColorArray())
+                foreach (Color c in Attribute(Mesh.ArrayType.Color, "color").AsColorArray())
                 {
                     colors.Add(c.R);
                     colors.Add(c.G);
@@ -205,8 +205,8 @@ public static class AssetExporter
         {
             Positions = positions.ToArray(),
             Normals = normals?.ToArray(),
-            TexCoord0 = texCoord0?.ToArray(),
-            TexCoord1 = texCoord1?.ToArray(),
+            ST0 = st0?.ToArray(),
+            ST1 = st1?.ToArray(),
             Colors = colors?.ToArray(),
             Triangles = triangles.ToArray(),
         };

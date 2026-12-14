@@ -461,7 +461,7 @@ int main()
 
     const VuMesh mesh(stanford_bunny_vum);
     PS2_ASSERT(bunny_vu1::draws(mesh));
-    foundry.uploadVu1Program(bunny_vu1_CodeStart, bunny_vu1_CodeEnd, bunny_vu1::PROGRAM_START);
+    foundry.uploadVU1Program(bunny_vu1_CodeStart, bunny_vu1_CodeEnd, bunny_vu1::PROGRAM_START);
     foundry.writeBackDataCache();
 
     const auto packets = std::make_unique<MeshPacket[]>(mesh.packetCount());

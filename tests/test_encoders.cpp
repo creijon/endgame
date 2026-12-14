@@ -59,7 +59,7 @@ void checkTrue(
 
 using namespace endgame;
 
-void testGsEncoders()
+void testGSEncoders()
 {
     CHECK_EQ(gs::frame(0, 10, gs::PSMCT32, 0), ref::frame(0, 10, 0, 0));
     CHECK_EQ(gs::frame(140, 10, gs::PSMCT32, 0), ref::frame(140, 10, 0, 0));
@@ -224,7 +224,7 @@ void testVuMeshHeader()
     CHECK_EQ(mesh.attributes(), VuMesh::position);
     CHECK(mesh.has(VuMesh::position));
     CHECK(
-        !mesh.has(VuMesh::normal) && !mesh.has(VuMesh::texCoord0) && !mesh.has(VuMesh::texCoord1) &&
+        !mesh.has(VuMesh::normal) && !mesh.has(VuMesh::st0) && !mesh.has(VuMesh::st1) &&
         !mesh.has(VuMesh::color));
     CHECK_EQ(mesh.groupQwords(), 4);
     CHECK_EQ(mesh.packetVertices(), 64);
@@ -260,11 +260,11 @@ void testVuMeshHeader()
 
     CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position), 4);
     CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position | VuMesh::normal), 7);
-    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position | VuMesh::texCoord0), 6);
-    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position | VuMesh::texCoord1 | VuMesh::color), 10);
+    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position | VuMesh::st0), 6);
+    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position | VuMesh::st1 | VuMesh::color), 10);
     CHECK_EQ(
         VuMesh::groupQwordsFor(
-            VuMesh::position | VuMesh::normal | VuMesh::texCoord0 | VuMesh::texCoord1 | VuMesh::color),
+            VuMesh::position | VuMesh::normal | VuMesh::st0 | VuMesh::st1 | VuMesh::color),
         15);
 }
 
@@ -288,7 +288,7 @@ void testPrivilegedEncoders()
     CHECK_EQ(csrReset, 0x200);
 }
 
-void testGif()
+void testGIF()
 {
     // The cube's tag: 36 loops, EOP, PRE with a Gouraud triangle, PACKED, two registers.
     const Qword tag = gif::tag(
@@ -316,7 +316,7 @@ void testGif()
     CHECK_EQ(gif::packedXyz2(0, 0, 0, true).hi, 0x0000800000000000ull);
 }
 
-void testVif()
+void testVIF()
 {
     CHECK_EQ(vif::unpackV4_32(0, 4, true), 0x6C048000);
     CHECK_EQ(vif::unpackV4_32(0, 4, true), ref::vifCode(0x8000, 4, ref::vifUnpackCmd(0, 3, 0), 0));
@@ -337,7 +337,7 @@ void testVif()
     CHECK_EQ(vif::code(0x7F, 0xFF, 0xFFFF, true), 0xFFFFFFFF);
 }
 
-void testDma()
+void testDMA()
 {
     CHECK_EQ(dma::tag(10, dma::Id::ref, 0x00123450), ref::dmaTag(10, 0, ref::dmaIdRef(), 0, 0x00123450, 0));
     CHECK_EQ(dma::tag(2, dma::Id::refe, 0x01FFFFF0), ref::dmaTag(2, 0, ref::dmaIdRefe(), 0, 0x01FFFFF0, 0));
@@ -532,7 +532,7 @@ void testBunnyConstants()
     // It does not draw a mesh with other attributes, or one whose packets leave no room: at 132
     // vertices the buffers end at qword 1008, at 136 they would end at 1038.
     const MeshFile positionsOnly(VuMesh::position);
-    const MeshFile textured(VuMesh::position | VuMesh::normal | VuMesh::texCoord0);
+    const MeshFile textured(VuMesh::position | VuMesh::normal | VuMesh::st0);
     const MeshFile largest(VuMesh::position | VuMesh::normal, 132);
     const MeshFile tooLarge(VuMesh::position | VuMesh::normal, 136);
     CHECK(!bunny_vu1::draws(VuMesh(positionsOnly.bytes)));
@@ -849,14 +849,14 @@ PacketBuffer::~PacketBuffer() { std::free(m_raw); }
 
 int main()
 {
-    testGsEncoders();
+    testGSEncoders();
     testTextureEncoders();
     testGsTextureHeader();
     testVuMeshHeader();
     testPrivilegedEncoders();
-    testGif();
-    testVif();
-    testDma();
+    testGIF();
+    testVIF();
+    testDMA();
     testPacket();
     testCubeProjection();
     testBunnyConstants();

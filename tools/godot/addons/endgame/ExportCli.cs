@@ -17,7 +17,7 @@ namespace Endgame;
 ///             --psm ct32|ct24|ct16|t8|t4 --page N [--clut-page N] [--colours N]
 ///             [--quantize auto|mediancut|popular] [--dither]
 ///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode-mesh MESH -o out.vum
-///             [--normal] [--texcoord0] [--texcoord1] [--color] [--packet-vertices N]
+///             [--normal] [--st0] [--st1] [--color] [--packet-vertices N]
 ///
 /// "export" writes a .gst for every GsTextureExport resource and a .vum for every VuMeshExport
 /// resource under res://assets into DIR (the project's endgame/export/output_directory setting
@@ -90,7 +90,7 @@ public partial class ExportCli : SceneTree
     {
         GD.PrintErr("usage: ... -- export [--out DIR]");
         GD.PrintErr("       ... -- encode in.png -o out.gst --psm ct32|ct24|ct16|t8|t4 --page N [--clut-page N] [--colours N] [--quantize auto|mediancut|popular] [--dither]");
-        GD.PrintErr("       ... -- encode-mesh res://model|mesh.tres|mesh.json -o out.vum [--normal] [--texcoord0] [--texcoord1] [--color] [--packet-vertices N]");
+        GD.PrintErr("       ... -- encode-mesh res://model|mesh.tres|mesh.json -o out.vum [--normal] [--st0] [--st1] [--color] [--packet-vertices N]");
         return 1;
     }
 
@@ -207,11 +207,11 @@ public partial class ExportCli : SceneTree
                 case "--normal":
                     attributes |= VuMeshAttributes.Normal;
                     break;
-                case "--texcoord0":
-                    attributes |= VuMeshAttributes.TexCoord0;
+                case "--st0":
+                    attributes |= VuMeshAttributes.ST0;
                     break;
-                case "--texcoord1":
-                    attributes |= VuMeshAttributes.TexCoord1;
+                case "--st1":
+                    attributes |= VuMeshAttributes.ST1;
                     break;
                 case "--color":
                     attributes |= VuMeshAttributes.Color;

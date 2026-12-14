@@ -14,8 +14,8 @@ public enum VuMeshAttributes : ushort
 {
     Position = 1 << 0,
     Normal = 1 << 1,
-    TexCoord0 = 1 << 2,
-    TexCoord1 = 1 << 3,
+    ST0 = 1 << 2,
+    ST1 = 1 << 3,
     Color = 1 << 4,
 }
 
@@ -87,9 +87,9 @@ public static class VuMeshFormat
         int qwords = 4; // x, y, z, kick
         if (attributes.HasFlag(VuMeshAttributes.Normal))
             qwords += 3; // nx, ny, nz
-        if (attributes.HasFlag(VuMeshAttributes.TexCoord0))
+        if (attributes.HasFlag(VuMeshAttributes.ST0))
             qwords += 2; // s, t
-        if (attributes.HasFlag(VuMeshAttributes.TexCoord1))
+        if (attributes.HasFlag(VuMeshAttributes.ST1))
             qwords += 2;
         if (attributes.HasFlag(VuMeshAttributes.Color))
             qwords += 4; // (r g b a) per vertex
@@ -102,12 +102,12 @@ public static class VuMeshFormat
         string text = "position";
         if (attributes.HasFlag(VuMeshAttributes.Normal))
             text += ", normal";
-        if (attributes.HasFlag(VuMeshAttributes.TexCoord0))
-            text += ", tex coord 0";
-        if (attributes.HasFlag(VuMeshAttributes.TexCoord1))
-            text += ", tex coord 1";
+        if (attributes.HasFlag(VuMeshAttributes.ST0))
+            text += ", ST0";
+        if (attributes.HasFlag(VuMeshAttributes.ST1))
+            text += ", ST1";
         if (attributes.HasFlag(VuMeshAttributes.Color))
-            text += ", vertex color";
+            text += ", color";
         return text;
     }
 }
