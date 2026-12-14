@@ -3,10 +3,10 @@
 
 #pragma once
 
-#include "ps2/conductor.h"
-#include "ps2/foundry.h"
-#include "ps2/presenter.h"
-#include "ps2/renderer.h"
+#include "endgame/conductor.h"
+#include "endgame/foundry.h"
+#include "endgame/presenter.h"
+#include "endgame/renderer.h"
 
 #include <cstdint>
 #include <memory>

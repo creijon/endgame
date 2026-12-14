@@ -12,8 +12,8 @@ EE_VCL ?= openvcl
 BUILD_ROOT ?= $(abspath $(CURDIR)/../../build/endgame)
 BUILD := $(BUILD_ROOT)/samples
 ASSETS := $(BUILD_ROOT)/assets
-FRAMEWORK := ../framework
-FRAMEWORK_BUILD := $(BUILD_ROOT)/framework
+FRAMEWORK := ../endgame
+FRAMEWORK_BUILD := $(BUILD_ROOT)/endgame
 LIB := $(FRAMEWORK_BUILD)/libps2fw.a
 LINKFILE := $(PS2SDK)/ee/startup/linkfile
 

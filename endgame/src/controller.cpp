@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "ps2/controller.h"
+#include "endgame/controller.h"
 
-#include "ps2/debug.h"
+#include "endgame/debug.h"
 
 #include <libpad.h>
 #include <loadfile.h>

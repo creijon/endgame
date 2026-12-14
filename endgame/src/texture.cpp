@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "ps2/texture.h"
+#include "endgame/texture.h"
 
 #include <cstdio>
 

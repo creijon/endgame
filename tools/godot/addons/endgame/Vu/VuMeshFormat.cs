@@ -20,7 +20,7 @@ public enum VuMeshAttributes : ushort
 }
 
 /// <summary>
-/// The numbers of the .vum format, which framework/include/ps2/mesh.h documents in full and
+/// The numbers of the .vum format, which endgame/include/endgame/mesh.h documents in full and
 /// reads on the PS2: the header, and how a group of four vertices lies in VU1 memory.
 /// </summary>
 public static class VuMeshFormat

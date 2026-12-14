@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "ps2/foundry.h"
+#include "endgame/foundry.h"
 
-#include "ps2/debug.h"
-#include "ps2/dma.h"
-#include "ps2/packet_buffer.h"
+#include "endgame/debug.h"
+#include "endgame/dma.h"
+#include "endgame/packet_buffer.h"
 
 #include <kernel.h>
 

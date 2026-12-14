@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "ps2/packet_buffer.h"
+#include "endgame/packet_buffer.h"
 
 #include <kernel.h>
 #include <malloc.h>

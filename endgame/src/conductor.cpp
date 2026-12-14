@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "ps2/conductor.h"
+#include "endgame/conductor.h"
 
-#include "ps2/debug.h"
+#include "endgame/debug.h"
 
 #include <cstdio>
 #include <utility>

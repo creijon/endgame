@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "ps2/frame_state.h"
+#include "endgame/frame_state.h"
 
-#include "ps2/debug.h"
+#include "endgame/debug.h"
 
 namespace endgame {
 

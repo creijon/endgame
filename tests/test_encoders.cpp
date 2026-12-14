@@ -11,14 +11,14 @@
 
 #include "bunny_model.h"
 #include "clipping_model.h"
-#include "ps2/camera.h"
-#include "ps2/controller.h"
-#include "ps2/frame_state.h"
-#include "ps2/hw.h"
-#include "ps2/math.h"
-#include "ps2/mesh.h"
-#include "ps2/packet.h"
-#include "ps2/texture.h"
+#include "endgame/camera.h"
+#include "endgame/controller.h"
+#include "endgame/frame_state.h"
+#include "endgame/hw.h"
+#include "endgame/math.h"
+#include "endgame/mesh.h"
+#include "endgame/packet.h"
+#include "endgame/texture.h"
 #include "ps2sdk_reference.h"
 #include "s02_clipping_vu1.h"
 #include "s04_bunny_vu1.h"
@@ -244,7 +244,7 @@ void testVuMeshHeader()
     CHECK_EQ(mesh.chainQwords(), 7);
     CHECK(mesh.chain() == reinterpret_cast<const Qword *>(file + 80));
 
-    // The words of the chain, as framework/include/ps2/mesh.h gives them.
+    // The words of the chain, as endgame/include/endgame/mesh.h gives them.
     uint32_t words[7 * 4];
     std::memcpy(words, file + 80, sizeof words);
     CHECK_EQ(words[0], 0x60000006); // ret, 6 qwords
@@ -1299,7 +1299,7 @@ namespace endgame {
 
 // The framework's PacketBuffer reaches its memory through a window of the EE's address space and
 // writes the data cache back first (packet_buffer.cpp). The host has neither to do, and with this
-// in its place framework/src/frame_state.cpp runs here as it is.
+// in its place endgame/src/frame_state.cpp runs here as it is.
 PacketBuffer::PacketBuffer(uint32_t qwords)
 {
     m_raw = std::aligned_alloc(128, (qwords * sizeof(Qword) + 127) / 128 * 128);

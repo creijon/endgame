@@ -17,8 +17,8 @@
 // vertices per loop and keeps their four perspective divides in flight. The EE pass reads the same
 // table one lane at a time.
 
-#include "ps2/app.h"
-#include "ps2/math.h"
+#include "endgame/app.h"
+#include "endgame/math.h"
 
 #include <cmath>
 #include <cstdio>

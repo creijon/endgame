@@ -3,9 +3,9 @@
 
 #pragma once
 
-#include "ps2/debug.h"
-#include "ps2/foundry.h"
-#include "ps2/hw.h"
+#include "endgame/debug.h"
+#include "endgame/foundry.h"
+#include "endgame/hw.h"
 
 #include <cstddef>
 #include <cstdint>

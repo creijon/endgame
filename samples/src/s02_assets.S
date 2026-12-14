@@ -4,7 +4,7 @@
 // The mesh s02_clipping embeds: the checkerboard's .vum file as the Godot project exported it.
 // The Makefile passes its path as CHECKERBOARD_VUM. The frames' DMA chains call the chain inside it
 // where it lies, so the file has to start on a 16-byte boundary; it gets the textures' 128.
-// framework/include/ps2/mesh.h reads the header.
+// endgame/include/endgame/mesh.h reads the header.
 
 #define STRINGIFY_(x) #x
 #define STRINGIFY(x) STRINGIFY_(x)

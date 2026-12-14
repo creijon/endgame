@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "ps2/app.h"
+#include "endgame/app.h"
 
 #include <cstdio>
 

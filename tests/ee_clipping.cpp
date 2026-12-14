@@ -22,12 +22,12 @@
 
 #include "clipping_model.h"
 #include "ee_mesh.h"
-#include "ps2/app.h"
-#include "ps2/camera.h"
-#include "ps2/dma.h"
-#include "ps2/math.h"
-#include "ps2/mesh.h"
-#include "ps2/packet_buffer.h"
+#include "endgame/app.h"
+#include "endgame/camera.h"
+#include "endgame/dma.h"
+#include "endgame/math.h"
+#include "endgame/mesh.h"
+#include "endgame/packet_buffer.h"
 #include "s02_clipping_vu1.h"
 
 #include <kernel.h>

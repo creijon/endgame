@@ -6,9 +6,9 @@ EE_PREFIX ?= mips64r5900el-ps2-elf-
 EE_CXX := $(EE_PREFIX)g++
 EE_AR := $(EE_PREFIX)ar
 
-# Out-of-tree output: ../build/endgame/framework beside the checkout, or under BUILD_ROOT if set.
+# Out-of-tree output: ../build/endgame/endgame beside the checkout, or under BUILD_ROOT if set.
 BUILD_ROOT ?= $(abspath $(CURDIR)/../../build/endgame)
-BUILD := $(BUILD_ROOT)/framework
+BUILD := $(BUILD_ROOT)/endgame
 LIB := $(BUILD)/libps2fw.a
 SRCS := $(wildcard src/*.cpp)
 OBJS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(SRCS))

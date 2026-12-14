@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include "ps2/dma.h"
-#include "ps2/packet_buffer.h"
+#include "endgame/dma.h"
+#include "endgame/packet_buffer.h"
 
 #include <cstdint>
 

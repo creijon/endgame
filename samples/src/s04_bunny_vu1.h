@@ -8,11 +8,11 @@
 
 #pragma once
 
-#include "ps2/debug.h"
-#include "ps2/frame_state.h"
-#include "ps2/hw.h"
-#include "ps2/math.h"
-#include "ps2/mesh.h"
+#include "endgame/debug.h"
+#include "endgame/frame_state.h"
+#include "endgame/hw.h"
+#include "endgame/math.h"
+#include "endgame/mesh.h"
 
 #include <cstdint>
 

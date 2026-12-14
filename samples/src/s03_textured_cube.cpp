@@ -8,7 +8,7 @@
 //               goes up over PATH2, the same packet wrapped in VIF DIRECT codes
 //
 // The texture is tools/godot/assets/textures/uvmapping.png, which the Godot project exports into
-// a .gst file (a header and a GS upload packet, see framework/include/ps2/texture.h) that
+// a .gst file (a header and a GS upload packet, see endgame/include/endgame/texture.h) that
 // s03_assets.S embeds in the ELF. The GS pages are chosen at export time: the presenter's two
 // frame buffers and the Z buffer end at page 480, which leaves 32 pages, so the 512x512 texture is
 // PSMT4 (16 pages) with its CLUT on page 496.
@@ -17,9 +17,9 @@
 // T = t/w and Q = 1/w, which it interpolates linearly and divides per pixel (GS p.60). The vertex
 // colour is white (0x80, the GS's 1.0) so MODULATE shows the texture as it is.
 
-#include "ps2/app.h"
-#include "ps2/math.h"
-#include "ps2/texture.h"
+#include "endgame/app.h"
+#include "endgame/math.h"
+#include "endgame/texture.h"
 
 #include <array>
 #include <cmath>

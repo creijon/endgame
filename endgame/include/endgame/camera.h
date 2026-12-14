@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include "ps2/math.h"
+#include "endgame/math.h"
 
 #include <cmath>
 

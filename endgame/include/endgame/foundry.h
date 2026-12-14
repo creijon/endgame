@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "ps2/packet.h"
+#include "endgame/packet.h"
 
 #include <cstdint>
 

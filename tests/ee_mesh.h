@@ -7,10 +7,10 @@
 
 #pragma once
 
-#include "ps2/debug.h"
-#include "ps2/dma.h"
-#include "ps2/hw.h"
-#include "ps2/mesh.h"
+#include "endgame/debug.h"
+#include "endgame/dma.h"
+#include "endgame/hw.h"
+#include "endgame/mesh.h"
 
 #include <cstdint>
 #include <cstdio>

@@ -5,7 +5,7 @@
 //
 // The board is 64 by 64 separate squares, yellow and green, each a quad of its own: the mesh
 // tools/checkerboard.py writes and the Godot project exports as a .vum file with vertex colours
-// (framework/include/ps2/mesh.h), embedded by s02_assets.S and drawn as s04 draws the bunny, with
+// (endgame/include/endgame/mesh.h), embedded by s02_assets.S and drawn as s04 draws the bunny, with
 // one call to the mesh's own chain. What is new is that the camera can be anywhere, so the board
 // reaches off the screen and behind the eye, and the GS can draw neither: it has no clipping, only
 // a scissor, and takes its coordinates in a range of 4096 pixels. The microprogram,
@@ -28,11 +28,11 @@
 // and cross look up and down. Until a button or a stick is touched the camera flies a tour by
 // itself, which is also what an emulator run without anyone at the pad shows.
 
-#include "ps2/app.h"
-#include "ps2/camera.h"
-#include "ps2/controller.h"
-#include "ps2/math.h"
-#include "ps2/mesh.h"
+#include "endgame/app.h"
+#include "endgame/camera.h"
+#include "endgame/controller.h"
+#include "endgame/math.h"
+#include "endgame/mesh.h"
 #include "s02_clipping_vu1.h"
 
 #include <cmath>
