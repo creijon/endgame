@@ -1,23 +1,24 @@
-# endgame
+# Endgame
 
 __Playstation 2 Development Environment__
 
-Based on Spock: https://github.com/creijon/spock
+Based on the architecture of Spock: https://github.com/creijon/spock
 
-Uses Godot as an editor and toolchain, hence the name "endgame" - another famous Beckett play.
+Godot is used as an editor and asset toolchain (hence the name "Endgame" - another famous Beckett play)
 
-![](docs/images/t004_bunny.png)
+<img src="docs/images/t004_bunny.png" style="zoom:50%;" />
 
+Original Stanford Bunny model: 83,955 strip-verts, 69,451 triangles. Phong lighting. No culling or clipping.
 
-## Initial Development
+## Project Goal
 
-My initial idea was to point Claude at the official PS2 technical manuals that I remember from my time writing PS2 games.  There is a copy of them in /docs/manuals.
+The initial idea for this was an experiment: point Claude at the official PS2 technical manuals, instruct it to do a deep analysis of them and map the hardware to the timespan-centric design from Spock.   All the manuals are publicly available and copies of them are in /docs/manuals.
 
-I instructed it to do a deep analysis of this and map the hardware to the timespan-centric from Spock.
+It did an excellent job and I think the code structure is well suited to the PS2.  I had a suspicion it might be, since while I was writing Spock I was frequently reminded of the complex architecture of the PS2 with its multiple DMA paths and VU processors.
 
-It did a good job and the code architecutre is an ideal match for the PS2.  I had a suspicion it might be, since while I was designing Spock I kept on being reminded of the PS2 with its multiple DMA paths and VU processors in an efficient and easily understandable way.
+The current goal of this framework is to help make the PS2 more understandable without hiding the implementation details.  To that end it uses the hardware registers directly, without any third-party library dependencies.  You can use it as a learning tool or as a starting point to build your PS2 games.
 
-The plan is to develop the engine as I did with Spock, by making more and more complicated samples.
+The development process will follow a similar strategy to Spock; build functionality through individual self-contained sample apps.  Each sample is used to bring up a particular feature set and evolve the code architecture to be more powerful and flexible.
 
 
 ## Samples
@@ -25,15 +26,39 @@ The plan is to develop the engine as I did with Spock, by making more and more c
 | Sample            | Description                                                  | Demonstrates                                                 | Status |
 | ----------------- | ------------------------------------------------------------ | ------------------------------------------------------------ | ------ |
 | s01_cube          | A spinning gouraud-shaded cube.                              | Use of framework, PATH3 (EE) and PATH1 (VU1) rendering, basic VU0 math, efficent arrangement of vertex data, VU1 coding in VCL and directly in vsm. | Done   |
-| s02_clipping      | A large checkerboard plane made up of separate quads.  Camera moves over it. | Clipping of geometry on the VU1, controller input.           |        |
+| s02_clipping      | A large checkerboard plane made up of textured quads.  Camera moves over it under player control.  No collisions. | Clipping of geometry on the VU1, controller input.  Separate controller and camera classes. |        |
 | s03_textured_cube | A spinning textured cube.                                    | Pre-processing a PNG file into memory-ready format.  Uploading textures to GS over PATH2 and PATH3. | Done   |
-| s04_bunny         | The Stanford bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. | Done   |
+| s04_bunny         | The Stanford Bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. | Done   |
 | s05_particles     | A fire with flame and smoke.                                 | Particle rendering, blending modes.                          |        |
-| s06_hud           | A collection of text and graphic elements.                   | Rendering dynamic text and other widgets on the screen.      |        |
-| s07_scene         | A simple scene with the same Stanford bunny duplicated in different colors. | The scene graph, materials, scene importing from Godot.      |        |
-| s08_display_lists | The sample scene but with particle effects mixed in.         | The use of multiple display lists to sort the rendering of large scenes. |        |
+| s06_hud           | A collection of text and graphic elements.                   | Immediate-mode rendering of dynamic text and other widgets.  |        |
+| s07_scene         | A simple scene with a collection of meshes duplicated in different colors. | JSON serialisation, scene graph, materials, scene exported from Godot into a custom format. |        |
+| s08_display_lists | The sample scene but with particle effects mixed in.         | Generic mesh classes.  The use of multiple display lists to sort the rendering of large scenes. |        |
 | s09_post_effects  | Fog, color grading and depth of field.                       | Full screen post effects using depth and color buffer readback. |        |
+| s10_collisions    | A small scene with objects that the player character collides with. | Bounding volumes: spheres, capsules and boxes.  These are defined in Godot and exported as part of the scene. |        |
+| s11_flight        | A large rolling terrain that you can fly over.               | Bring together all of the existing samples to make a simple game.  Heightmap rendering.  Collision with a heightmap. |        |
+| s12_debugging     | Debugging menus.                                             | CPU and GPU profiling counters.  Allowing in-game profiling to identify performance hotspots. |        |
+| s13_forest        | A rolling terrain covered by trees.                          | Instanced rendering using billboards.                        |        |
 
+## AI Use
+
+I have used Claude Fable extensively in the development of this codebase.  By giving it the whole corpus of technical manuals to process it has built up a very detailed model of how the PS2 works which can be used for asking technical questions and trying experiments.  I think this is invaluable, since there aren't many publicly available examples of good code to refer to.
+
+My focus has been:
+
+- Design the code architecture, following from my work in Spock.
+- Break down the project develop stages into self-contained samples.  This is critical as a reference tool for myself in the future or any other developers who are interested in the project.
+- Some of these samples I will write by hand, others I'll rely on the AI to generate.
+- Define the asset conditioning tools in Godot, but allow Claude to write them.
+- Working through the use of VCL.  Claude initially wrote the VU1 code directly as vsm but I want it to be human readable so I directed it to use VCL.  My early experiments show that Claude can produce extremely efficient vsm code, so I might do that as a final optimisation.  That is really exciting, since I remember the countless hours I spent trying to squeeze the last few cycles out of the VU1 in order to ship games.
+- Direct it to make key optimisations, such as the swizzling of vertex data and the use of 32-pixel wide strips when doing full-screen renders.
+
+I think this makes sense; I want to produce something useful here and if I spent all my time optimising VU1 code and DMA packets it wouldn't be possible.  The goal is to use AI productively and to ensure that the generated code is of a high standard and can be read and understood by a human developer with good technical skills.
+
+Once more of the fundamentals are in place I will add clean APIs for the scene tree, mesh representation, animation etc.  These will be easier for humans to use directly.
+
+## Architecture
+
+TDB
 
 ## Building
 
@@ -74,7 +99,7 @@ Doesn't use:
 
 The Makefiles put the toolchain on `PATH` themselves, so no exports are needed in your login script. If it lives somewhere other than `/usr/local/ps2dev`, say so: `make PS2DEV=/path/to/ps2dev`.
 
-### Framework and samples
+### Framework and Samples
 
 ```bash
 make
@@ -93,15 +118,44 @@ builds the framework library `libps2fw.a`, exports the assets from the Godot pro
 
 `make MAX_FRAMES=600` builds samples that stop after 600 frames, for emulator runs that end by themselves (`CUBE_MAX_FRAMES=600` does it for the cubes alone). `make clean` removes the build directory.
 
-### Assets
+## Assets
 
-Assets are conditioned in Godot: `tools/godot/` is a Godot 4.6 .NET project whose C# plugin, `addons/endgame`, turns what is in the project into the memory-ready files the samples embed. Source assets live in the project (`tools/godot/assets/`), so open that folder in the Godot editor to work on them.
+The intention is to use the Godot game engine as a full scene editor and asset conditioning tool.  Textures, meshes, animation data and audio samples are added to a Godot project and custom editor plugins are used to configure and process them into memory-ready assets that can either be included in the PS2 elf files or streamed in off disc.  There isn't any plan to do code generation from Godot, for simplicity and efficiency I will keep the game logic in native C++.
 
-Textures come first. A PNG gets a `GsTextureExport` resource beside it (`assets/textures/uvmapping.tres` for `uvmapping.png`), which holds what the inspector shows: the source file, the GS storage mode (PSMCT32, PSMCT24, PSMCT16, PSMT8 or PSMT4), the GS page the texture goes to, the CLUT's page, how many colours to keep and how to reduce them (median cut, or `Popular`, which keeps the most frequent colours exactly and suits flat art), and dithering. The export writes one `.gst` file per resource, named after it: a small header and a GS packet that uploads the texture, and its CLUT if it has one, to the pages chosen, so the EE can send it as it is over PATH3 or PATH2.
+Currently I just support textures and meshes:
 
-Meshes are next. A model goes into the project (`assets/models/stanford-bunny.obj`), where Godot imports it, and gets a `VuMeshExport` resource beside it (`stanford-bunny.tres`). The inspector shows the mesh, the most vertices a VU1 packet may hold, and under **Vertex Attributes** a check box for each attribute to export: position, which is always exported, and normal, tex coord 0, tex coord 1 and vertex color (Godot's UV, UV2 and vertex colour). The export writes one `.vum` file per resource: a header, then a DMA chain for VIF1 that unpacks the mesh into VU1 memory a packet at a time and runs the microprogram on each, so a frame draws the mesh with one `call` tag. The mesh is exported as triangle strips. Vertices that are the same in every ticked attribute are joined first, so the fewer attributes a mesh carries the longer its strips, and the vertices are laid out in the groups of four that the VU1 loops work on, with positions, normals and texture coordinates swizzled. The bunny, 69,451 triangles with normals, comes to 83,955 strip vertices in 657 packets of up to 128, 1.21 vertices a triangle. `framework/include/ps2/mesh.h` describes the file in full and reads its header.
+#### Textures
 
-The export runs two ways, with the same code:
+Textures have a `GsTextureExport` a metadata resource beside them that defines:
+
+- source file
+- GS storage mode (PSMCT32, PSMCT24, PSMCT16, PSMT8 or PSMT4)
+- GS page for the texels
+- GS page for the CLUT, if the texture is palleted
+- color reduction
+- dithering
+
+The export writes one `.gst` file per resource: a small header and a GS packet that uploads the texture and its CLUT (if it has one) to the pages chosen.  This is compatible with PATH3 or PATH2 uploads.
+
+#### Meshes
+
+Meshes have a `VuMeshExport` metadata resource next to them.  The inspector shows the mesh, the most vertices a VU1 packet may hold and under **Vertex Attributes** a set of check boxes to select which attributes to export:
+
+- position (always exported)
+- normal
+- ST0
+- ST1
+- color
+
+The export writes one `.vum` file per resource: a header, then a DMA chain for VIF1 that unpacks the mesh into VU1 memory a packet at a time and runs the microprogram on each.  This allows the whole mesh to be rendered with one `call` tag.
+
+The mesh is exported as triangle strips, with the vertices laid out in groups of four and swizzled positions, normals and ST attributes that the VU1 loops work on. 
+
+`framework/include/ps2/mesh.h` describes the file in full and reads its header.
+
+#### Exporting Assets
+
+The export can run either directly from the editor or as part of the endgame build process:
 
 - in the editor, **Project > Tools > Export PS2 assets**, which writes to the directory named by the `endgame/export/output_directory` project setting (`../build/endgame/assets` by default)
 - headlessly, which is what `make assets` does after building the plugin with `dotnet build` and having Godot import the project (`godot --headless --path tools/godot --import`, which is what the editor does when it opens the project: a model cannot be loaded before Godot has imported it):
@@ -129,7 +183,7 @@ python3 tests/vum.py ../build/endgame/assets/stanford-bunny.vum
 
 The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory's 3D Scanning Repository: the `bun_zipper` reconstruction, as the OBJ file in [common-3d-test-models](https://github.com/alecjacobson/common-3d-test-models).
 
-### Tests
+## Tests
 
 `make test` builds and runs the host tests in `tests/` with the host `g++` (C++20). They need the ps2sdk headers from the toolchain and nothing else, and check the register encoders against ps2sdk's own macros, the packet alignment rules, the `.gst` and `.vum` headers and the cube's projection. It then runs `tests/test_png2gs.py`, which checks the texture tool's packets, texel packing and CLUT order against the GS manual and reads every format back, `tests/test_godot_export.py`, which puts the same images through the Godot exporter and compares the files with the Python tool's, and `tests/test_godot_mesh.py`, which puts meshes through the Godot exporter, reads the files back with `tests/vum.py` and checks that the strips draw each of the mesh's triangles once, wound as the mesh has it, and that the exported bunny is the OBJ's (the two Godot tests are skipped with a message when no Godot is found). `make test-ee` builds `tests/ee_math.elf`, which compares the VU0 matrix code with the scalar version on an emulator or a console.
 
@@ -147,7 +201,7 @@ The samples print their set-up and a frame count every 300 frames, which PCSX2 o
 
 Running on a console (ps2link and `ps2client` come with the toolchain) has not been done yet.
 
-### Microcode cost reports
+### Microcode Reports
 
 openvcl reports the scheduled cost of any vsm, which is how the cycle counts in `tickets/t001_spinning_cube.md` were measured:
 
@@ -160,6 +214,6 @@ openvcl --cost --cost-loop groupLoop=32 ../build/endgame/samples/s04_bunny_vu1_p
 
 The report counts a block from its label to the next label, so a loop with no label after it is charged on every pass for the words that follow it: 3 cycles a pass too many for the two cube programs written in VCL, whose tickets give the figures with that taken off, and nothing for the other two.
 
-### Formatting
+## Formatting
 
 `.clang-format` needs clang-format 20 or newer.
