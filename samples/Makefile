@@ -18,7 +18,7 @@ LIB := $(FRAMEWORK_BUILD)/libps2fw.a
 LINKFILE := $(PS2SDK)/ee/startup/linkfile
 
 EE_CXXFLAGS := -D_EE -G0 -O2 -Wall -Wextra -gdwarf-2 -gz -std=c++20 -fno-exceptions -fno-rtti \
-	-I$(FRAMEWORK)/include -I$(PS2SDK)/ee/include -I$(PS2SDK)/common/include $(EE_CXXFLAGS)
+	-I$(FRAMEWORK)/include -isystem ../deps/json/single_include -I$(PS2SDK)/ee/include -I$(PS2SDK)/common/include $(EE_CXXFLAGS)
 EE_LDFLAGS := -T$(LINKFILE) -L$(PS2SDK)/ee/lib -Wl,-zmax-page-size=128 $(EE_LDFLAGS)
 EE_LIBS := -L$(FRAMEWORK_BUILD) -lps2fw $(EE_LIBS)
 
