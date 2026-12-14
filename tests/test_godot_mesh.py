@@ -30,6 +30,8 @@ import vum  # noqa: E402
 ROOT = os.path.join(HERE, "..")
 PROJECT = os.path.join(ROOT, "tools", "godot")
 BUNNY_OBJ = os.path.join(PROJECT, "assets", "models", "stanford-bunny.obj")
+CHECKERBOARD_OBJ = os.path.join(PROJECT, "assets", "models", "checkerboard.obj")
+CHECKERBOARD_PY = os.path.join(ROOT, "tools", "checkerboard.py")
 ASSEMBLY = os.path.join(PROJECT, ".godot", "mono", "temp", "bin", "Debug", "endgame_tools.dll")
 GODOT = os.environ.get("GODOT") or shutil.which("godot")
 
@@ -511,7 +513,7 @@ class GodotMesh(unittest.TestCase):
         out = os.path.join(self.tmp, "export")
         result = godot("export", "--out", out)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("1 texture and 1 mesh exported", result.stdout)
+        self.assertIn("1 texture and 2 meshes exported", result.stdout)
         read = vum.load(os.path.join(out, "stanford-bunny.vum"))
         header = read.header
 
@@ -585,6 +587,51 @@ class GodotMesh(unittest.TestCase):
 
         # And the strips are worth having: a list would be three vertices a triangle.
         self.assertLess(header.vertex_count / header.triangle_count, 1.25)
+
+    def test_project_export_of_the_checkerboard(self):
+        # The OBJ in the project is what tools/checkerboard.py writes.
+        again = os.path.join(self.tmp, "checkerboard.obj")
+        made = subprocess.run([sys.executable, CHECKERBOARD_PY, "-o", again], capture_output=True, text=True)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        with open(again) as a, open(CHECKERBOARD_OBJ) as b:
+            self.assertEqual(a.read(), b.read(), "tools/godot/assets/models/checkerboard.obj is stale")
+
+        out = os.path.join(self.tmp, "board")
+        result = godot("export", "--out", out)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        read = vum.load(os.path.join(out, "checkerboard.vum"))
+        header = read.header
+
+        # The resource asks for colours with the positions, in packets of 96.
+        self.assertEqual(header.attributes, vum.POSITION | vum.COLOR)
+        self.assertEqual((header.group_qwords, header.packet_vertices, header.packet_qwords), (8, 96, 192))
+        self.assertEqual(header.triangle_count, 2 * 64 * 64)
+        self.assertEqual(header.packet_count, len(read.packets))
+        self.assertTrue(all(3 <= p.count <= 96 for p in read.packets))
+        self.assertEqual(tuple(header.bounds_min[:3]), (-32.0, 0.0, -32.0))
+        self.assertEqual(tuple(header.bounds_max[:3]), (32.0, 0.0, 32.0))
+
+        # Every square is two triangles of one colour, yellow and green in turn, with its corners
+        # on whole numbers exactly (the model is imported without Godot's mesh compression), and
+        # the vertex colours come through Godot as the bytes the script meant.
+        yellow, green = (240, 200, 40, 128), (40, 150, 60, 128)
+        squares = {}
+        longest = 0.0
+        for triangle in read.triangles():
+            corners = [vum.floats(v.position) for v in triangle]
+            self.assertTrue(all(c[1] == 0.0 and c[0] == int(c[0]) and c[2] == int(c[2]) for c in corners))
+            colours = {v.color for v in triangle}
+            self.assertEqual(len(colours), 1)
+            square = (int(min(c[0] for c in corners)), int(min(c[2] for c in corners)))
+            self.assertEqual(max(c[0] for c in corners) - square[0], 1.0)
+            self.assertEqual(max(c[2] for c in corners) - square[1], 1.0)
+            squares.setdefault(square, []).append(next(iter(colours)))
+            longest = max(longest, max(math.dist(corners[i], corners[i - 1]) for i in range(3)))
+        self.assertEqual(len(squares), 64 * 64)
+        for (x, z), colours in squares.items():
+            self.assertEqual(colours, [yellow if (x + z) % 2 == 0 else green] * 2)
+        # The sample's near plane is set by this: s02_clipping.cpp's LONGEST_EDGE.
+        self.assertAlmostEqual(longest, math.sqrt(2.0), places=6)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,176 @@
+// Copyright (c) 2026 Jon Creighton
+// SPDX-License-Identifier: AFL-3.0
+
+// What the EE-side checks of a microprogram that draws .vum meshes share (ee_bunny.cpp,
+// ee_clipping.cpp): counting checks, reading VIF1's registers and VU1's memory once everything has
+// stopped, and walking a mesh's chain as the DMAC and VIF1 do to find its packets.
+
+#pragma once
+
+#include "ps2/debug.h"
+#include "ps2/dma.h"
+#include "ps2/hw.h"
+#include "ps2/mesh.h"
+
+#include <cstdint>
+#include <cstdio>
+
+namespace ee_mesh {
+
+using namespace endgame;
+
+inline const char *g_name = "ee"; // the test's name, for its messages: main() sets it
+inline int g_checks = 0;
+inline int g_failures = 0;
+
+inline void check(
+    bool ok,
+    const char *what)
+{
+    ++g_checks;
+    if (!ok)
+    {
+        ++g_failures;
+        if (g_failures <= 40)
+            std::printf("%s: FAIL %s\n", g_name, what);
+    }
+}
+
+inline void checkEq(
+    uint32_t got,
+    uint32_t want,
+    const char *what)
+{
+    ++g_checks;
+    if (got != want)
+    {
+        ++g_failures;
+        if (g_failures <= 40)
+            std::printf("%s: FAIL %s: got %08x, want %08x\n", g_name, what, (unsigned)got, (unsigned)want);
+    }
+}
+
+// VIF1's registers past the ones hw.h names, and the bits of VIF1_STAT (EE p.124-146).
+constexpr uintptr_t VIF1_ITOPS = 0x10003C90;
+constexpr uintptr_t VIF1_BASE = 0x10003CA0;
+constexpr uintptr_t VIF1_OFST = 0x10003CB0;
+constexpr uintptr_t VIF1_TOPS = 0x10003CC0;
+constexpr uintptr_t VIF1_ITOP = 0x10003CD0;
+constexpr uintptr_t VIF1_TOP = 0x10003CE0;
+constexpr uint32_t STAT_VPS = 3u << 0;      // not idle
+constexpr uint32_t STAT_VEW = 1u << 2;      // waiting for the microprogram
+constexpr uint32_t STAT_VGW = 1u << 3;      // waiting for the GIF
+constexpr uint32_t STAT_DBF = 1u << 7;      // TOPS is BASE + OFFSET
+constexpr uint32_t STAT_ER1 = 1u << 13;     // a VIFcode it does not know
+constexpr uint32_t STAT_FQC = 31u << 24;    // qwords still in its FIFO
+constexpr uint32_t VPU_STAT_VBS1 = 1u << 8; // VU1 is running (VU p.204)
+
+// GIF_STAT (EE p.164): a request waiting on any path, output going on, a path active, or qwords
+// in the FIFO.
+constexpr uint32_t GIF_STAT_BUSY = 7u << 6 | 1u << 9 | 3u << 10 | 31u << 24;
+
+// VU Mem1 as the EE sees it (VU p.55).
+constexpr uintptr_t VU1_MEM = 0x1100C000;
+
+inline uint32_t vuWord(
+    uint32_t qword,
+    uint32_t word)
+{
+    return *reinterpret_cast<const volatile uint32_t *>(VU1_MEM + qword * 16 + word * 4);
+}
+
+inline uint32_t vpuStat()
+{
+    uint32_t v;
+    __asm__ __volatile__("cfc2 %0, $vi29" : "=r"(v));
+    return v;
+}
+
+// The EE may read VIF1's registers only while VIF1 is stopped, and VU1's memory only while VU1,
+// VIF1 and the GIF all are (EE p.84-85, p.124). The DMAC is done when it has handed VIF1 the last
+// qword; the other three are done some time later.
+inline void waitForIdle()
+{
+    dma::wait(dma::Channel::vif1);
+    for (uint32_t i = 0; i < 200u * 1000u * 1000u; ++i)
+    {
+        if ((read32(vif1::STAT) & (STAT_VPS | STAT_VEW | STAT_VGW | STAT_FQC)) == 0 &&
+            (vpuStat() & VPU_STAT_VBS1) == 0 && (read32(gifregs::STAT) & GIF_STAT_BUSY) == 0)
+            return;
+    }
+    std::printf(
+        "%s: VIF1, VU1 or the GIF never stopped (VIF1_STAT %08x, VPU-STAT %08x, GIF_STAT %08x)\n", g_name,
+        (unsigned)read32(vif1::STAT), (unsigned)vpuStat(), (unsigned)read32(gifregs::STAT));
+    PS2_ASSERT(!"VIF1, VU1 or the GIF never stopped");
+}
+
+// A packet of the mesh where it lies in the file.
+struct MeshPacket
+{
+    uint32_t vertices;    // what the chain puts in ITOP for it
+    const uint32_t *data; // its image, qwords * 4 words
+    uint32_t qwords;
+};
+
+// Follows the mesh's chain as the DMAC and VIF1 do, from mesh.h's description of it, and lists the
+// packets. Returns how many there are.
+inline uint32_t walk(
+    const VuMesh &mesh,
+    MeshPacket *packets,
+    uint32_t capacity)
+{
+    const Qword *tag = mesh.chain();
+    uint32_t count = 0;
+    uint32_t vertices = 0;
+    uint32_t runs = 0;
+    uint32_t chainQwords = 0;
+    bool codesKnown = true;
+    bool tagsKnown = true;
+    for (;;)
+    {
+        const uint32_t qwc = (uint32_t)(tag->lo & 0xFFFF);
+        const dma::Id id = (dma::Id)((tag->lo >> 28) & 7);
+        tagsKnown = tagsKnown && (id == dma::Id::cnt || id == dma::Id::ret) && tag->hi == 0 && (tag->lo >> 32) == 0;
+        const uint32_t *word = reinterpret_cast<const uint32_t *>(tag + 1);
+        const uint32_t *end = word + qwc * 4;
+        while (word < end)
+        {
+            const uint32_t code = *word++;
+            const uint32_t command = (code >> 24) & 0x7F;
+            if (command == vif::NOP || command == vif::STCYCL)
+                continue;
+            if (command == vif::ITOP)
+                vertices = code & 0x3FF;
+            else if (command == vif::MSCNT)
+                ++runs;
+            else if (code >> 24 == vif::unpackV4_32(0, 0, true) >> 24 && (code & 0xFFFF) == 0x8000)
+            {
+                // UNPACK V4-32 to TOPS + 0: a whole packet, for meshes whose packets are 256 qwords or less
+                uint32_t qwords = (code >> 16) & 0xFF;
+                if (qwords == 0)
+                    qwords = 256;
+                PS2_ASSERT(count < capacity && word + qwords * 4 <= end);
+                packets[count++] = MeshPacket{vertices, word, qwords};
+                word += qwords * 4;
+            }
+            else
+                codesKnown = false;
+        }
+        chainQwords += 1 + qwc;
+        if (id != dma::Id::cnt || !tagsKnown || !codesKnown)
+            break;
+        tag = reinterpret_cast<const Qword *>(end);
+    }
+    check(tagsKnown, "the chain's tags are cnt and then ret, with no address and two VIF NOPs");
+    check(codesKnown, "the chain holds only STCYCL, ITOP, MSCNT, NOP and UNPACK V4-32 to TOPS");
+    checkEq(chainQwords, mesh.chainQwords(), "the chain is as long as the header says");
+    checkEq(count, mesh.packetCount(), "packets in the chain");
+    checkEq(runs, mesh.packetCount(), "MSCNTs in the chain, one a packet");
+    uint32_t total = 0;
+    for (uint32_t i = 0; i < count; ++i)
+        total += packets[i].vertices;
+    checkEq(total, mesh.vertexCount(), "vertices in the chain");
+    return count;
+}
+
+} // namespace ee_mesh

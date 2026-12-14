@@ -33,11 +33,23 @@ struct alignas(16) Vec4
 
 // The Vec3 helpers stay scalar: Vec3 is three unaligned floats, used a few times per frame by
 // lookAt, and moving one through VU0 costs more than the arithmetic it saves.
+inline Vec3 operator+(
+    const Vec3 &a,
+    const Vec3 &b)
+{
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
 inline Vec3 operator-(
     const Vec3 &a,
     const Vec3 &b)
 {
     return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+inline Vec3 operator*(
+    const Vec3 &v,
+    float scale)
+{
+    return {v.x * scale, v.y * scale, v.z * scale};
 }
 inline float dot(
     const Vec3 &a,

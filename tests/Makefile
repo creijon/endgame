@@ -4,9 +4,9 @@
 # tool (tools/png2gs.py, needs python3 with Pillow), then the Godot exporters: textures against
 # that tool, and meshes read back with vum.py (these need the Godot 4 mono binary, see
 # tools/godot/godot.mk, and are skipped without it). Needs only the host compiler and the ps2sdk
-# headers otherwise. The ee target builds the EE-side checks, ee_math.elf, ee_json.elf and
-# ee_bunny.elf, which need the toolchain on PATH and, for the last, the framework and the samples
-# built (the top-level Makefile's test-ee target does both) and run on PCSX2 or a console.
+# headers otherwise. The ee target builds the EE-side checks, ee_math.elf, ee_json.elf, ee_bunny.elf
+# and ee_clipping.elf, which need the toolchain on PATH and, for the last two, the framework and the
+# samples built (the top-level Makefile's test-ee target does both) and run on PCSX2 or a console.
 
 include ../tools/godot/godot.mk
 PS2SDK ?= /usr/local/ps2dev/ps2sdk
@@ -70,7 +70,7 @@ $(BUILD)/ps2sdk_reference.o: ps2sdk_reference.cpp ps2sdk_reference.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(REF_CXXFLAGS) -c $< -o $@
 
-ee: $(BUILD)/ee_math.elf $(BUILD)/ee_json.elf $(BUILD)/ee_bunny.elf
+ee: $(BUILD)/ee_math.elf $(BUILD)/ee_json.elf $(BUILD)/ee_bunny.elf $(BUILD)/ee_clipping.elf
 
 $(BUILD)/ee_math.elf: ee_math.cpp ../framework/include/ps2/math.h
 	@mkdir -p $(dir $@)
@@ -91,9 +91,19 @@ $(BUILD)/ee_bunny.o: ee_bunny.cpp
 $(BUILD)/ee_bunny.elf: $(BUILD)/ee_bunny.o $(BUNNY_OBJS) $(FRAMEWORK_BUILD)/libps2fw.a
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/ee_bunny.o $(BUNNY_OBJS) -L$(FRAMEWORK_BUILD) -lps2fw
 
+# The clipping check runs s02_clipping's microprogram on s02_clipping's mesh in the same way.
+CLIPPING_OBJS := $(SAMPLES_BUILD)/s02_clipping_vu1_prog.o $(SAMPLES_BUILD)/s02_assets.o
+
+$(BUILD)/ee_clipping.o: ee_clipping.cpp
+	@mkdir -p $(dir $@)
+	$(EE_CXX) $(EE_CXXFLAGS) -I../samples/src -MMD -MP -c $< -o $@
+
+$(BUILD)/ee_clipping.elf: $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) $(FRAMEWORK_BUILD)/libps2fw.a
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) -L$(FRAMEWORK_BUILD) -lps2fw
+
 clean:
 	rm -rf $(BUILD)
 
--include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/ee_bunny.d $(BUILD)/test_json.d $(BUILD)/ee_json.d
+-include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/test_json.d $(BUILD)/ee_json.d
 
 .PHONY: all run test-godot ee clean

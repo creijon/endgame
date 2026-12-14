@@ -111,6 +111,7 @@ builds the framework library `libps2fw.a`, exports the assets from the Godot pro
 | s01_cube.elf         | `samples/src/s01_cube.cpp` with the EE transforming, PATH3   |
 | s01_cube_vu1.elf     | the same file with VU1 transforming, running `samples/src/s01_cube_vu1.vcl` (openvcl schedules it into a vsm in the build directory, dvp-as assembles that) |
 | s01_cube_vu1_hand.elf | the same again, running the hand-scheduled `samples/src/s01_cube_vu1_hand.vsm` |
+| s02_clipping.elf     | `samples/src/s02_clipping.cpp`: a camera flown with the controller over a checkerboard that VU1 draws over PATH1, running `samples/src/s02_clipping_vu1.vcl`, which leaves out the triangles outside the guard band or across the near plane; the mesh is the Godot project's export of `tools/checkerboard.py`'s board, embedded in the ELF |
 | s03_textured_cube.elf | `samples/src/s03_textured_cube.cpp` with the EE transforming, PATH3; the texture is uploaded over PATH3 |
 | s03_textured_cube_vu1.elf | the same file with VU1 transforming, running `samples/src/s03_textured_cube_vu1.vcl`; the texture is uploaded over PATH2 |
 | s04_bunny.elf        | `samples/src/s04_bunny.cpp`: VU1 transforms and lights the bunny over PATH1, running `samples/src/s04_bunny_vu1.vcl` on each packet of the mesh; the mesh is the Godot project's export, embedded in the ELF |
@@ -188,9 +189,20 @@ The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory'
 
 ## Tests
 
-`make test` builds and runs the host tests in `tests/` with the host `g++` (C++20). They need the ps2sdk headers from the toolchain and nothing else, and check the register encoders against ps2sdk's own macros, the packet alignment rules, the `.gst` and `.vum` headers and the cube's projection. It then runs `tests/test_png2gs.py`, which checks the texture tool's packets, texel packing and CLUT order against the GS manual and reads every format back, `tests/test_godot_export.py`, which puts the same images through the Godot exporter and compares the files with the Python tool's, and `tests/test_godot_mesh.py`, which puts meshes through the Godot exporter, reads the files back with `tests/vum.py` and checks that the strips draw each of the mesh's triangles once, wound as the mesh has it, and that the exported bunny is the OBJ's (the two Godot tests are skipped with a message when no Godot is found). `make test-ee` builds `tests/ee_math.elf`, which compares the VU0 matrix code with the scalar version on an emulator or a console.
+`make test` runs the host tests. It needs the host `g++` (C++20), the ps2sdk headers and Python 3 with Pillow; the Godot tests are skipped if no Godot is found.
 
-For s04 the host tests also check the constants the bunny's microprogram reads, the DMA chain that a frame drawing a mesh becomes, and a C++ model of the microprogram, `tests/bunny_model.h`, against cases worked by hand. `make test-ee` builds a second ELF for it, `tests/ee_bunny.elf`, after building the samples: on an emulator or a console it draws the bunny as the sample does, reads VIF1's registers and VU1's memory back, and compares every vertex the microprogram wrote with that model. Its last line of output is `ee_bunny: N checks, M failures`.
+- `tests/test_encoders.cpp`: register encoders against ps2sdk's macros, packet alignment, the `.gst` and `.vum` headers, and the maths behind each sample.
+- `tests/test_json.cpp`: nlohmann/json with exceptions off.
+- `tests/test_png2gs.py`: the texture tool against the GS manual.
+- `tests/test_godot_export.py`: the Godot texture export against the Python tool.
+- `tests/test_godot_mesh.py`: the Godot mesh export, read back with `tests/vum.py`.
+
+`make test-ee` builds ELFs to run on PCSX2 or a console. Each prints its result as its last line of console output.
+
+- `ee_math.elf`: VU0 matrix code against the scalar version.
+- `ee_json.elf`: the JSON test on the EE.
+- `ee_bunny.elf`: s04's microprogram against a C++ model, `tests/bunny_model.h`.
+- `ee_clipping.elf`: s02's microprogram against `tests/clipping_model.h`.
 
 ### Running
 
@@ -213,6 +225,7 @@ openvcl --cost --cost-loop groupLoop=9 ../build/endgame/samples/s01_cube_vu1_pro
 openvcl --cost --cost-loop group_loop=8 samples/src/s01_cube_vu1_hand.vsm
 openvcl --cost --cost-loop groupLoop=9 ../build/endgame/samples/s03_textured_cube_vu1_prog.vsm
 openvcl --cost --cost-loop groupLoop=32 ../build/endgame/samples/s04_bunny_vu1_prog.vsm
+openvcl --cost --cost-loop groupLoop=24 ../build/endgame/samples/s02_clipping_vu1_prog.vsm
 ```
 
 The report counts a block from its label to the next label, so a loop with no label after it is charged on every pass for the words that follow it: 3 cycles a pass too many for the two cube programs written in VCL, whose tickets give the figures with that taken off, and nothing for the other two.

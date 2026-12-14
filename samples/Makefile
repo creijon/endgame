@@ -27,6 +27,7 @@ MAX_FRAMES ?= 0
 CUBE_MAX_FRAMES ?= $(MAX_FRAMES)
 
 ELFS := $(BUILD)/s01_cube.elf $(BUILD)/s01_cube_vu1.elf $(BUILD)/s01_cube_vu1_hand.elf \
+	$(BUILD)/s02_clipping.elf \
 	$(BUILD)/s03_textured_cube.elf $(BUILD)/s03_textured_cube_vu1.elf \
 	$(BUILD)/s04_bunny.elf
 
@@ -36,8 +37,10 @@ ELFS := $(BUILD)/s01_cube.elf $(BUILD)/s01_cube_vu1.elf $(BUILD)/s01_cube_vu1_ha
 UVMAPPING_GST := $(ASSETS)/uvmapping.gst
 
 # Meshes are .vum files from the same export: a header and a DMA chain for VIF1 that unpacks the
-# mesh a packet at a time and runs a microprogram on each. s04_assets.S embeds the bunny's.
+# mesh a packet at a time and runs a microprogram on each. s04_assets.S embeds the bunny's and
+# s02_assets.S the checkerboard's.
 BUNNY_VUM := $(ASSETS)/stanford-bunny.vum
+CHECKERBOARD_VUM := $(ASSETS)/checkerboard.vum
 
 all: $(ELFS)
 
@@ -79,6 +82,19 @@ $(BUILD)/s01_cube_vu1.elf: $(BUILD)/s01_cube_vu1.o $(BUILD)/s01_cube_vu1_prog.o 
 $(BUILD)/s01_cube_vu1_hand.elf: $(BUILD)/s01_cube_vu1_hand.o $(BUILD)/s01_cube_vu1_hand_prog.o $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s01_cube_vu1_hand.o $(BUILD)/s01_cube_vu1_hand_prog.o $(EE_LIBS)
 
+# s02: the checkerboard, VU1 (PATH1) only, with the mesh embedded. The controller is read through
+# the ps2sdk's libpad, which the framework's Controller wraps.
+$(BUILD)/s02_clipping.o: src/s02_clipping.cpp
+	@mkdir -p $(dir $@)
+	$(EE_CXX) $(EE_CXXFLAGS) -DCLIPPING_MAX_FRAMES=$(MAX_FRAMES) -MMD -MP -c $< -o $@
+
+$(BUILD)/s02_assets.o: src/s02_assets.S $(CHECKERBOARD_VUM)
+	@mkdir -p $(dir $@)
+	$(EE_CXX) -DCHECKERBOARD_VUM=$(CHECKERBOARD_VUM) -c $< -o $@
+
+$(BUILD)/s02_clipping.elf: $(BUILD)/s02_clipping.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s02_assets.o $(LIB)
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s02_clipping.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s02_assets.o $(EE_LIBS) -lpad
+
 # s03: the textured cube, EE (PATH3) and VU1 (PATH1) builds, with the texture embedded.
 $(BUILD)/s03_textured_cube.o: src/s03_textured_cube.cpp
 	@mkdir -p $(dir $@)
@@ -113,10 +129,11 @@ $(BUILD)/s04_bunny.elf: $(BUILD)/s04_bunny.o $(BUILD)/s04_bunny_vu1_prog.o $(BUI
 clean:
 	rm -rf $(BUILD)
 
--include $(BUILD)/s01_cube.d $(BUILD)/s01_cube_vu1.d $(BUILD)/s01_cube_vu1_hand.d \
+-include $(BUILD)/s01_cube.d $(BUILD)/s01_cube_vu1.d $(BUILD)/s01_cube_vu1_hand.d $(BUILD)/s02_clipping.d \
 	$(BUILD)/s03_textured_cube.d $(BUILD)/s03_textured_cube_vu1.d $(BUILD)/s04_bunny.d
 
-.SECONDARY: $(BUILD)/s01_cube_vu1_prog.vsm $(BUILD)/s03_textured_cube_vu1_prog.vsm \
+.SECONDARY: $(BUILD)/s01_cube_vu1_prog.vsm $(BUILD)/s02_clipping_vu1_prog.vsm \
+	$(BUILD)/s03_textured_cube_vu1_prog.vsm \
 	$(BUILD)/s04_bunny_vu1_prog.vsm
 
 .PHONY: all clean
