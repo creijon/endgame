@@ -43,10 +43,9 @@ public:
     void sendVIF1(const Packet &packet);
     void sendGIF(const Packet &packet);
 
-    // Sends GS data that lives anywhere in main memory, a packet embedded in the ELF say, to the GS
-    // over PATH3 (gif) or PATH2 (vif1, each piece behind a DIRECT), and waits for it. The data
-    // cache is written back first. Pieces are cut at GIFtag boundaries so that none is longer than
-    // one DMA transfer, which also means no GS packet may be longer than 65535 qwords.
+    // Sends GS data over PATH3 (gif) or PATH2 (vif1, each piece behind a DIRECT), and waits for it.
+	// The data cache is written back first.  Pieces are cut at GIFtag boundaries so that none is
+	// longer than one DMA transfer (max 65535 qwords).
     void sendGS(
         const Qword *data,
         uint32_t qwords,

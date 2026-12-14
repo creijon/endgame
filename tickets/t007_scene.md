@@ -6,8 +6,116 @@ A simple scene with a collection of meshes duplicated in different colors.
 
 JSON serialisation, scene graph, materials, scene exported from Godot into a custom format.
 
+This is not intended to be a fully featured scene graph like you might have in Blender etc.  It has to be efficient for the restricted memory, limited compute and tiny data cache that the EE has.
+
+### Design
+
+**Scene:**
+
+Each scene has three root nodes:
+
+- Static: the world transforms of all nodes are baked down to world space, the bounding spheres enclose all children.  This happens at load time so the JSON file can be edited.
+- Dynamic: world transforms are updated during traversal, bounding spheres are only the current node.  Nodes can be moved, added and removed from this subtree.  It makes sense to set a fixed budget for the size this can grow to.  The cull phase runs after the static scene but the results are inserted into the same dispatch lists.
+- Prefab: collection of subtrees that are instanced into the Static and Dynamic trees.  I think even in Static tree the nodes will have to be traversed to get their world transforms and bounds.  Prefabs are immutable.
+
+**Node:**
+
+Very simple structure with:
+
+- Relative index to first child and first sibling, which make moving things around cheap.  (8 bytes)
+- Bitmask for dispatch list, transparency, deleted, etc (4 bytes)
+- Index of the first Component (4 bytes)
+- Transform - position, uniform scale, orientation.  (3 + 1 + 4 floats = 32 bytes)
+- Bounds - sphere centre and radius.  (4 floats = 16 bytes)
+
+So this is a neat 64 bytes, which matches the cache line.
+
+Transform and Bounds are in world space for static nodes, local for dynamic and prefabs.
+
+The selection of components for a node is immutable after loading.  This isn't a scene editor - it is a game.
+
+
+
+**Components:**
+
+The components are laid out in one big array, with each Node having an index into the first one.  The others follow after in the list. The component ID has
+
+- 8 bits for Component type
+- 1 bit for "last component in Node"
+- 1 bit for enable/disable
+- 6 bits spare
+- 16 bits for index in that type array
+
+24 bits for the index might be too much, so we could pack something else in there too.
+
+
+
+The first set of components will be:
+
+- Instance - references another node.  This allows complex models to be built up and then instanced around the scene.  Its bounding sphere fully encloses the prefab.
+
+- Drawable - a Mesh, a StateBlock and an optional DynamicState
+  - Mesh - a direct index into the mesh table.
+  - StateBlock - material or other state for the VU1 to use in rendering: a pre-processed DMA packet.
+  - DynamicState - a table of values that can be modified by EE, then copied into the frame packet per draw.
+  
+  
+
+This will get us started, then to follow:
+
+- CollisionBounds - capsule, box, sphere, separate from the visual bounds
+- CollisionMesh - simplified mesh stored in CPU-friendly format for collisions
+- ParticleEmitter
+- AudioEmitter
+- Skeleton - for animation
+- Trigger/gameplay marker
+
+
+
+**Culling:**
+
+1. Traverse the static scene tree.  This can be a linear pass over the nodes, since all transforms are in world space.  Add visible nodes to their dispatch lists.
+2. Traverse the dynamic scene tree, resolving world-space transforms and bounding spheres as you descend.  Add visible nodes to their dispatch lists.
+3. Sort the dispatch lists by mesh, or bucket them during insert.
+4. Render the instances of each mesh in turn by iterating through the sorted dispatch list.
+
+
+
+**Resources generated on the EE:** 
+
+Make the mesh table entry a handle, not a file: chain pointer, attributes, packet size, bounding sphere. A loaded `.vum` fills it from its header; a generator fills the same fields for memory it wrote itself. The scene then only needs "anything a DMA `call` tag can point at", which also covers the Lobster case where the "mesh" is a parameter block for a microprogram that makes the vertices. In JSON, a mesh is either a file name or a generator name with parameters. Two catches:
+
+- A mesh regenerated every frame has the same race as `DynamicState`: it needs two copies, or it goes into the frame packet.
+- Generated chains need the cache written back before the DMAC reads them (`Foundry::writeBackDataCache()`).
+
+
+
+**Serialisation:**
+
+Initially the scene will be stored in raw JSON, this gives a lot of flexibility for editing.  Later on we might compile it into a binary representation, but I don't think it will be big enough to warrant it.
+
+
+
+**Limitations:**
+
+- Only support uniform scale and quaternions for transforms.  This simplifies the culling and management of multiple levels of transform, no skewing etc.
+- Meshes only have a single draw.  To create more complex models with multiple materials etc you build up a hierarchy of nodes.  I think this keeps it more simple.
+
+
+
+**Questions and Ideas:**
+
+- How to represent meshes and other resources that are generated on the EE?
+- Use the scratchpad RAM when doing the transformation traversal.  Maybe some helper to manage this?
+- Handling textures
+- Detailed design of the dispatch lists
+
+
+
 ### Status
 
 ### Related
 
 ### Claude
+
+- 

@@ -26,7 +26,7 @@ The development process will follow a similar strategy to Spock; build functiona
 | Sample            | Description                                                  | Demonstrates                                                 | Status |
 | ----------------- | ------------------------------------------------------------ | ------------------------------------------------------------ | ------ |
 | s01_cube          | A spinning gouraud-shaded cube.                              | Use of framework, PATH3 (EE) and PATH1 (VU1) rendering, basic VU0 math, efficent arrangement of vertex data, VU1 coding in VCL and directly in vsm. | Done   |
-| s02_clipping      | A large checkerboard plane made up of textured quads.  Camera moves over it under player control.  No collisions. | Clipping of geometry on the VU1, controller input.  Separate controller and camera classes. |        |
+| s02_clipping      | A large checkerboard plane made up of yellow and green quads.  Camera moves over it under player control.  No collisions. | Clipping of individual triangles in a model on the VU1. Controller input.  Separate controller and camera classes. |        |
 | s03_textured_cube | A spinning textured cube.                                    | Pre-processing a PNG file into memory-ready format.  Uploading textures to GS over PATH2 and PATH3. | Done   |
 | s04_bunny         | The Stanford Bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. | Done   |
 | s05_particles     | A fire with flame and smoke.                                 | Particle rendering, blending modes.                          |        |
@@ -46,12 +46,12 @@ I have used Claude Fable extensively in the development of this codebase.  By gi
 My focus has been:
 
 - Design the code architecture, following from my work on Spock.
-- Break down the project develop stages into self-contained samples.  These are critical as reference for developer.
+- Break down the project develop stages into self-contained samples.  These are critical as a set of references for developers.
 - Define the asset conditioning tools in Godot, but allow Claude to write them.
 - Working through the use of VCL.  Claude initially wrote the VU1 code directly as vsm but I want it to be human readable so I directed it to use VCL.  My early experiments show that Claude can produce extremely efficient vsm code, so I might do that as a final optimisation.  That is really exciting, since I remember the countless hours spent trying to squeeze the last few cycles out of the VU1 in order to ship games.
-- Direct it to make key optimisations, such as the swizzling of vertex data and the use of 32-pixel wide strips when doing full-screen blits.
+- Identify key optimisations, such as the swizzling of vertex data.  Data-centric design will also be a significant focus.
 
-I think this makes sense; I want to produce something useful here and if I spent all my time optimising VU1 code and DMA packets it wouldn't be possible.
+I think this approach makes sense; I want to produce something useful here and if I spent all my time optimising VU1 code and DMA packets it wouldn't be possible.
 
 Once more of the fundamentals are in place I will add clean APIs for the scene tree, mesh representation, animation etc.  These will be easier for humans to use directly.
 
