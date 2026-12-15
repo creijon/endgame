@@ -48,9 +48,9 @@ Both stages run on PCSX2 (2026-12-14): guard band, rejection, controller, and th
   ![Squares missing at the near plane](../docs/images/t002_pcsx2_near.png)
 
 - **Framework**, three additions:
-  - `endgame/controller.h`, `src/controller.cpp`: `Controller`, one pad. `poll()` once a frame, never waiting; buttons as a bit mask with held and pressed, two sticks as -1..1 with a dead zone; finds the pad, asks for analog mode and locks it, survives unplugging. It uses the ps2sdk's libpad (`-lpad`, linked by the sample) and loads `rom0:SIO2MAN` and `rom0:PADMAN`.
-  - `endgame/camera.h`: `FlyCamera`, a position, yaw and pitch, with `turn()`, `move()` and `view()`. It knows nothing of the controller; the sample's `fly()` joins the two.
-  - `endgame/math.h`: `Vec3` addition and scaling.
+  - `eg/input/controller.h`, `src/controller.cpp`: `Controller`, one pad. `poll()` once a frame, never waiting; buttons as a bit mask with held and pressed, two sticks as -1..1 with a dead zone; finds the pad, asks for analog mode and locks it, survives unplugging. It uses the ps2sdk's libpad (`-lpad`, linked by the sample) and loads `rom0:SIO2MAN` and `rom0:PADMAN`.
+  - `eg/graphics/camera.h`: `FlyCamera`, a position, yaw and pitch, with `turn()`, `move()` and `view()`. It knows nothing of the controller; the sample's `fly()` joins the two.
+  - `eg/core/math.h`: `Vec3` addition and scaling.
 - **Cost**, from `openvcl --cost --cost-loop groupLoop=24`, an estimate and not a measurement: 80 cycles a group of four, 20 a vertex, against s04's 66 with lighting; 18 a packet and 11 a frame. The board is 4,096 groups: 11 + 171 x 18 + 4,096 x 80 = 330,769 cycles a frame, under 6% of a PAL field. The first version asked the all-outside question with four `FCOR`s a vertex and came to 104: the flag tests of one vertex have to sit between its `CLIP` and the next, and ten of them set the pace. I have not searched source orders as I did for s04; the second stage will change this loop.
 - **Tests**:
   - `tests/clipping_model.h`: what the microprogram should write for a vertex, from the description, keeping three vertices' flags as three numbers.

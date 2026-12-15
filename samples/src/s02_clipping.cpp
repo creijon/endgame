@@ -5,7 +5,7 @@
 //
 // The board is 64 by 64 separate squares, yellow and green, each a quad of its own: the mesh
 // tools/checkerboard.py writes and the Godot project exports as a .vum file with vertex colours
-// (endgame/include/endgame/mesh.h), embedded by s02_assets.S and drawn as s04 draws the bunny, with
+// (endgame/graphics/include/eg/graphics/mesh.h), embedded by s02_assets.S and drawn as s04 draws the bunny, with
 // one call to the mesh's own chain. What is new is that the camera can be anywhere, so the board
 // reaches off the screen and behind the eye, and the GS can draw neither: it has no clipping, only
 // a scissor, and takes its coordinates in a range of 4096 pixels. The microprogram,
@@ -28,11 +28,11 @@
 // and cross look up and down. Until a button or a stick is touched the camera flies a tour by
 // itself, which is also what an emulator run without anyone at the pad shows.
 
-#include "endgame/app.h"
-#include "endgame/camera.h"
-#include "endgame/controller.h"
-#include "endgame/math.h"
-#include "endgame/mesh.h"
+#include "eg/app/app.h"
+#include "eg/core/math.h"
+#include "eg/graphics/camera.h"
+#include "eg/graphics/mesh.h"
+#include "eg/input/controller.h"
 #include "s02_clipping_vu1.h"
 
 #include <cmath>
@@ -43,7 +43,10 @@
 #define CLIPPING_MAX_FRAMES 0 // 0 runs forever
 #endif
 
-using namespace endgame;
+using namespace eg;
+using namespace eg::graphics;
+using namespace eg::input;
+using namespace eg::app;
 
 extern "C" {
 extern const uint8_t checkerboard_vum[]; // the .vum file, s02_assets.S
@@ -109,14 +112,14 @@ public:
                   208})
         , m_mesh(checkerboard_vum)
     {
-        PS2_ASSERT(clipping_vu1::draws(m_mesh));
+        EG_ASSERT(clipping_vu1::draws(m_mesh));
         m_foundry.uploadVU1Program(clipping_vu1_CodeStart, clipping_vu1_CodeEnd, clipping_vu1::PROGRAM_START);
 
         // The frames' chains call the mesh where the loader put it, and the DMAC reads main memory.
         m_foundry.writeBackDataCache();
 
         m_projection = perspective(FOV_Y, ASPECT, NEAR_DISTANCE, FAR_DISTANCE);
-        PS2_ASSERT(clipping_vu1::guardBandHolds(LONGEST_EDGE, NEAR_DISTANCE, m_projection, m_extent));
+        EG_ASSERT(clipping_vu1::guardBandHolds(LONGEST_EDGE, NEAR_DISTANCE, m_projection, m_extent));
         setCamera(FlyCamera{});
 
         std::printf(

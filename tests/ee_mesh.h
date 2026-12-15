@@ -7,17 +7,18 @@
 
 #pragma once
 
-#include "endgame/debug.h"
-#include "endgame/dma.h"
-#include "endgame/hw.h"
-#include "endgame/mesh.h"
+#include "eg/core/debug.h"
+#include "eg/graphics/dma.h"
+#include "eg/graphics/hw.h"
+#include "eg/graphics/mesh.h"
 
 #include <cstdint>
 #include <cstdio>
 
 namespace ee_mesh {
 
-using namespace endgame;
+using namespace eg;
+using namespace eg::graphics;
 
 inline const char *g_name = "ee"; // the test's name, for its messages: main() sets it
 inline int g_checks = 0;
@@ -101,7 +102,7 @@ inline void waitForIdle()
     std::printf(
         "%s: VIF1, VU1 or the GIF never stopped (VIF1_STAT %08x, VPU-STAT %08x, GIF_STAT %08x)\n", g_name,
         (unsigned)read32(vif1::STAT), (unsigned)vpuStat(), (unsigned)read32(gifregs::STAT));
-    PS2_ASSERT(!"VIF1, VU1 or the GIF never stopped");
+    EG_ASSERT(!"VIF1, VU1 or the GIF never stopped");
 }
 
 // A packet of the mesh where it lies in the file.
@@ -149,7 +150,7 @@ inline uint32_t walk(
                 uint32_t qwords = (code >> 16) & 0xFF;
                 if (qwords == 0)
                     qwords = 256;
-                PS2_ASSERT(count < capacity && word + qwords * 4 <= end);
+                EG_ASSERT(count < capacity && word + qwords * 4 <= end);
                 packets[count++] = MeshPacket{vertices, word, qwords};
                 word += qwords * 4;
             }

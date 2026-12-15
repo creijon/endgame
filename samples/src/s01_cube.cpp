@@ -17,8 +17,8 @@
 // vertices per loop and keeps their four perspective divides in flight. The EE pass reads the same
 // table one lane at a time.
 
-#include "endgame/app.h"
-#include "endgame/math.h"
+#include "eg/app/app.h"
+#include "eg/core/math.h"
 
 #include <cmath>
 #include <cstdio>
@@ -32,7 +32,9 @@
 #define CUBE_MAX_FRAMES 0 // 0 runs forever
 #endif
 
-using namespace endgame;
+using namespace eg;
+using namespace eg::graphics;
+using namespace eg::app;
 
 #if CUBE_VU1 == 1
 // The microprogram: openvcl schedules s01_cube_vu1.vcl and dvp-as assembles the result into the

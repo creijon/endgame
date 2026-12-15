@@ -17,11 +17,11 @@
 
 #include "bunny_model.h"
 #include "ee_mesh.h"
-#include "endgame/app.h"
-#include "endgame/dma.h"
-#include "endgame/math.h"
-#include "endgame/mesh.h"
-#include "endgame/packet_buffer.h"
+#include "eg/app/app.h"
+#include "eg/core/math.h"
+#include "eg/graphics/dma.h"
+#include "eg/graphics/mesh.h"
+#include "eg/graphics/packet_buffer.h"
 #include "s04_bunny_vu1.h"
 
 #include <kernel.h>
@@ -33,7 +33,9 @@
 #include <cstring>
 #include <memory>
 
-using namespace endgame;
+using namespace eg;
+using namespace eg::graphics;
+using namespace eg::app;
 using namespace ee_mesh;
 
 extern "C" {
@@ -310,7 +312,7 @@ int main()
     Presenter presenter(foundry, extentFor(standard));
 
     const VuMesh mesh(stanford_bunny_vum);
-    PS2_ASSERT(bunny_vu1::draws(mesh));
+    EG_ASSERT(bunny_vu1::draws(mesh));
     foundry.uploadVU1Program(bunny_vu1_CodeStart, bunny_vu1_CodeEnd, bunny_vu1::PROGRAM_START);
     foundry.writeBackDataCache();
 

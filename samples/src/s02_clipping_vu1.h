@@ -10,12 +10,12 @@
 
 #pragma once
 
-#include "endgame/debug.h"
-#include "endgame/frame_state.h"
-#include "endgame/hw.h"
-#include "endgame/math.h"
-#include "endgame/mesh.h"
-#include "endgame/presenter.h"
+#include "eg/core/debug.h"
+#include "eg/core/math.h"
+#include "eg/graphics/frame_state.h"
+#include "eg/graphics/hw.h"
+#include "eg/graphics/mesh.h"
+#include "eg/graphics/presenter.h"
 
 #include <cstdint>
 
@@ -43,7 +43,7 @@ constexpr uint32_t FAN_QWORDS = 1 + OUTPUT_QWORDS_PER_VERTEX * FAN_VERTICES;
 constexpr uint32_t FAN_BUFFERS = 2;
 
 // The microprogram reads positions and colours and nothing else.
-constexpr uint32_t ATTRIBUTES = endgame::VuMesh::position | endgame::VuMesh::color;
+constexpr uint32_t ATTRIBUTES = eg::graphics::VuMesh::position | eg::graphics::VuMesh::color;
 
 // 2^24: exact in a float, and leaves the 32-bit Z buffer room.
 constexpr float Z_MAX = 16777216.0f;
@@ -90,29 +90,29 @@ constexpr float guardBandReach(
 constexpr bool guardBandHolds(
     float longestEdge,
     float near,
-    const endgame::Mat4 &projection,
-    endgame::Extent extent)
+    const eg::Mat4 &projection,
+    eg::graphics::Extent extent)
 {
     return guardBandReach(longestEdge, near, projection.m[0][0], (float)extent.width * 0.5f) <= GS_REACH &&
            guardBandReach(longestEdge, near, projection.m[1][1], (float)extent.height * 0.5f) <= GS_REACH;
 }
 
 // One of the two buffers for a mesh: its largest packet, and the GS packet made of it.
-inline uint32_t bufferQwords(const endgame::VuMesh &mesh)
+inline uint32_t bufferQwords(const eg::graphics::VuMesh &mesh)
 {
     return mesh.packetQwords() + 1 + OUTPUT_QWORDS_PER_VERTEX * mesh.packetVertices();
 }
 
 // Where fan buffer 0 or 1 is: above the VIF's two buffers.
 inline uint32_t fanBuffer(
-    const endgame::VuMesh &mesh,
+    const eg::graphics::VuMesh &mesh,
     uint32_t index)
 {
     return BUFFERS + 2 * bufferQwords(mesh) + index * FAN_QWORDS;
 }
 
 // Whether the microprogram can draw the mesh: the attributes it reads, and room for the buffers.
-inline bool draws(const endgame::VuMesh &mesh)
+inline bool draws(const eg::graphics::VuMesh &mesh)
 {
     return mesh.attributes() == ATTRIBUTES && fanBuffer(mesh, FAN_BUFFERS) <= VU_MEMORY_QWORDS;
 }
@@ -121,34 +121,36 @@ inline bool draws(const endgame::VuMesh &mesh)
 // has the same list at its top and the qword numbers in its lq and ilw instructions.
 struct Constants
 {
-    endgame::Mat4 objectToClip; // 0..3  object space to clip space: inside is -w <= x, y, z <= w
+    eg::Mat4 objectToClip;      // 0..3  object space to clip space: inside is -w <= x, y, z <= w
     float gsScale[4];           // 4     clip space to GS primitive space: x y z scaled by this,
     float gsOffset[4];          // 5     plus w times this; Z a sixteenth of the GS's
-    endgame::Qword gifTag;      // 6     the microprogram puts NLOOP and EOP into the first word
+    eg::graphics::Qword gifTag; // 6     the microprogram puts NLOOP and EOP into the first word
     uint32_t outputOffset;      // 7     x: from the start of a buffer to the GS packet in it
     uint32_t endOfPacket;       //       y: 0x8000, EOP as the microprogram ORs it into NLOOP
     uint32_t fanAddress;        //       z: the fan buffer the next fan goes to; the microprogram
                                 //          changes it after every fan
     uint32_t fanAddresses;      //       w: the two fan buffers' addresses added together
-    endgame::Qword fanTag;      // 8     as gifTag, for a fan
+    eg::graphics::Qword fanTag; // 8     as gifTag, for a fan
 };
 static_assert(
     sizeof(Constants) == CONSTANT_QWORDS * 16 && alignof(Constants) == 16,
     "the constants are nine qwords");
 
 // The GIFtag of every packet: a Gouraud-shaded triangle strip, RGBAQ and XYZ2 for each vertex.
-constexpr endgame::Qword gifTag(uint32_t vertices)
+constexpr eg::graphics::Qword gifTag(uint32_t vertices)
 {
-    using namespace endgame;
+    using namespace eg;
+    using namespace eg::graphics;
     return gif::tag(
         vertices, true, true, gs::prim(gs::Prim::triangleStrip, true), gif::Flg::packed, OUTPUT_QWORDS_PER_VERTEX,
         gif::regs(gif::RGBAQ, gif::XYZ2));
 }
 
 // The GIFtag of a cut triangle: a triangle fan about its first vertex.
-constexpr endgame::Qword fanTag(uint32_t vertices)
+constexpr eg::graphics::Qword fanTag(uint32_t vertices)
 {
-    using namespace endgame;
+    using namespace eg;
+    using namespace eg::graphics;
     return gif::tag(
         vertices, true, true, gs::prim(gs::Prim::triangleFan, true), gif::Flg::packed, OUTPUT_QWORDS_PER_VERTEX,
         gif::regs(gif::RGBAQ, gif::XYZ2));
@@ -164,13 +166,13 @@ constexpr endgame::Qword fanTag(uint32_t vertices)
 //     Y = -(GUARD_BAND * height / 2) y + 2048 w
 //     Z = (-(Z_MAX / 2) z + (Z_MAX / 2) w) / 16       so that one FTOI4 converts X, Y and Z
 inline Constants makeConstants(
-    const endgame::Mat4 &projection,
-    const endgame::Mat4 &objectToView,
-    endgame::Extent extent,
-    const endgame::VuMesh &mesh)
+    const eg::Mat4 &projection,
+    const eg::Mat4 &objectToView,
+    eg::graphics::Extent extent,
+    const eg::graphics::VuMesh &mesh)
 {
     Constants c{};
-    endgame::Mat4 guard = endgame::Mat4::identity();
+    eg::Mat4 guard = eg::Mat4::identity();
     guard.m[0][0] = 1.0f / GUARD_BAND;
     guard.m[1][1] = 1.0f / GUARD_BAND;
     c.objectToClip = guard * projection * objectToView;
@@ -196,12 +198,13 @@ inline Constants makeConstants(
 // follows this in the frame must wait in its turn, with FLUSH, before it sends the GS anything
 // that should come after the mesh.
 inline void draw(
-    endgame::FrameState &frame,
-    const endgame::VuMesh &mesh,
+    eg::graphics::FrameState &frame,
+    const eg::graphics::VuMesh &mesh,
     const Constants &constants)
 {
-    using namespace endgame;
-    PS2_ASSERT(draws(mesh));
+    using namespace eg;
+    using namespace eg::graphics;
+    EG_ASSERT(draws(mesh));
     Packet &p = frame.packet();
     p.vif(vif::flushe());
     p.vif(vif::base(BUFFERS));

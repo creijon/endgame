@@ -1,35 +1,16 @@
-# Builds libps2fw.a, the framework, for the EE. Run from the top-level Makefile, which puts the
-# toolchain on PATH, or with PS2SDK and PATH set in the environment.
+# Builds endgame's libraries for the EE, one folder each: libegcore.a and the rest, in
+# $(BUILD_ROOT)/endgame/lib. Run from the top-level Makefile, which puts the toolchain on PATH, or
+# with PS2SDK and PATH set in the environment. common.mk has the rules, libs.mk what a program
+# needs to link against them, and tickets/t100_library_split.md what goes where.
 
-PS2SDK ?= /usr/local/ps2dev/ps2sdk
-EE_PREFIX ?= mips64r5900el-ps2-elf-
-EE_CXX := $(EE_PREFIX)g++
-EE_AR := $(EE_PREFIX)ar
+include libs.mk
 
-# Out-of-tree output: ../build/endgame/endgame beside the checkout, or under BUILD_ROOT if set.
-BUILD_ROOT ?= $(abspath $(CURDIR)/../../build/endgame)
-BUILD := $(BUILD_ROOT)/endgame
-LIB := $(BUILD)/libps2fw.a
-SRCS := $(wildcard src/*.cpp)
-OBJS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(SRCS))
-DEPS := $(OBJS:.o=.d)
+all: $(EG_LIBRARIES)
 
-EE_CXXFLAGS := -D_EE -G0 -O2 -Wall -Wextra -gdwarf-2 -gz -std=c++20 -fno-exceptions -fno-rtti \
-	-Iinclude -isystem ../deps/json/single_include -I$(PS2SDK)/ee/include -I$(PS2SDK)/common/include $(EE_CXXFLAGS)
-
-all: $(LIB)
-
-$(LIB): $(OBJS)
-	@mkdir -p $(dir $@)
-	$(EE_AR) cru $@ $^
-
-$(BUILD)/%.o: src/%.cpp
-	@mkdir -p $(dir $@)
-	$(EE_CXX) $(EE_CXXFLAGS) -MMD -MP -c $< -o $@
+$(EG_LIBRARIES):
+	$(MAKE) -C $@
 
 clean:
-	rm -rf $(BUILD)
+	rm -rf $(BUILD_ROOT)/endgame
 
--include $(DEPS)
-
-.PHONY: all clean
+.PHONY: all clean $(EG_LIBRARIES)

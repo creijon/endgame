@@ -8,11 +8,11 @@
 
 #pragma once
 
-#include "endgame/debug.h"
-#include "endgame/frame_state.h"
-#include "endgame/hw.h"
-#include "endgame/math.h"
-#include "endgame/mesh.h"
+#include "eg/core/debug.h"
+#include "eg/core/math.h"
+#include "eg/graphics/frame_state.h"
+#include "eg/graphics/hw.h"
+#include "eg/graphics/mesh.h"
 
 #include <cstdint>
 
@@ -36,19 +36,19 @@ constexpr uint32_t BUFFERS = 16;
 constexpr uint32_t OUTPUT_QWORDS_PER_VERTEX = 2;
 
 // What the microprogram does to a mesh's vertices needs positions and normals and nothing else.
-constexpr uint32_t ATTRIBUTES = endgame::VuMesh::position | endgame::VuMesh::normal;
+constexpr uint32_t ATTRIBUTES = eg::graphics::VuMesh::position | eg::graphics::VuMesh::normal;
 
 // The highlight's exponent is the microprogram's four squarings.
 constexpr int SHININESS = 16;
 
 // One of the two buffers for a mesh: its largest packet, and the GS packet made of it.
-inline uint32_t bufferQwords(const endgame::VuMesh &mesh)
+inline uint32_t bufferQwords(const eg::graphics::VuMesh &mesh)
 {
     return mesh.packetQwords() + 1 + OUTPUT_QWORDS_PER_VERTEX * mesh.packetVertices();
 }
 
 // Whether the microprogram can draw the mesh: the attributes it reads, and room for both buffers.
-inline bool draws(const endgame::VuMesh &mesh)
+inline bool draws(const eg::graphics::VuMesh &mesh)
 {
     return mesh.attributes() == ATTRIBUTES && BUFFERS + 2 * bufferQwords(mesh) <= VU_MEMORY_QWORDS;
 }
@@ -59,29 +59,29 @@ inline bool draws(const endgame::VuMesh &mesh)
 // 0 to 255, and their sum may not pass 255 in any channel, because nothing clamps it.
 struct Lighting
 {
-    endgame::Vec3 toLight;
-    endgame::Vec3 toViewer; // the viewer is taken to be far away: one direction for the whole mesh
-    float ambient[3];       // what a vertex turned away from the light gets
-    float diffuse[3];       // added in full where the surface faces the light
-    float specular[3];      // added in full at the centre of the highlight
-    float gate = 8.0f;      // r.v is held under gate * (n.l), so the highlight fades out where
-                            // the surface turns away from the light and is gone on the far side
+    eg::Vec3 toLight;
+    eg::Vec3 toViewer; // the viewer is taken to be far away: one direction for the whole mesh
+    float ambient[3];  // what a vertex turned away from the light gets
+    float diffuse[3];  // added in full where the surface faces the light
+    float specular[3]; // added in full at the centre of the highlight
+    float gate = 8.0f; // r.v is held under gate * (n.l), so the highlight fades out where
+                       // the surface turns away from the light and is gone on the far side
 };
 
 // The constants as they lie in VU memory from CONSTANTS up, a qword a line. s04_bunny_vu1.vcl has
 // the same list at its top and the qword numbers in its lq and ilw instructions.
 struct Constants
 {
-    endgame::Mat4 objectToGs; //  0..3  object space to GS primitive space, Z a sixteenth of the GS's
-    float toLight[4];         //  4     x y z, and the gate
-    float toViewer2[4];       //  5     twice the vector to the viewer: x y z, 0
-    float lightDotViewer[4];  //  6     toLight . toViewer in all four
-    float ambient[4];         //  7     r g b, and 128: the alpha every vertex gets, the GS's 1.0
-    float diffuse[4];         //  8     r g b 0
-    float specular[4];        //  9     r g b 0
-    endgame::Qword gifTag;    // 10     the microprogram puts NLOOP and EOP into the first word
-    uint32_t outputOffset;    // 11     x: from the start of a buffer to the GS packet in it
-    uint32_t endOfPacket;     //        y: 0x8000, EOP as the microprogram ORs it into NLOOP
+    eg::Mat4 objectToGs;        //  0..3  object space to GS primitive space, Z a sixteenth of the GS's
+    float toLight[4];           //  4     x y z, and the gate
+    float toViewer2[4];         //  5     twice the vector to the viewer: x y z, 0
+    float lightDotViewer[4];    //  6     toLight . toViewer in all four
+    float ambient[4];           //  7     r g b, and 128: the alpha every vertex gets, the GS's 1.0
+    float diffuse[4];           //  8     r g b 0
+    float specular[4];          //  9     r g b 0
+    eg::graphics::Qword gifTag; // 10     the microprogram puts NLOOP and EOP into the first word
+    uint32_t outputOffset;      // 11     x: from the start of a buffer to the GS packet in it
+    uint32_t endOfPacket;       //        y: 0x8000, EOP as the microprogram ORs it into NLOOP
     uint32_t unused[2];
 };
 static_assert(
@@ -89,9 +89,10 @@ static_assert(
     "the constants are twelve qwords");
 
 // The GIFtag of every packet: a Gouraud-shaded triangle strip, RGBAQ and XYZ2 for each vertex.
-constexpr endgame::Qword gifTag(uint32_t vertices)
+constexpr eg::graphics::Qword gifTag(uint32_t vertices)
 {
-    using namespace endgame;
+    using namespace eg;
+    using namespace eg::graphics;
     return gif::tag(
         vertices, true, true, gs::prim(gs::Prim::triangleStrip, true), gif::Flg::packed, OUTPUT_QWORDS_PER_VERTEX,
         gif::regs(gif::RGBAQ, gif::XYZ2));
@@ -100,21 +101,21 @@ constexpr endgame::Qword gifTag(uint32_t vertices)
 // objectToGs takes the mesh's space to GS primitive space as gsViewport() defines it, with the full
 // zMax: the sixteenth is taken off here.
 inline Constants makeConstants(
-    const endgame::Mat4 &objectToGs,
+    const eg::Mat4 &objectToGs,
     const Lighting &lighting,
-    const endgame::VuMesh &mesh)
+    const eg::graphics::VuMesh &mesh)
 {
     Constants c{};
     c.objectToGs = objectToGs;
     for (int column = 0; column < 4; ++column)
         c.objectToGs.m[column][2] *= 1.0f / 16.0f; // one FTOI4 then converts X, Y and Z
-    const endgame::Vec3 &l = lighting.toLight;
-    const endgame::Vec3 &v = lighting.toViewer;
+    const eg::Vec3 &l = lighting.toLight;
+    const eg::Vec3 &v = lighting.toViewer;
     const float lightDotViewer = dot(l, v);
     for (int i = 0; i < 3; ++i)
     {
-        PS2_ASSERT(lighting.ambient[i] >= 0 && lighting.diffuse[i] >= 0 && lighting.specular[i] >= 0);
-        PS2_ASSERT(lighting.ambient[i] + lighting.diffuse[i] + lighting.specular[i] <= 255.0f);
+        EG_ASSERT(lighting.ambient[i] >= 0 && lighting.diffuse[i] >= 0 && lighting.specular[i] >= 0);
+        EG_ASSERT(lighting.ambient[i] + lighting.diffuse[i] + lighting.specular[i] <= 255.0f);
         c.ambient[i] = lighting.ambient[i];
         c.diffuse[i] = lighting.diffuse[i];
         c.specular[i] = lighting.specular[i];
@@ -140,12 +141,13 @@ inline Constants makeConstants(
 // anything that should come after the mesh, the frame's FINISH for one: the last packet is still
 // being transformed and sent when the chain returns.
 inline void draw(
-    endgame::FrameState &frame,
-    const endgame::VuMesh &mesh,
+    eg::graphics::FrameState &frame,
+    const eg::graphics::VuMesh &mesh,
     const Constants &constants)
 {
-    using namespace endgame;
-    PS2_ASSERT(draws(mesh));
+    using namespace eg;
+    using namespace eg::graphics;
+    EG_ASSERT(draws(mesh));
     Packet &p = frame.packet();
     p.vif(vif::flushe());
     p.vif(vif::base(BUFFERS));

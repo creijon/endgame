@@ -8,7 +8,7 @@
 //               goes up over PATH2, the same packet wrapped in VIF DIRECT codes
 //
 // The texture is tools/godot/assets/textures/uvmapping.png, which the Godot project exports into
-// a .gst file (a header and a GS upload packet, see endgame/include/endgame/texture.h) that
+// a .gst file (a header and a GS upload packet, see endgame/graphics/include/eg/graphics/texture.h) that
 // s03_assets.S embeds in the ELF. The GS pages are chosen at export time: the presenter's two
 // frame buffers and the Z buffer end at page 480, which leaves 32 pages, so the 512x512 texture is
 // PSMT4 (16 pages) with its CLUT on page 496.
@@ -17,9 +17,9 @@
 // T = t/w and Q = 1/w, which it interpolates linearly and divides per pixel (GS p.60). The vertex
 // colour is white (0x80, the GS's 1.0) so MODULATE shows the texture as it is.
 
-#include "endgame/app.h"
-#include "endgame/math.h"
-#include "endgame/texture.h"
+#include "eg/app/app.h"
+#include "eg/core/math.h"
+#include "eg/graphics/texture.h"
 
 #include <array>
 #include <cmath>
@@ -34,7 +34,9 @@
 #define CUBE_MAX_FRAMES 0 // 0 runs forever
 #endif
 
-using namespace endgame;
+using namespace eg;
+using namespace eg::graphics;
+using namespace eg::app;
 
 extern "C" {
 extern const uint8_t uvmapping_gst[]; // the .gst file, s03_assets.S

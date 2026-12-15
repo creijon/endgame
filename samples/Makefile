@@ -1,5 +1,5 @@
-# Builds the sample ELFs against the framework's libps2fw.a. Run from the top-level Makefile,
-# which builds the framework and exports the assets first and puts the toolchain on PATH.
+# Builds the sample ELFs against endgame's libraries (../endgame/libs.mk). Run from the top-level Makefile,
+# which builds the libraries and exports the assets first and puts the toolchain on PATH.
 
 PS2SDK ?= /usr/local/ps2dev/ps2sdk
 EE_PREFIX ?= mips64r5900el-ps2-elf-
@@ -8,19 +8,18 @@ EE_DVP ?= dvp-as
 EE_VCL ?= openvcl
 
 # Out-of-tree output: ../build/endgame/samples beside the checkout, or under BUILD_ROOT if set. The
-# framework's library and the exported assets are found under the same root.
+# libraries and the exported assets are found under the same root.
 BUILD_ROOT ?= $(abspath $(CURDIR)/../../build/endgame)
 BUILD := $(BUILD_ROOT)/samples
 ASSETS := $(BUILD_ROOT)/assets
-FRAMEWORK := ../endgame
-FRAMEWORK_BUILD := $(BUILD_ROOT)/endgame
-LIB := $(FRAMEWORK_BUILD)/libps2fw.a
+include ../endgame/libs.mk
+LIB := $(EG_LIB_FILES)
 LINKFILE := $(PS2SDK)/ee/startup/linkfile
 
 EE_CXXFLAGS := -D_EE -G0 -O2 -Wall -Wextra -gdwarf-2 -gz -std=c++20 -fno-exceptions -fno-rtti \
-	-I$(FRAMEWORK)/include -isystem ../deps/json/single_include -I$(PS2SDK)/ee/include -I$(PS2SDK)/common/include $(EE_CXXFLAGS)
+	$(EG_INCLUDES) -isystem ../deps/json/single_include -I$(PS2SDK)/ee/include -I$(PS2SDK)/common/include $(EE_CXXFLAGS)
 EE_LDFLAGS := -T$(LINKFILE) -L$(PS2SDK)/ee/lib -Wl,-zmax-page-size=128 $(EE_LDFLAGS)
-EE_LIBS := -L$(FRAMEWORK_BUILD) -lps2fw $(EE_LIBS)
+EE_LIBS := $(EG_LIBS) $(EE_LIBS)
 
 # Pass a frame limit for emulator runs: make MAX_FRAMES=600. CUBE_MAX_FRAMES limits the cubes alone.
 MAX_FRAMES ?= 0
@@ -83,7 +82,7 @@ $(BUILD)/s01_cube_vu1_hand.elf: $(BUILD)/s01_cube_vu1_hand.o $(BUILD)/s01_cube_v
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s01_cube_vu1_hand.o $(BUILD)/s01_cube_vu1_hand_prog.o $(EE_LIBS)
 
 # s02: the checkerboard, VU1 (PATH1) only, with the mesh embedded. The controller is read through
-# the ps2sdk's libpad, which the framework's Controller wraps.
+# the ps2sdk's libpad, which egInput's Controller wraps.
 $(BUILD)/s02_clipping.o: src/s02_clipping.cpp
 	@mkdir -p $(dir $@)
 	$(EE_CXX) $(EE_CXXFLAGS) -DCLIPPING_MAX_FRAMES=$(MAX_FRAMES) -MMD -MP -c $< -o $@
@@ -93,7 +92,7 @@ $(BUILD)/s02_assets.o: src/s02_assets.S $(CHECKERBOARD_VUM)
 	$(EE_CXX) -DCHECKERBOARD_VUM=$(CHECKERBOARD_VUM) -c $< -o $@
 
 $(BUILD)/s02_clipping.elf: $(BUILD)/s02_clipping.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s02_assets.o $(LIB)
-	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s02_clipping.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s02_assets.o $(EE_LIBS) -lpad
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s02_clipping.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s02_assets.o $(EE_LIBS)
 
 # s03: the textured cube, EE (PATH3) and VU1 (PATH1) builds, with the texture embedded.
 $(BUILD)/s03_textured_cube.o: src/s03_textured_cube.cpp

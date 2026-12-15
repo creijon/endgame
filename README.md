@@ -26,7 +26,7 @@ The development process will follow a similar strategy to Spock; build functiona
 | Sample            | Description                                                  | Demonstrates                                                 | Status |
 | ----------------- | ------------------------------------------------------------ | ------------------------------------------------------------ | ------ |
 | s01_cube          | A spinning gouraud-shaded cube.                              | Use of framework, PATH3 (EE) and PATH1 (VU1) rendering, basic VU0 math, efficent arrangement of vertex data, VU1 coding in VCL and directly in vsm. | Done   |
-| s02_clipping      | A large checkerboard plane made up of yellow and green quads.  Camera moves over it under player control.  No collisions. | Clipping of individual triangles in a model on the VU1. Controller input.  Separate controller and camera classes. |        |
+| s02_clipping      | A large checkerboard plane made up of yellow and green quads.  Camera moves over it under player control.  No collisions. | Clipping of individual triangles in a model on the VU1. Controller input.  Separate controller and camera classes. | Done   |
 | s03_textured_cube | A spinning textured cube.                                    | Pre-processing a PNG file into memory-ready format.  Uploading textures to GS over PATH2 and PATH3. | Done   |
 | s04_bunny         | The Stanford Bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. | Done   |
 | s05_scene         | A simple scene with a collection of meshes duplicated in different colors. | JSON serialisation, scene graph, materials, scene exported from Godot into a custom format. |        |
@@ -57,7 +57,21 @@ Once more of the fundamentals are in place I will add clean APIs for the scene t
 
 ## Architecture
 
-TDB
+From my experience, this codebase will very quickly grow to be quite large.  So I have broken it up into libraries now, some of these will just be placeholder until the functionality is ready.  All the libraries start with the prefix eg for "Endgame":
+
+| Library    | Namespace      | Contains                                                     | Depends on        |
+| ---------- | -------------- | ------------------------------------------------------------ | ----------------- |
+| egCore     | `eg`           | debug, custom memory allocator, maths                        |                   |
+| egIO       | `eg::io`       | file serialisation, loading from disc (image)                | egCore            |
+| egInput    | `eg::input`    | controllers                                                  | egCore            |
+| egGraphics | `eg::graphics` | direct rendering code, management of VU1, GS, dma packets,   | egCore            |
+| egAudio    | `eg::audio`    | audio playback                                               | egCore            |
+| egAnim     | `eg::anim`     | animation                                                    | egCore egGraphics |
+| egDynamics | `eg::dynamics` | collision detection, physics                                 | egCore            |
+| egScene    | `eg::scene`    | the scene graph structure.  To avoid creating dependencies, the actual components will live in the relevant libraries.  But they don't need to know about the rest of the scene graph so the interface definition of `eg::component` might live in egCore. | egCore egIO       |
+| egApp      | `eg::app`      | application startup and management.  This will be a thin library but will have dependencies to all others | all               |
+
+The include paths will follow the pattern: `core/include/eg/core/math.h`  `graphics/include/eg/graphics/renderer.h`
 
 ## Building
 
@@ -104,7 +118,7 @@ The Makefiles put the toolchain on `PATH` themselves, so no exports are needed i
 make
 ```
 
-builds the framework library `libps2fw.a`, exports the assets from the Godot project (`make assets` does that step alone) and then builds the samples. The build is out of tree, in `../build/endgame/{framework,assets,samples,tests}` next to the checkout; `make BUILD_ROOT=/some/dir` puts it elsewhere. The sample ELFs land in `../build/endgame/samples/`:
+builds the libraries in `endgame/` (`libegcore.a`, `libeggraphics.a` and the rest, see [t100](tickets/t100_library_split.md)), exports the assets from the Godot project (`make assets` does that step alone) and then builds the samples. The build is out of tree, in `../build/endgame/{endgame,assets,samples,tests}` next to the checkout; `make BUILD_ROOT=/some/dir` puts it elsewhere. The sample ELFs land in `../build/endgame/samples/`:
 
 | ELF                  | Built from                                                   |
 | -------------------- | ------------------------------------------------------------ |
@@ -155,7 +169,7 @@ The export writes one `.vum` file per resource: a header, then a DMA chain for V
 
 The mesh is exported as triangle strips, with the vertices laid out in groups of four and swizzled positions, normals and ST attributes that the VU1 loops work on. 
 
-`framework/include/ps2/mesh.h` describes the file in full and reads its header.
+`endgame/graphics/include/eg/graphics/mesh.h` describes the file in full and reads its header.
 
 #### Exporting Assets
 
@@ -177,7 +191,7 @@ tools/png2gs.py dump ../build/endgame/assets/uvmapping.gst
 tools/png2gs.py decode ../build/endgame/assets/uvmapping.gst -o check.png
 ```
 
-On the PS2 side `framework/include/ps2/texture.h` reads the header, and `samples/src/s03_assets.S` shows how a sample embeds a file.
+On the PS2 side `endgame/graphics/include/eg/graphics/texture.h` reads the header, and `samples/src/s03_assets.S` shows how a sample embeds a file.
 
 For meshes, `tests/vum.py` is the reader the tests use: it walks a `.vum` file's DMA chain and VIFcodes as the PS2 would. Run on a file, it prints the header and where the strip vertices go:
 

@@ -37,7 +37,7 @@ In progress: both builds run on PCSX2 with the texture exported by the Godot plu
 - **Build**: `make` is now framework, `assets` (dotnet build of the plugin, then the headless export into `../build/endgame/assets/`), samples. `tools/godot/godot.mk` finds the Godot binary (`GODOT=` overrides). The Python tool is no longer part of the build; `UVMAPPING_FLAGS` is gone, the settings are in the `.tres`.
 - **Results on PCSX2 2.8.2**: both ELFs ran 600 frames, 599 presented, no slot or FINISH waits, no assertion, at 50 fps in PAL 640x512, and show the same picture: the numbered colour grid on every face, upright and unmirrored on the sides, perspective correct. Screenshots `docs/images/t003_pcsx2_path3.png` and `docs/images/t003_pcsx2_path1.png`.
 - **Mistake found and fixed on the way**: `tools/png2gs.py` wrote BITBLTBUF's destination base pointer into bits 13:0, the source field, so every upload would have gone to page 0, over the frame buffer. DBP is bits 45:32 (GS p.133, and ps2sdk's `GS_SET_BITBLTBUF` agrees). Its test had the same wrong literal. Both are corrected, and the framework's `gs::bitbltbuf` is now checked against ps2sdk.
-- `endgame/include/endgame/debug.h`: the `PS2_ASSERT` macro's continuation column was re-aligned; the rename to `endgame` had left it two columns out for clang-format.
+- `endgame/core/include/eg/core/debug.h`: the `EG_ASSERT` macro's continuation column was re-aligned; the rename to `endgame` had left it two columns out for clang-format.
 
 **Done (2026-12-13), earlier: the reference texture tool**
 

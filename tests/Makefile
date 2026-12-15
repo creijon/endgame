@@ -5,7 +5,7 @@
 # that tool, and meshes read back with vum.py (these need the Godot 4 mono binary, see
 # tools/godot/godot.mk, and are skipped without it). Needs only the host compiler and the ps2sdk
 # headers otherwise. The ee target builds the EE-side checks, ee_math.elf, ee_json.elf, ee_bunny.elf
-# and ee_clipping.elf, which need the toolchain on PATH and, for the last two, the framework and the
+# and ee_clipping.elf, which need the toolchain on PATH and, for the last two, the libraries and the
 # samples built (the top-level Makefile's test-ee target does both) and run on PCSX2 or a console.
 
 include ../tools/godot/godot.mk
@@ -18,13 +18,13 @@ EE_CXX := $(EE_PREFIX)g++
 # Out-of-tree output: ../build/endgame/tests beside the checkout, or under BUILD_ROOT if set.
 BUILD_ROOT ?= $(abspath $(CURDIR)/../../build/endgame)
 BUILD := $(BUILD_ROOT)/tests
-FRAMEWORK_BUILD := $(BUILD_ROOT)/endgame
+include ../endgame/libs.mk
 SAMPLES_BUILD := $(BUILD_ROOT)/samples
 
-CXXFLAGS := -std=c++20 -O1 -g -Wall -Wextra -I../endgame/include -I../samples/src -isystem ../deps/json/single_include
+CXXFLAGS := -std=c++20 -O1 -g -Wall -Wextra $(EG_INCLUDES) -I../samples/src -isystem ../deps/json/single_include
 REF_CXXFLAGS := -std=c++20 -O1 -g -w -D_EE -I$(PS2SDK)/ee/include -I$(PS2SDK)/common/include
 EE_CXXFLAGS := -D_EE -G0 -O2 -Wall -Wextra -gdwarf-2 -gz -std=c++20 -fno-exceptions -fno-rtti \
-	-I../endgame/include -isystem ../deps/json/single_include -I$(PS2SDK)/ee/include -I$(PS2SDK)/common/include $(EE_CXXFLAGS)
+	$(EG_INCLUDES) -isystem ../deps/json/single_include -I$(PS2SDK)/ee/include -I$(PS2SDK)/common/include $(EE_CXXFLAGS)
 EE_LDFLAGS := -T$(PS2SDK)/ee/startup/linkfile -L$(PS2SDK)/ee/lib -Wl,-zmax-page-size=128 $(EE_LDFLAGS)
 
 all: run
@@ -46,11 +46,11 @@ else
 	@echo "tests: no Godot 4 mono binary found (GODOT), skipping test_godot_export.py and test_godot_mesh.py"
 endif
 
-# The framework sources the host test links as they are, to check the chain a frame builds: hw.h's
+# The egGraphics sources the host test links as they are, to check the chain a frame builds: hw.h's
 # register accessors do nothing off the EE, and the test has a PacketBuffer of its own.
-HOST_FRAMEWORK_OBJS := $(BUILD)/host_frame_state.o $(BUILD)/host_dma.o
+HOST_GRAPHICS_OBJS := $(BUILD)/host_frame_state.o $(BUILD)/host_dma.o
 
-$(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o $(HOST_FRAMEWORK_OBJS)
+$(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o $(HOST_GRAPHICS_OBJS)
 	$(CXX) -o $@ $^
 
 $(BUILD)/test_encoders.o: test_encoders.cpp ps2sdk_reference.h
@@ -62,7 +62,7 @@ $(BUILD)/test_json: test_json.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -o $@ $<
 
-$(BUILD)/host_%.o: ../endgame/src/%.cpp
+$(BUILD)/host_%.o: ../endgame/graphics/src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -72,7 +72,7 @@ $(BUILD)/ps2sdk_reference.o: ps2sdk_reference.cpp ps2sdk_reference.h
 
 ee: $(BUILD)/ee_math.elf $(BUILD)/ee_json.elf $(BUILD)/ee_bunny.elf $(BUILD)/ee_clipping.elf
 
-$(BUILD)/ee_math.elf: ee_math.cpp ../endgame/include/endgame/math.h
+$(BUILD)/ee_math.elf: ee_math.cpp ../endgame/core/include/eg/core/math.h
 	@mkdir -p $(dir $@)
 	$(EE_CXX) $(EE_CXXFLAGS) $(EE_LDFLAGS) -o $@ $<
 
@@ -81,15 +81,15 @@ $(BUILD)/ee_json.elf: test_json.cpp
 	$(EE_CXX) $(EE_CXXFLAGS) $(EE_LDFLAGS) -MMD -MP -o $@ $<
 
 # The bunny check runs s04_bunny's microprogram on s04_bunny's mesh, both as the samples' build
-# left them, through the framework.
+# left them, through the libraries.
 BUNNY_OBJS := $(SAMPLES_BUILD)/s04_bunny_vu1_prog.o $(SAMPLES_BUILD)/s04_assets.o
 
 $(BUILD)/ee_bunny.o: ee_bunny.cpp
 	@mkdir -p $(dir $@)
 	$(EE_CXX) $(EE_CXXFLAGS) -I../samples/src -MMD -MP -c $< -o $@
 
-$(BUILD)/ee_bunny.elf: $(BUILD)/ee_bunny.o $(BUNNY_OBJS) $(FRAMEWORK_BUILD)/libps2fw.a
-	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/ee_bunny.o $(BUNNY_OBJS) -L$(FRAMEWORK_BUILD) -lps2fw
+$(BUILD)/ee_bunny.elf: $(BUILD)/ee_bunny.o $(BUNNY_OBJS) $(EG_LIB_FILES)
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/ee_bunny.o $(BUNNY_OBJS) $(EG_LIBS)
 
 # The clipping check runs s02_clipping's microprogram on s02_clipping's mesh in the same way.
 CLIPPING_OBJS := $(SAMPLES_BUILD)/s02_clipping_vu1_prog.o $(SAMPLES_BUILD)/s02_assets.o
@@ -98,8 +98,8 @@ $(BUILD)/ee_clipping.o: ee_clipping.cpp
 	@mkdir -p $(dir $@)
 	$(EE_CXX) $(EE_CXXFLAGS) -I../samples/src -MMD -MP -c $< -o $@
 
-$(BUILD)/ee_clipping.elf: $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) $(FRAMEWORK_BUILD)/libps2fw.a
-	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) -L$(FRAMEWORK_BUILD) -lps2fw
+$(BUILD)/ee_clipping.elf: $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) $(EG_LIB_FILES)
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) $(EG_LIBS)
 
 clean:
 	rm -rf $(BUILD)

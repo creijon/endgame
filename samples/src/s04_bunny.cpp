@@ -4,7 +4,7 @@
 // s04_bunny: the Stanford bunny, lit by one directional light, with the camera in orbit round it.
 //
 // The mesh is tools/godot/assets/models/stanford-bunny.obj, which the Godot project exports into a
-// .vum file (endgame/include/endgame/mesh.h): triangle strips cut into packets of up to 128 vertices,
+// .vum file (endgame/graphics/include/eg/graphics/mesh.h): triangle strips cut into packets of up to 128 vertices,
 // laid out as VU1 wants them, inside a DMA chain that unpacks each packet and runs the microprogram
 // on it. s04_assets.S embeds the file in the ELF, and nothing in it is touched at run time. A frame
 // is twenty qwords from the EE: the twelve of the constants below, the VIF codes round them and
@@ -21,9 +21,9 @@
 // The camera circles by itself. Controller input comes with s02, and the orbit's two angles and
 // its distance are what a controller would then drive.
 
-#include "endgame/app.h"
-#include "endgame/math.h"
-#include "endgame/mesh.h"
+#include "eg/app/app.h"
+#include "eg/core/math.h"
+#include "eg/graphics/mesh.h"
 #include "s04_bunny_vu1.h"
 
 #include <cmath>
@@ -34,7 +34,9 @@
 #define BUNNY_MAX_FRAMES 0 // 0 runs forever
 #endif
 
-using namespace endgame;
+using namespace eg;
+using namespace eg::graphics;
+using namespace eg::app;
 
 extern "C" {
 extern const uint8_t stanford_bunny_vum[]; // the .vum file, s04_assets.S
@@ -106,7 +108,7 @@ public:
                   48})
         , m_mesh(stanford_bunny_vum)
     {
-        PS2_ASSERT(bunny_vu1::draws(m_mesh));
+        EG_ASSERT(bunny_vu1::draws(m_mesh));
         m_foundry.uploadVU1Program(bunny_vu1_CodeStart, bunny_vu1_CodeEnd, bunny_vu1::PROGRAM_START);
 
         // The frames' chains call the mesh where the loader put it, and the DMAC reads main memory.

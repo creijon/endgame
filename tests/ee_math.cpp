@@ -6,7 +6,7 @@
 // console: the last line is "ee_math: N checks, M failures". It also prints COP0 Count ticks per
 // product and per transform for both paths.
 
-#include "endgame/math.h"
+#include "eg/core/math.h"
 
 #include <kernel.h>
 
@@ -15,7 +15,7 @@
 #include <cstdio>
 #include <memory>
 
-using namespace endgame;
+using namespace eg;
 
 namespace {
 

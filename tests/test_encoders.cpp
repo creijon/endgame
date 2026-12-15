@@ -11,14 +11,14 @@
 
 #include "bunny_model.h"
 #include "clipping_model.h"
-#include "endgame/camera.h"
-#include "endgame/controller.h"
-#include "endgame/frame_state.h"
-#include "endgame/hw.h"
-#include "endgame/math.h"
-#include "endgame/mesh.h"
-#include "endgame/packet.h"
-#include "endgame/texture.h"
+#include "eg/core/math.h"
+#include "eg/graphics/camera.h"
+#include "eg/graphics/frame_state.h"
+#include "eg/graphics/hw.h"
+#include "eg/graphics/mesh.h"
+#include "eg/graphics/packet.h"
+#include "eg/graphics/texture.h"
+#include "eg/input/controller.h"
 #include "ps2sdk_reference.h"
 #include "s02_clipping_vu1.h"
 #include "s04_bunny_vu1.h"
@@ -63,7 +63,9 @@ void checkTrue(
 #define CHECK_EQ(got, want) checkEq(#got, (uint64_t)(got), (uint64_t)(want))
 #define CHECK(cond) checkTrue(#cond, (cond))
 
-using namespace endgame;
+using namespace eg;
+using namespace eg::graphics;
+using namespace eg::input;
 
 void testGSEncoders()
 {
@@ -244,7 +246,7 @@ void testVuMeshHeader()
     CHECK_EQ(mesh.chainQwords(), 7);
     CHECK(mesh.chain() == reinterpret_cast<const Qword *>(file + 80));
 
-    // The words of the chain, as endgame/include/endgame/mesh.h gives them.
+    // The words of the chain, as endgame/graphics/include/eg/graphics/mesh.h gives them.
     uint32_t words[7 * 4];
     std::memcpy(words, file + 80, sizeof words);
     CHECK_EQ(words[0], 0x60000006); // ret, 6 qwords
@@ -1286,30 +1288,30 @@ void testControllerSticks()
 
 } // namespace
 
-namespace endgame {
+namespace eg {
 
 [[noreturn]] void fail(
     const char *file,
     int line,
     const char *what)
 {
-    std::printf("PS2_ASSERT failed: %s at %s:%d\n", what, file, line);
+    std::printf("EG_ASSERT failed: %s at %s:%d\n", what, file, line);
     std::abort();
 }
 
 // The framework's PacketBuffer reaches its memory through a window of the EE's address space and
 // writes the data cache back first (packet_buffer.cpp). The host has neither to do, and with this
-// in its place endgame/src/frame_state.cpp runs here as it is.
+// in its place endgame/graphics/src/frame_state.cpp runs here as it is.
 PacketBuffer::PacketBuffer(uint32_t qwords)
 {
     m_raw = std::aligned_alloc(128, (qwords * sizeof(Qword) + 127) / 128 * 128);
-    PS2_ASSERT(m_raw != nullptr);
+    EG_ASSERT(m_raw != nullptr);
     m_packet = Packet(static_cast<Qword *>(m_raw), qwords);
 }
 
 PacketBuffer::~PacketBuffer() { std::free(m_raw); }
 
-} // namespace endgame
+} // namespace eg
 
 int main()
 {

@@ -3,7 +3,7 @@
 
 // The texture s03_textured_cube embeds: the .gst file the Godot project exported, as it is. The
 // Makefile passes its path as UVMAPPING_GST. The label is 128-byte aligned so the DMAC reads the
-// packet in whole slices; endgame/include/endgame/texture.h reads the header.
+// packet in whole slices; endgame/graphics/include/eg/graphics/texture.h reads the header.
 
 #define STRINGIFY_(x) #x
 #define STRINGIFY(x) STRINGIFY_(x)

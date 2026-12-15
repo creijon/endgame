@@ -22,12 +22,12 @@
 
 #include "clipping_model.h"
 #include "ee_mesh.h"
-#include "endgame/app.h"
-#include "endgame/camera.h"
-#include "endgame/dma.h"
-#include "endgame/math.h"
-#include "endgame/mesh.h"
-#include "endgame/packet_buffer.h"
+#include "eg/app/app.h"
+#include "eg/core/math.h"
+#include "eg/graphics/camera.h"
+#include "eg/graphics/dma.h"
+#include "eg/graphics/mesh.h"
+#include "eg/graphics/packet_buffer.h"
 #include "s02_clipping_vu1.h"
 
 #include <kernel.h>
@@ -39,7 +39,9 @@
 #include <cstring>
 #include <memory>
 
-using namespace endgame;
+using namespace eg;
+using namespace eg::graphics;
+using namespace eg::app;
 using namespace ee_mesh;
 
 extern "C" {
@@ -382,7 +384,7 @@ int main()
     Presenter presenter(foundry, extentFor(standard));
 
     const VuMesh mesh(checkerboard_vum);
-    PS2_ASSERT(clipping_vu1::draws(mesh));
+    EG_ASSERT(clipping_vu1::draws(mesh));
     foundry.uploadVU1Program(clipping_vu1_CodeStart, clipping_vu1_CodeEnd, clipping_vu1::PROGRAM_START);
     foundry.writeBackDataCache();
 
