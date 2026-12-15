@@ -72,16 +72,16 @@ struct Lighting
 // the same list at its top and the qword numbers in its lq and ilw instructions.
 struct Constants
 {
-    eg::Mat4 objectToGs;        //  0..3  object space to GS primitive space, Z a sixteenth of the GS's
-    float toLight[4];           //  4     x y z, and the gate
-    float toViewer2[4];         //  5     twice the vector to the viewer: x y z, 0
-    float lightDotViewer[4];    //  6     toLight . toViewer in all four
-    float ambient[4];           //  7     r g b, and 128: the alpha every vertex gets, the GS's 1.0
-    float diffuse[4];           //  8     r g b 0
-    float specular[4];          //  9     r g b 0
-    eg::graphics::Qword gifTag; // 10     the microprogram puts NLOOP and EOP into the first word
-    uint32_t outputOffset;      // 11     x: from the start of a buffer to the GS packet in it
-    uint32_t endOfPacket;       //        y: 0x8000, EOP as the microprogram ORs it into NLOOP
+    eg::Mat4 objectToGs;     //  0..3  object space to GS primitive space, Z a sixteenth of the GS's
+    float toLight[4];        //  4     x y z, and the gate
+    float toViewer2[4];      //  5     twice the vector to the viewer: x y z, 0
+    float lightDotViewer[4]; //  6     toLight . toViewer in all four
+    float ambient[4];        //  7     r g b, and 128: the alpha every vertex gets, the GS's 1.0
+    float diffuse[4];        //  8     r g b 0
+    float specular[4];       //  9     r g b 0
+    eg::Qword gifTag;        // 10     the microprogram puts NLOOP and EOP into the first word
+    uint32_t outputOffset;   // 11     x: from the start of a buffer to the GS packet in it
+    uint32_t endOfPacket;    //        y: 0x8000, EOP as the microprogram ORs it into NLOOP
     uint32_t unused[2];
 };
 static_assert(
@@ -89,7 +89,7 @@ static_assert(
     "the constants are twelve qwords");
 
 // The GIFtag of every packet: a Gouraud-shaded triangle strip, RGBAQ and XYZ2 for each vertex.
-constexpr eg::graphics::Qword gifTag(uint32_t vertices)
+constexpr eg::Qword gifTag(uint32_t vertices)
 {
     using namespace eg;
     using namespace eg::graphics;

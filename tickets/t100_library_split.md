@@ -5,6 +5,8 @@
 From my experience on games, this codebase will very quickly grow to be quite large.  So I will break it up into libraries now, some of these will just be placeholder until the functionality is ready.  All the libraries start with the prefix eg for "Endgame"
 
 
+### Description
+
 
 | Library    | Namespace      | Contains                                                     | Depends on        |
 | ---------- | -------------- | ------------------------------------------------------------ | ----------------- |
@@ -22,7 +24,7 @@ From my experience on games, this codebase will very quickly grow to be quite la
 
 The include paths will follow the pattern: `core/include/eg/core/math.h`  `graphics/include/eg/graphics/renderer.h`
 
-
+`graphics::conductor` might move to egApp.
 
 
 
@@ -57,6 +59,6 @@ Split done and running on PCSX2 (2026-12-15), awaiting review. Five libraries ar
 **For review**
 
 - The libraries sit under `endgame/`, not at the repository's top level. Say if "root folders" meant the top level.
-- `hw.h` stays whole in `graphics`, with `Qword` and the register accessors. If `io` or `audio` need those, they move to `core`.
+- `Qword`, `dword()`, `qword()`, `floatBits()`, the memory windows (`eg::mem`) and `read32()`/`write32()` moved from `graphics/hw.h` to `core/hw.h`, namespace `eg` (2026-12-15): other libraries need them. `hw.h` keeps the GS, GIF, VIF and DMAC encoders.
 - `conductor` is in `graphics` (it paces frames between renderer and presenter); `app` owns the loop.
 - No component interface, allocator or factory registry yet: nothing uses them.

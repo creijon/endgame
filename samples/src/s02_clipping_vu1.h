@@ -121,23 +121,23 @@ inline bool draws(const eg::graphics::VuMesh &mesh)
 // has the same list at its top and the qword numbers in its lq and ilw instructions.
 struct Constants
 {
-    eg::Mat4 objectToClip;      // 0..3  object space to clip space: inside is -w <= x, y, z <= w
-    float gsScale[4];           // 4     clip space to GS primitive space: x y z scaled by this,
-    float gsOffset[4];          // 5     plus w times this; Z a sixteenth of the GS's
-    eg::graphics::Qword gifTag; // 6     the microprogram puts NLOOP and EOP into the first word
-    uint32_t outputOffset;      // 7     x: from the start of a buffer to the GS packet in it
-    uint32_t endOfPacket;       //       y: 0x8000, EOP as the microprogram ORs it into NLOOP
-    uint32_t fanAddress;        //       z: the fan buffer the next fan goes to; the microprogram
-                                //          changes it after every fan
-    uint32_t fanAddresses;      //       w: the two fan buffers' addresses added together
-    eg::graphics::Qword fanTag; // 8     as gifTag, for a fan
+    eg::Mat4 objectToClip; // 0..3  object space to clip space: inside is -w <= x, y, z <= w
+    float gsScale[4];      // 4     clip space to GS primitive space: x y z scaled by this,
+    float gsOffset[4];     // 5     plus w times this; Z a sixteenth of the GS's
+    eg::Qword gifTag;      // 6     the microprogram puts NLOOP and EOP into the first word
+    uint32_t outputOffset; // 7     x: from the start of a buffer to the GS packet in it
+    uint32_t endOfPacket;  //       y: 0x8000, EOP as the microprogram ORs it into NLOOP
+    uint32_t fanAddress;   //       z: the fan buffer the next fan goes to; the microprogram
+                           //          changes it after every fan
+    uint32_t fanAddresses; //       w: the two fan buffers' addresses added together
+    eg::Qword fanTag;      // 8     as gifTag, for a fan
 };
 static_assert(
     sizeof(Constants) == CONSTANT_QWORDS * 16 && alignof(Constants) == 16,
     "the constants are nine qwords");
 
 // The GIFtag of every packet: a Gouraud-shaded triangle strip, RGBAQ and XYZ2 for each vertex.
-constexpr eg::graphics::Qword gifTag(uint32_t vertices)
+constexpr eg::Qword gifTag(uint32_t vertices)
 {
     using namespace eg;
     using namespace eg::graphics;
@@ -147,7 +147,7 @@ constexpr eg::graphics::Qword gifTag(uint32_t vertices)
 }
 
 // The GIFtag of a cut triangle: a triangle fan about its first vertex.
-constexpr eg::graphics::Qword fanTag(uint32_t vertices)
+constexpr eg::Qword fanTag(uint32_t vertices)
 {
     using namespace eg;
     using namespace eg::graphics;
