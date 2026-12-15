@@ -5,11 +5,11 @@
 // Every layout was checked against the Sony manuals (docs/notes/*.md cites the pages) and
 // against ps2sdk's own macros; tests/test_encoders.cpp compares the two. Nothing here touches
 // hardware except the small accessors at the end, so the encoders can be compiled on the host.
-// Quadwords, the memory windows and the register accessors are eg/core/hw.h's.
+// Quadwords, the memory windows and the register accessors are core/hw.h's.
 
 #pragma once
 
-#include "eg/core/hw.h"
+#include "core/hw.h"
 
 #include <cstdint>
 

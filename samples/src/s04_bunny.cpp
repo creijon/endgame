@@ -4,7 +4,7 @@
 // s04_bunny: the Stanford bunny, lit by one directional light, with the camera in orbit round it.
 //
 // The mesh is tools/godot/assets/models/stanford-bunny.obj, which the Godot project exports into a
-// .vum file (endgame/graphics/include/eg/graphics/mesh.h): triangle strips cut into packets of up to 128 vertices,
+// .vum file (endgame/graphics/include/graphics/mesh.h): triangle strips cut into packets of up to 128 vertices,
 // laid out as VU1 wants them, inside a DMA chain that unpacks each packet and runs the microprogram
 // on it. s04_assets.S embeds the file in the ELF, and nothing in it is touched at run time. A frame
 // is twenty qwords from the EE: the twelve of the constants below, the VIF codes round them and
@@ -24,12 +24,12 @@
 //     R1, L1                                    nearer, further
 //     START                                     hand the camera back
 
-#include "eg/app/app.h"
-#include "eg/core/math.h"
-#include "eg/dynamics/camera_controller.h"
-#include "eg/graphics/camera.h"
-#include "eg/graphics/mesh.h"
-#include "eg/input/controller.h"
+#include "app/app.h"
+#include "core/math.h"
+#include "dynamics/camera_controller.h"
+#include "graphics/camera.h"
+#include "graphics/mesh.h"
+#include "input/controller.h"
 #include "s04_bunny_vu1.h"
 
 #include <cmath>

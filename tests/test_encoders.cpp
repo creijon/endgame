@@ -11,17 +11,17 @@
 
 #include "bunny_model.h"
 #include "clipping_model.h"
-#include "eg/core/math.h"
-#include "eg/core/transform.h"
-#include "eg/dynamics/camera_controller.h"
-#include "eg/graphics/camera.h"
-#include "eg/graphics/frame_state.h"
-#include "eg/graphics/hw.h"
-#include "eg/graphics/mesh.h"
-#include "eg/graphics/packet.h"
-#include "eg/graphics/texture.h"
-#include "eg/input/controller.h"
-#include "eg/scene/node.h"
+#include "core/math.h"
+#include "core/transform.h"
+#include "dynamics/camera_controller.h"
+#include "graphics/camera.h"
+#include "graphics/frame_state.h"
+#include "graphics/hw.h"
+#include "graphics/mesh.h"
+#include "graphics/packet.h"
+#include "graphics/texture.h"
+#include "input/controller.h"
+#include "scene/node.h"
 #include "ps2sdk_reference.h"
 #include "s02_clipping_vu1.h"
 #include "s04_bunny_vu1.h"
@@ -250,7 +250,7 @@ void testVuMeshHeader()
     CHECK_EQ(mesh.chainQwords(), 7);
     CHECK(mesh.chain() == reinterpret_cast<const Qword *>(file + 80));
 
-    // The words of the chain, as endgame/graphics/include/eg/graphics/mesh.h gives them.
+    // The words of the chain, as endgame/graphics/include/graphics/mesh.h gives them.
     uint32_t words[7 * 4];
     std::memcpy(words, file + 80, sizeof words);
     CHECK_EQ(words[0], 0x60000006); // ret, 6 qwords

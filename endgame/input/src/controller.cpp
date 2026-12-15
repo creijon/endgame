@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "eg/input/controller.h"
+#include "input/controller.h"
 
-#include "eg/core/debug.h"
+#include "core/debug.h"
 
 #include <libpad.h>
 #include <loadfile.h>

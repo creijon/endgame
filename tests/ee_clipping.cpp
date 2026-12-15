@@ -22,13 +22,13 @@
 
 #include "clipping_model.h"
 #include "ee_mesh.h"
-#include "eg/app/app.h"
-#include "eg/core/math.h"
-#include "eg/dynamics/camera_controller.h"
-#include "eg/graphics/camera.h"
-#include "eg/graphics/dma.h"
-#include "eg/graphics/mesh.h"
-#include "eg/graphics/packet_buffer.h"
+#include "app/app.h"
+#include "core/math.h"
+#include "dynamics/camera_controller.h"
+#include "graphics/camera.h"
+#include "graphics/dma.h"
+#include "graphics/mesh.h"
+#include "graphics/packet_buffer.h"
 #include "s02_clipping_vu1.h"
 
 #include <kernel.h>

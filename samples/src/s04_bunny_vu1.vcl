@@ -1,7 +1,7 @@
 ; Copyright (c) 2026 Jon Creighton
 ; SPDX-License-Identifier: AFL-3.0
 ;
-; s04_bunny_vu1: draws a .vum mesh (endgame/graphics/include/eg/graphics/mesh.h) that has positions and normals,
+; s04_bunny_vu1: draws a .vum mesh (endgame/graphics/include/graphics/mesh.h) that has positions and normals,
 ; one packet each time the mesh's chain continues it: transforms the vertices, lights them with one
 ; directional light, and XGKICKs the packet as a triangle strip.
 ;

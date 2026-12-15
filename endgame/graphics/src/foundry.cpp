@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "eg/graphics/foundry.h"
+#include "graphics/foundry.h"
 
-#include "eg/core/debug.h"
-#include "eg/graphics/dma.h"
-#include "eg/graphics/packet_buffer.h"
+#include "core/debug.h"
+#include "graphics/dma.h"
+#include "graphics/packet_buffer.h"
 
 #include <kernel.h>
 

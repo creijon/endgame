@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "eg/dynamics/camera_controller.h"
+#include "dynamics/camera_controller.h"
 
 namespace eg::dynamics {
 

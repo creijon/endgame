@@ -78,7 +78,7 @@ $(BUILD)/ps2sdk_reference.o: ps2sdk_reference.cpp ps2sdk_reference.h
 
 ee: $(BUILD)/ee_math.elf $(BUILD)/ee_json.elf $(BUILD)/ee_bunny.elf $(BUILD)/ee_clipping.elf
 
-$(BUILD)/ee_math.elf: ee_math.cpp ../endgame/core/include/eg/core/math.h
+$(BUILD)/ee_math.elf: ee_math.cpp ../endgame/core/include/core/math.h
 	@mkdir -p $(dir $@)
 	$(EE_CXX) $(EE_CXXFLAGS) $(EE_LDFLAGS) -o $@ $<
 

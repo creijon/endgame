@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "eg/graphics/renderer.h"
+#include "graphics/renderer.h"
 
 namespace eg::graphics {
 

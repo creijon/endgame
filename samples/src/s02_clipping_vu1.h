@@ -10,12 +10,12 @@
 
 #pragma once
 
-#include "eg/core/debug.h"
-#include "eg/core/math.h"
-#include "eg/graphics/frame_state.h"
-#include "eg/graphics/hw.h"
-#include "eg/graphics/mesh.h"
-#include "eg/graphics/presenter.h"
+#include "core/debug.h"
+#include "core/math.h"
+#include "graphics/frame_state.h"
+#include "graphics/hw.h"
+#include "graphics/mesh.h"
+#include "graphics/presenter.h"
 
 #include <cstdint>
 

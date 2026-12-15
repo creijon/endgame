@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "eg/graphics/hw.h"
+#include "graphics/hw.h"
 
 #include <cstdint>
 

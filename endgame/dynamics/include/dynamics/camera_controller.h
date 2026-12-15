@@ -4,13 +4,13 @@
 // Camera controllers: each moves a point of view round the world in its own way, from the pad or
 // from whatever sets its members, and says where it has got to as a Transform, looking along its own -z
 // with its own +y on top. They know nothing of rendering: a graphics::Camera is given the transform
-// (eg/graphics/camera.h).
+// (graphics/camera.h).
 
 #pragma once
 
-#include "eg/core/math.h"
-#include "eg/core/transform.h"
-#include "eg/input/controller.h"
+#include "core/math.h"
+#include "core/transform.h"
+#include "input/controller.h"
 
 #include <cmath>
 

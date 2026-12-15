@@ -7,10 +7,10 @@
 
 #pragma once
 
-#include "eg/core/debug.h"
-#include "eg/graphics/dma.h"
-#include "eg/graphics/hw.h"
-#include "eg/graphics/mesh.h"
+#include "core/debug.h"
+#include "graphics/dma.h"
+#include "graphics/hw.h"
+#include "graphics/mesh.h"
 
 #include <cstdint>
 #include <cstdio>

@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include "eg/core/math.h"
+#include "core/math.h"
 
 namespace eg {
 

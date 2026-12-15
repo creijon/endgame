@@ -16,7 +16,7 @@ namespace Endgame;
 /// The mesh is any Godot Mesh: an OBJ, which Godot imports as one, with the options of its
 /// Import dock applied; a mesh saved out of an imported scene; or one of Godot's own. All its
 /// surfaces are exported as one. The triangles are exported as triangle strips in groups of four
-/// vertices, the layout endgame/graphics/include/eg/graphics/mesh.h describes.
+/// vertices, the layout endgame/graphics/include/graphics/mesh.h describes.
 /// </summary>
 [Tool, GlobalClass]
 public partial class VuMeshExport : Resource

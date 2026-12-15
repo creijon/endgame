@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include "eg/core/debug.h"
-#include "eg/graphics/hw.h"
+#include "core/debug.h"
+#include "graphics/hw.h"
 
 #include <cstdint>
 #include <cstring>

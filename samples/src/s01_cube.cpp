@@ -17,8 +17,8 @@
 // vertices per loop and keeps their four perspective divides in flight. The EE pass reads the same
 // table one lane at a time.
 
-#include "eg/app/app.h"
-#include "eg/core/math.h"
+#include "app/app.h"
+#include "core/math.h"
 
 #include <cmath>
 #include <cstdio>

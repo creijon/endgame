@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "eg/graphics/conductor.h"
+#include "graphics/conductor.h"
 
-#include "eg/core/debug.h"
+#include "core/debug.h"
 
 #include <cstdio>
 #include <utility>

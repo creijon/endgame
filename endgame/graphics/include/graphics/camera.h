@@ -3,12 +3,12 @@
 
 // The render camera: an eye in the world and a lens, and the two matrices that follow. It does not
 // move by itself and knows nothing of controllers: whatever moves it gives it a transform, usually one
-// of dynamics' camera controllers (eg/dynamics/camera_controller.h).
+// of dynamics' camera controllers (dynamics/camera_controller.h).
 
 #pragma once
 
-#include "eg/core/math.h"
-#include "eg/core/transform.h"
+#include "core/math.h"
+#include "core/transform.h"
 
 namespace eg::graphics {
 

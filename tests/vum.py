@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Jon Creighton
 # SPDX-License-Identifier: AFL-3.0
 
-"""Reads a .vum mesh (endgame/graphics/include/eg/graphics/mesh.h) back on the host by doing what the PS2 does
+"""Reads a .vum mesh (endgame/graphics/include/graphics/mesh.h) back on the host by doing what the PS2 does
 with one. The DMA chain is walked tag by tag as the DMAC walks a source chain; the VIFcodes go
 through as much of VIF1 as a mesh uses (STCYCL, ITOP, UNPACK V4-32, MSCNT, and the double buffer's
 TOPS and TOP); and each time the microprogram would be started, the vertices it would find at TOP

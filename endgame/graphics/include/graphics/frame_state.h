@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include "eg/graphics/dma.h"
-#include "eg/graphics/packet_buffer.h"
+#include "graphics/dma.h"
+#include "graphics/packet_buffer.h"
 
 #include <cstdint>
 

@@ -1,7 +1,7 @@
 ; Copyright (c) 2026 Jon Creighton
 ; SPDX-License-Identifier: AFL-3.0
 ;
-; s02_clipping_vu1: draws a .vum mesh (endgame/graphics/include/eg/graphics/mesh.h) that has positions and
+; s02_clipping_vu1: draws a .vum mesh (endgame/graphics/include/graphics/mesh.h) that has positions and
 ; colours, one packet each time the mesh's chain continues it, and leaves out the triangles that
 ; the GS could not draw properly: it transforms the vertices to clip space, judges each against
 ; the clip volume with CLIP, and sets ADC on a vertex whose triangle is to be left out.

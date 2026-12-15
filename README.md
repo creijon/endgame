@@ -71,7 +71,7 @@ From my experience, this codebase will very quickly grow to be quite large.  So 
 | egScene    | `eg::scene`    | the scene graph structure.  To avoid creating dependencies, the actual components will live in the relevant libraries.  But they don't need to know about the rest of the scene graph so the interface definition of `eg::component` might live in egCore. | egCore egIO       |
 | egApp      | `eg::app`      | application startup and management.  This will be a thin library but will have dependencies to all others | all               |
 
-The include paths will follow the pattern: `core/include/eg/core/math.h`  `graphics/include/eg/graphics/renderer.h`
+The include paths will follow the pattern: `core/include/core/math.h`  `graphics/include/graphics/renderer.h`
 
 ## Building
 
@@ -169,7 +169,7 @@ The export writes one `.vum` file per resource: a header, then a DMA chain for V
 
 The mesh is exported as triangle strips, with the vertices laid out in groups of four and swizzled positions, normals and ST attributes that the VU1 loops work on. 
 
-`endgame/graphics/include/eg/graphics/mesh.h` describes the file in full and reads its header.
+`endgame/graphics/include/graphics/mesh.h` describes the file in full and reads its header.
 
 #### Exporting Assets
 
@@ -191,7 +191,7 @@ tools/png2gs.py dump ../build/endgame/assets/uvmapping.gst
 tools/png2gs.py decode ../build/endgame/assets/uvmapping.gst -o check.png
 ```
 
-On the PS2 side `endgame/graphics/include/eg/graphics/texture.h` reads the header, and `samples/src/s03_assets.S` shows how a sample embeds a file.
+On the PS2 side `endgame/graphics/include/graphics/texture.h` reads the header, and `samples/src/s03_assets.S` shows how a sample embeds a file.
 
 For meshes, `tests/vum.py` is the reader the tests use: it walks a `.vum` file's DMA chain and VIFcodes as the PS2 would. Run on a file, it prints the header and where the strip vertices go:
 

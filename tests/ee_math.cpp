@@ -6,7 +6,7 @@
 // console: the last line is "ee_math: N checks, M failures". It also prints COP0 Count ticks per
 // product and per transform for both paths.
 
-#include "eg/core/math.h"
+#include "core/math.h"
 
 #include <kernel.h>
 

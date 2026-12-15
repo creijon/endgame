@@ -17,11 +17,11 @@
 
 #include "bunny_model.h"
 #include "ee_mesh.h"
-#include "eg/app/app.h"
-#include "eg/core/math.h"
-#include "eg/graphics/dma.h"
-#include "eg/graphics/mesh.h"
-#include "eg/graphics/packet_buffer.h"
+#include "app/app.h"
+#include "core/math.h"
+#include "graphics/dma.h"
+#include "graphics/mesh.h"
+#include "graphics/packet_buffer.h"
 #include "s04_bunny_vu1.h"
 
 #include <kernel.h>

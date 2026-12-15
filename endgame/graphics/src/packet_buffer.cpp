@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-#include "eg/graphics/packet_buffer.h"
+#include "graphics/packet_buffer.h"
 
 #include <kernel.h>
 #include <malloc.h>

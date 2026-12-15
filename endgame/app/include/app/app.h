@@ -3,10 +3,10 @@
 
 #pragma once
 
-#include "eg/graphics/conductor.h"
-#include "eg/graphics/foundry.h"
-#include "eg/graphics/presenter.h"
-#include "eg/graphics/renderer.h"
+#include "graphics/conductor.h"
+#include "graphics/foundry.h"
+#include "graphics/presenter.h"
+#include "graphics/renderer.h"
 
 #include <cstdint>
 #include <memory>

@@ -3,9 +3,9 @@
 
 #pragma once
 
-#include "eg/core/debug.h"
-#include "eg/graphics/foundry.h"
-#include "eg/graphics/hw.h"
+#include "core/debug.h"
+#include "graphics/foundry.h"
+#include "graphics/hw.h"
 
 #include <cstddef>
 #include <cstdint>

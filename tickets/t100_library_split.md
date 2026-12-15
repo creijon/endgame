@@ -22,7 +22,7 @@ From my experience on games, this codebase will very quickly grow to be quite la
 
 
 
-The include paths will follow the pattern: `core/include/eg/core/math.h`  `graphics/include/eg/graphics/renderer.h`
+The include paths will follow the pattern: `core/include/core/math.h`  `graphics/include/graphics/renderer.h`
 
 `graphics::conductor` might move to egApp.
 
@@ -38,7 +38,7 @@ Split done and running on PCSX2 (2026-12-15), awaiting review. Four libraries ar
 
 **Done (2026-12-15), uncommitted until reviewed**
 
-- **Layout**: `endgame/<folder>/include/eg/<folder>/x.h` and `endgame/<folder>/src/x.cpp`; folders `core`, `io`, `input`, `graphics`, `audio`, `anim`, `dynamics`, `scene`, `app`.
+- **Layout**: `endgame/<folder>/include/<folder>/x.h` and `endgame/<folder>/src/x.cpp`; folders `core`, `io`, `input`, `graphics`, `audio`, `anim`, `dynamics`, `scene`, `app`.
 - **Where the code went**:
   - `core`: `debug`, `math`, `hw`, `transform`.
   - `graphics`: `hw`, `dma`, `packet`, `packet_buffer`, `frame_state`, `foundry`, `presenter`, `renderer`, `conductor`, `mesh`, `texture`, `camera`.

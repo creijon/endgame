@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include "eg/graphics/foundry.h"
-#include "eg/graphics/packet_buffer.h"
+#include "graphics/foundry.h"
+#include "graphics/packet_buffer.h"
 
 #include <cstdint>
 

@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "eg/graphics/packet.h"
+#include "graphics/packet.h"
 
 #include <cstdint>
 

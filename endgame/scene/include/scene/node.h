@@ -7,8 +7,8 @@
 
 #pragma once
 
-#include "eg/core/math.h"
-#include "eg/core/transform.h"
+#include "core/math.h"
+#include "core/transform.h"
 
 #include <cstdint>
 

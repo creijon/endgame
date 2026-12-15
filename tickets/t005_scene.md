@@ -28,7 +28,7 @@ Very simple structure with:
 - Bitmask for dispatch list (16 bits), then hidden, deleted, frozen, etc (16 bits).  (4 bytes)
 - Content word: the node's type in the top 2 bits, then 30 bits that depend on the type.  (4 bytes)
 
-So this is a neat 64 bytes, which matches the cache line.  It is `eg::scene::Node` in `endgame/scene/include/eg/scene/node.h`.
+So this is a neat 64 bytes, which matches the cache line.  It is `eg::scene::Node` in `endgame/scene/include/scene/node.h`.
 
 A node is one type only:
 
