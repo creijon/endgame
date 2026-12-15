@@ -21,6 +21,7 @@
 #include "eg/graphics/packet.h"
 #include "eg/graphics/texture.h"
 #include "eg/input/controller.h"
+#include "eg/scene/node.h"
 #include "ps2sdk_reference.h"
 #include "s02_clipping_vu1.h"
 #include "s04_bunny_vu1.h"
@@ -1384,6 +1385,68 @@ void testTransform()
     CHECK(close(Vec3{mm.x, mm.y, mm.z}, both.point(p)));
 }
 
+void testSceneNode()
+{
+    using scene::Node;
+
+    // One cache line, with the transform and the bounds as whole qwords.
+    CHECK_EQ(sizeof(Node), 64u);
+    CHECK_EQ(alignof(Node), 64u);
+    CHECK_EQ(offsetof(Node, transform), 0u);
+    CHECK_EQ(offsetof(Node, boundCenter), 32u);
+    CHECK_EQ(offsetof(Node, boundRadius), 44u);
+    CHECK_EQ(offsetof(Node, firstChild), 48u);
+    CHECK_EQ(offsetof(Node, nextSibling), 52u);
+    CHECK_EQ(offsetof(Node, dispatchMask), 56u);
+    CHECK_EQ(offsetof(Node, flags), 58u);
+    CHECK_EQ(offsetof(Node, content), 60u);
+
+    // As it starts: empty, alone, and the content word zero, so cleared memory is empty nodes.
+    Node node;
+    CHECK(node.type() == Node::Type::empty);
+    CHECK_EQ(node.content, 0u);
+    CHECK(node.child() == nullptr && node.sibling() == nullptr);
+    CHECK(node.transform.scale == 1.0f);
+
+    // A drawable: type 1 on top, then the mesh, then the Drawable, so words sort by mesh.
+    node.setDrawable(0x1234, 0xABCD);
+    CHECK(node.type() == Node::Type::drawable);
+    CHECK_EQ(node.content, 0x5234ABCDu);
+    CHECK_EQ(node.mesh(), 0x1234u);
+    CHECK_EQ(node.drawable(), 0xABCDu);
+    node.setDrawable(Node::MESH_MASK, Node::DRAWABLE_MASK);
+    CHECK(node.type() == Node::Type::drawable);
+    CHECK_EQ(node.mesh(), 0x3FFFu);
+    CHECK_EQ(node.drawable(), 0xFFFFu);
+    Node other;
+    other.setDrawable(5, 0xFFFF);
+    node.setDrawable(6, 0);
+    CHECK(other.content < node.content);
+
+    // The other kinds keep thirty bits of index.
+    node.setInstance(0x3FFFFFFF);
+    CHECK(node.type() == Node::Type::instance);
+    CHECK_EQ(node.index(), 0x3FFFFFFFu);
+    node.setCustom(77);
+    CHECK(node.type() == Node::Type::custom);
+    CHECK_EQ(node.index(), 77u);
+    CHECK_EQ(node.content, 0xC000004Du);
+    node.setEmpty();
+    CHECK(node.type() == Node::Type::empty);
+
+    // Flags, and links that are relative to the node itself.
+    node.flags = Node::hidden | Node::frozen;
+    CHECK(node.is(Node::hidden) && node.is(Node::frozen) && !node.is(Node::deleted));
+    Node nodes[4];
+    nodes[0].firstChild = 1;
+    nodes[1].nextSibling = 2;
+    nodes[3].nextSibling = -2;
+    CHECK(nodes[0].child() == &nodes[1]);
+    CHECK(nodes[1].sibling() == &nodes[3]);
+    CHECK(nodes[3].sibling() == &nodes[1]);
+    CHECK(nodes[1].child() == nullptr);
+}
+
 void testControllerSticks()
 {
     // A stick's axis from the pad's byte: the middle, the ends, and the dead zone round the middle,
@@ -1453,6 +1516,7 @@ int main()
     testClippingGuardBand();
     testCamera();
     testTransform();
+    testSceneNode();
     testControllerSticks();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

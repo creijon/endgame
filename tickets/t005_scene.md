@@ -22,13 +22,26 @@ Each scene has three root nodes:
 
 Very simple structure with:
 
-- Relative index to first child and first sibling, which make moving things around cheap.  (8 bytes)
-- Bitmask for dispatch list (16 bits), hidden, deleted, frozen, etc (4 bytes)
-- Index of the first Component, or 0xFFFFFFFF if there isn't any (4 bytes)
 - Transform - position, uniform scale, orientation.  (3 + 1 + 4 floats = 32 bytes)
 - Bounds - sphere centre and radius.  (4 floats = 16 bytes)
+- Relative index to first child and next sibling, 0 for none, which make moving things around cheap.  (8 bytes)
+- Bitmask for dispatch list (16 bits), then hidden, deleted, frozen, etc (16 bits).  (4 bytes)
+- Content word: the node's type in the top 2 bits, then 30 bits that depend on the type.  (4 bytes)
 
-So this is a neat 64 bytes, which matches the cache line.
+So this is a neat 64 bytes, which matches the cache line.  It is `eg::scene::Node` in `endgame/scene/include/eg/scene/node.h`.
+
+A node is one type only:
+
+| Type | Value | The 30 bits |
+| --- | --- | --- |
+| empty | 0 | all zero, so cleared memory is empty nodes |
+| drawable | 1 | mesh ID (14 bits) above the Drawable index (16 bits) |
+| instance | 2 | index of the prototype node |
+| custom | 3 | index of the first component in the component lookup |
+
+- Most nodes will be drawable and the cull is the critical path, so a drawable is packed into the node: the cull copies the content word into the dispatch list and looks nothing up.
+- The word sorts by mesh as it stands.
+- A node that draws and needs more (skeleton, collision bounds) is custom and draws through a component.  Any special case gets its own packing later.
 
 Transform and Bounds are in world space for static nodes, local for dynamic and prefabs.
 
@@ -38,7 +51,7 @@ The selection of components for a node is immutable after loading.  This isn't a
 
 **Components:**
 
-The component lookups are laid out in one big array, with each Node having an index into the first one.  The others follow after in the list. The component ID has
+Only custom nodes have components.  The component lookups are laid out in one big array, with each custom Node having an index into the first one.  The others follow after in the list. The component ID has
 
 - 8 bits for Component type
 - 1 bit for "last component in Node"
@@ -48,9 +61,9 @@ The component lookups are laid out in one big array, with each Node having an in
 
 The first set of components will be:
 
-- Instance - references another node.  This allows complex models to be built up and then instanced around the scene.  The node's bounding sphere fully encloses the prefab.
+- Instance - a node type, not a component: references another node.  This allows complex models to be built up and then instanced around the scene.  The node's bounding sphere fully encloses the prefab.
 
-- Drawable - a Mesh, a StateBlock and an optional DynamicState
+- Drawable - indexed straight from a drawable node, or from a custom node's component list: a Mesh, a StateBlock and an optional DynamicState
   - Mesh - a direct index into the mesh table.
   - StateBlock - material or other state for the VU1 to use in rendering: a pre-processed DMA packet.
   - DynamicState - a table of values that can be modified by EE, then copied into the frame packet per draw.
@@ -70,8 +83,8 @@ This will get us started, then to follow:
 
 **Culling:**
 
-1. Traverse the static scene tree.  This can be a linear pass over the nodes, since all transforms are in world space.  Add visible nodes to their dispatch lists.
-2. Traverse the dynamic scene tree, resolving world-space transforms and bounding spheres as you descend.  Add visible nodes to their dispatch lists.
+1. Traverse the static scene tree.  This can be a linear pass over the nodes, since all transforms are in world space.  Add visible nodes to their dispatch lists along with their world-space transforms.
+2. Traverse the dynamic scene tree, resolving world-space transforms and bounding spheres as you descend.  Add visible nodes to their dispatch lists along with their world-space transforms.
 3. Sort the dispatch lists by mesh, or bucket them during insert.
 4. Render the instances of each mesh in turn by iterating through the sorted dispatch list.
 
@@ -88,7 +101,7 @@ Make the mesh table entry a handle, not a file: chain pointer, attributes, packe
 
 **Serialisation:**
 
-Initially the scene will be stored in raw JSON, this gives a lot of flexibility for editing.  Later on we might compile it into a binary representation, but I don't think it will be big enough to warrant it.
+Initially the scene will be stored in raw JSON, this gives a lot of flexibility for editing.  Later on we might compile it into a binary representation, but I don't think it will be a big enough gain to warrant it.
 
 
 
@@ -116,7 +129,6 @@ Initially the scene will be stored in raw JSON, this gives a lot of flexibility 
 ### Schema
 
 
-
 ### Status
 
 ### Related
@@ -129,3 +141,8 @@ Initially the scene will be stored in raw JSON, this gives a lot of flexibility 
   - Good fits: quaternion product, rotating a vector (`OPMULA`/`OPMSUB`). Poor fits: quaternion to matrix, `axisAngle` (sin and cos), `normalize`.
   - The static tree is baked at load, so only the dynamic tree pays for this each frame.
   - Timing has to be measured on hardware; PCSX2 as configured does not model it.
+- **Dispatch records** (2026-12-15, with the tagged content word now in Design):
+  - Dispatch: the word and an entry index in a small record that is sorted or bucketed; transforms stay where they were appended.
+- **`eg::scene::Node`** (2026-12-15): written by the user and me, as Design describes.
+  - `alignas(64)`, so node arrays need an aligned allocation.
+  - Checked on the host only: 33 checks in `tests/test_encoders.cpp`; the header also compiles for the EE.
