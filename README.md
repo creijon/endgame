@@ -67,7 +67,7 @@ From my experience, this codebase will very quickly grow to be quite large.  So 
 | egGraphics | `eg::graphics` | direct rendering code, management of VU1, GS, dma packets,   | egCore            |
 | egAudio    | `eg::audio`    | audio playback                                               | egCore            |
 | egAnim     | `eg::anim`     | animation                                                    | egCore egGraphics |
-| egDynamics | `eg::dynamics` | collision detection, physics                                 | egCore            |
+| egDynamics | `eg::dynamics` | collision detection, physics, camera controllers             | egCore egInput    |
 | egScene    | `eg::scene`    | the scene graph structure.  To avoid creating dependencies, the actual components will live in the relevant libraries.  But they don't need to know about the rest of the scene graph so the interface definition of `eg::component` might live in egCore. | egCore egIO       |
 | egApp      | `eg::app`      | application startup and management.  This will be a thin library but will have dependencies to all others | all               |
 

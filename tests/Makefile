@@ -49,8 +49,10 @@ endif
 # The egGraphics sources the host test links as they are, to check the chain a frame builds: hw.h's
 # register accessors do nothing off the EE, and the test has a PacketBuffer of its own.
 HOST_GRAPHICS_OBJS := $(BUILD)/host_frame_state.o $(BUILD)/host_dma.o
+# and the camera controllers, which are plain arithmetic
+HOST_DYNAMICS_OBJS := $(BUILD)/host_camera_controller.o
 
-$(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o $(HOST_GRAPHICS_OBJS)
+$(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o $(HOST_GRAPHICS_OBJS) $(HOST_DYNAMICS_OBJS)
 	$(CXX) -o $@ $^
 
 $(BUILD)/test_encoders.o: test_encoders.cpp ps2sdk_reference.h
@@ -63,6 +65,10 @@ $(BUILD)/test_json: test_json.cpp
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -o $@ $<
 
 $(BUILD)/host_%.o: ../endgame/graphics/src/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/host_%.o: ../endgame/dynamics/src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -104,6 +110,6 @@ $(BUILD)/ee_clipping.elf: $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) $(EG_LIB_FILES
 clean:
 	rm -rf $(BUILD)
 
--include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/test_json.d $(BUILD)/ee_json.d
+-include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_camera_controller.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/test_json.d $(BUILD)/ee_json.d
 
 .PHONY: all run test-godot ee clean

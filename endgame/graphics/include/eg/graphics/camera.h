@@ -1,64 +1,40 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-// Cameras: where the eye is and which way it looks, and the view matrix that follows. A camera
-// knows nothing of controllers; whoever owns one turns and moves it, from a pad (controller.h),
-// from the clock, or from both.
+// The render camera: an eye in the world and a lens, and the two matrices that follow. It does not
+// move by itself and knows nothing of controllers: whatever moves it gives it a transform, usually one
+// of dynamics' camera controllers (eg/dynamics/camera_controller.h).
 
 #pragma once
 
 #include "eg/core/math.h"
-
-#include <cmath>
+#include "eg/core/transform.h"
 
 namespace eg::graphics {
 
-// A camera that can stand anywhere and look anywhere but straight up or down: a position, and the
-// direction it looks in as two angles. The world is Godot's, y up and right-handed, and with both
-// angles at zero the camera looks along -z with +x to its right.
-struct FlyCamera
+struct Camera
 {
-    // How near to straight up or down it may look, in radians: lookAt() needs the view direction
-    // and the world's up to stay apart.
-    static constexpr float PITCH_LIMIT = 1.5f;
+    // Where the eye is and which way round: it looks along its own -z with its own +y on top, as a
+    // Godot camera does. The scale has no part in the picture.
+    Transform transform;
 
-    Vec3 position{};
-    float yaw = 0.0f;   // radians about the y axis; positive turns to the right
-    float pitch = 0.0f; // radians above the horizon; negative looks down
+    // The lens: the vertical field of view in radians, the picture's width over its height, and
+    // the distances of the near and far planes.
+    float fovY = 45.0f * 3.14159265f / 180.0f;
+    float aspect = 4.0f / 3.0f;
+    float nearPlane = 1.0f;
+    float farPlane = 100.0f;
 
-    // The unit vector it looks along.
-    Vec3 forward() const
+    // World space to eye space: the transform undone.
+    Mat4 view() const
     {
-        const float level = std::cos(pitch);
-        return {level * std::sin(yaw), std::sin(pitch), -level * std::cos(yaw)};
+        Transform eye = transform;
+        eye.scale = 1.0f;
+        return eye.inverse().matrix();
     }
 
-    // The unit vector to its right, which is always level.
-    Vec3 right() const { return {std::cos(yaw), 0.0f, std::sin(yaw)}; }
-
-    // Turns it by these angles, in radians: to the right, and upwards.
-    void turn(
-        float right,
-        float up)
-    {
-        // The yaw is kept within one turn of zero so that it stays precise over a long run.
-        constexpr float TURN = 6.28318531f;
-        yaw = std::fmod(yaw + right, TURN);
-        pitch += up;
-        pitch = pitch > PITCH_LIMIT ? PITCH_LIMIT : pitch < -PITCH_LIMIT ? -PITCH_LIMIT : pitch;
-    }
-
-    // Moves it by these distances: along the way it looks, to its right, and straight up.
-    void move(
-        float ahead,
-        float sideways,
-        float up)
-    {
-        position = position + forward() * ahead + right() * sideways + Vec3{0.0f, up, 0.0f};
-    }
-
-    // World space to eye space.
-    Mat4 view() const { return lookAt(position, position + forward(), Vec3{0.0f, 1.0f, 0.0f}); }
+    // Eye space to clip space.
+    Mat4 projection() const { return perspective(fovY, aspect, nearPlane, farPlane); }
 };
 
 } // namespace eg::graphics

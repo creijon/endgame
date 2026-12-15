@@ -18,12 +18,18 @@
 // and the diffuse shading does not. s04_bunny_vu1.h holds what this file and the microprogram
 // share.
 //
-// The camera circles by itself. Controller input comes with s02, and the orbit's two angles and
-// its distance are what a controller would then drive.
+// The camera is an OrbitCameraController. Until a button or a stick is touched it circles by
+// itself, which is what an emulator run without anyone at the pad shows. On a DualShock:
+//     either stick, or the direction buttons    round the bunny, and over it
+//     R1, L1                                    nearer, further
+//     START                                     hand the camera back
 
 #include "eg/app/app.h"
 #include "eg/core/math.h"
+#include "eg/dynamics/camera_controller.h"
+#include "eg/graphics/camera.h"
 #include "eg/graphics/mesh.h"
+#include "eg/input/controller.h"
 #include "s04_bunny_vu1.h"
 
 #include <cmath>
@@ -36,6 +42,8 @@
 
 using namespace eg;
 using namespace eg::graphics;
+using namespace eg::input;
+using namespace eg::dynamics;
 using namespace eg::app;
 
 extern "C" {
@@ -54,6 +62,9 @@ constexpr float ASPECT = 4.0f / 3.0f;
 constexpr float ORBIT_DISTANCE = 2.8f;
 constexpr float NEAR_DISTANCE = ORBIT_DISTANCE - 1.5f;
 constexpr float FAR_DISTANCE = ORBIT_DISTANCE + 1.5f;
+// How near and how far the pad may take the camera: the bunny's sphere stays between the planes.
+constexpr float ORBIT_NEAREST = NEAR_DISTANCE + 1.0f;
+constexpr float ORBIT_FURTHEST = FAR_DISTANCE - 1.0f;
 constexpr float ORBIT_RATE = 0.5f;       // radians a second round the vertical axis
 constexpr float ORBIT_ELEVATION = 0.30f; // radians above the horizon, on average
 constexpr float ORBIT_NOD = 0.25f;       // and this much up and down from that
@@ -67,30 +78,6 @@ constexpr Vec3 TO_LIGHT{0.35f, 0.80f, 0.50f}; // normalised where it is used
 constexpr float AMBIENT[3] = {48.0f, 38.0f, 32.0f};
 constexpr float DIFFUSE[3] = {143.0f, 113.0f, 90.0f};
 constexpr float SPECULAR[3] = {64.0f, 64.0f, 64.0f};
-
-// A camera on a sphere round a point, looking at the point.
-struct OrbitCamera
-{
-    Vec3 target{};
-    float distance = 1.0f;
-    float azimuth = 0.0f;   // radians round the y axis, from +z towards +x
-    float elevation = 0.0f; // radians above the horizon
-
-    // From the target to the eye.
-    Vec3 direction() const
-    {
-        const float level = std::cos(elevation);
-        return {level * std::sin(azimuth), std::sin(elevation), level * std::cos(azimuth)};
-    }
-
-    Vec3 eye() const
-    {
-        const Vec3 d = direction();
-        return {target.x + distance * d.x, target.y + distance * d.y, target.z + distance * d.z};
-    }
-
-    Mat4 view() const { return lookAt(eye(), target, Vec3{0, 1, 0}); }
-};
 
 class BunnyRenderer : public Renderer
 {
@@ -116,8 +103,13 @@ public:
 
         const float radius = m_mesh.header().sphere[3];
         m_viewport = gsViewport((float)m_extent.width, (float)m_extent.height, Z_MAX);
-        m_projection = perspective(FOV_Y, ASPECT, NEAR_DISTANCE * radius, FAR_DISTANCE * radius);
-        setCamera(OrbitCamera{sphereCentre(), ORBIT_DISTANCE * radius, 0.0f, ORBIT_ELEVATION});
+        m_camera.fovY = FOV_Y;
+        m_camera.aspect = ASPECT;
+        m_camera.nearPlane = NEAR_DISTANCE * radius;
+        m_camera.farPlane = FAR_DISTANCE * radius;
+        m_projection = m_camera.projection();
+        const Vec3 centre = sphereCentre();
+        setCamera(Transform{{centre.x, centre.y, centre.z + ORBIT_DISTANCE * radius}});
 
         std::printf(
             "bunny: %u triangles as %u strip vertices in %u packets of up to %u; a chain of %u qwords\n",
@@ -135,19 +127,22 @@ public:
     }
     float sphereRadius() const { return m_mesh.header().sphere[3]; }
 
-    // The frame's constants: the camera's matrix, and the light as the camera's place makes it look.
-    void setCamera(const OrbitCamera &camera)
+    // Where the camera is this frame, and the frame's constants that follow: the camera's matrix,
+    // and the light as the camera's place makes it look. The viewer's direction is one for the
+    // whole mesh: the way back along the camera's view.
+    void setCamera(const Transform &transform)
     {
+        m_camera.transform = transform;
         bunny_vu1::Lighting lighting{};
         lighting.toLight = normalize(TO_LIGHT);
-        lighting.toViewer = camera.direction();
+        lighting.toViewer = transform.direction(Vec3{0.0f, 0.0f, 1.0f});
         for (int i = 0; i < 3; ++i)
         {
             lighting.ambient[i] = AMBIENT[i];
             lighting.diffuse[i] = DIFFUSE[i];
             lighting.specular[i] = SPECULAR[i];
         }
-        m_constants = bunny_vu1::makeConstants(m_viewport * m_projection * camera.view(), lighting, m_mesh);
+        m_constants = bunny_vu1::makeConstants(m_viewport * m_projection * m_camera.view(), lighting, m_mesh);
     }
 
 protected:
@@ -161,7 +156,8 @@ protected:
 private:
     VuMesh m_mesh;
     Mat4 m_viewport;
-    Mat4 m_projection;
+    Camera m_camera;
+    Mat4 m_projection; // the camera's, which does not change
     bunny_vu1::Constants m_constants;
 };
 
@@ -185,14 +181,32 @@ protected:
     void update() override
     {
         BunnyRenderer &bunny = renderer<BunnyRenderer>();
-        const float t = (float)time();
-        OrbitCamera camera;
-        camera.target = bunny.sphereCentre();
-        camera.distance = ORBIT_DISTANCE * bunny.sphereRadius();
-        camera.azimuth = ORBIT_RATE * t;
-        camera.elevation = ORBIT_ELEVATION + ORBIT_NOD * std::sin(ORBIT_NOD_RATE * t);
-        bunny.setCamera(camera);
+        m_camera.target = bunny.sphereCentre();
+        m_camera.nearest = ORBIT_NEAREST * bunny.sphereRadius();
+        m_camera.furthest = ORBIT_FURTHEST * bunny.sphereRadius();
+
+        m_controller.poll();
+        if (m_controller.pressed(Controller::start))
+            m_circling = true;
+        else if (m_controller.active())
+            m_circling = false;
+
+        if (m_circling)
+        {
+            const float t = (float)time();
+            m_camera.distance = ORBIT_DISTANCE * bunny.sphereRadius();
+            m_camera.azimuth = ORBIT_RATE * t;
+            m_camera.elevation = ORBIT_ELEVATION + ORBIT_NOD * std::sin(ORBIT_NOD_RATE * t);
+        }
+        else
+            m_camera.update(m_controller, 1.0f / (float)m_foundry.refreshRate());
+        bunny.setCamera(m_camera.transform());
     }
+
+private:
+    Controller m_controller;
+    OrbitCameraController m_camera;
+    bool m_circling = true;
 };
 
 } // namespace

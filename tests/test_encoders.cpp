@@ -12,6 +12,8 @@
 #include "bunny_model.h"
 #include "clipping_model.h"
 #include "eg/core/math.h"
+#include "eg/core/transform.h"
+#include "eg/dynamics/camera_controller.h"
 #include "eg/graphics/camera.h"
 #include "eg/graphics/frame_state.h"
 #include "eg/graphics/hw.h"
@@ -66,6 +68,7 @@ void checkTrue(
 using namespace eg;
 using namespace eg::graphics;
 using namespace eg::input;
+using namespace eg::dynamics;
 
 void testGSEncoders()
 {
@@ -1230,7 +1233,7 @@ void testCamera()
         return std::fabs(a.x - b.x) < 1e-5f && std::fabs(a.y - b.y) < 1e-5f && std::fabs(a.z - b.z) < 1e-5f;
     };
     // As it starts: looking along -z, with +x to its right.
-    FlyCamera camera;
+    FreeCameraController camera;
     CHECK(close(camera.forward(), Vec3{0, 0, -1}));
     CHECK(close(camera.right(), Vec3{1, 0, 0}));
     // A quarter turn to the right looks along +x, and what was behind is on the right.
@@ -1242,20 +1245,26 @@ void testCamera()
     CHECK(close(camera.forward(), Vec3{std::cos(0.5f), std::sin(0.5f), 0}));
     CHECK(close(camera.right(), Vec3{0, 0, 1}));
     camera.turn(0.0f, 5.0f);
-    CHECK(camera.pitch == FlyCamera::PITCH_LIMIT);
+    CHECK(camera.pitch == FreeCameraController::PITCH_LIMIT);
     camera.turn(0.0f, -10.0f);
-    CHECK(camera.pitch == -FlyCamera::PITCH_LIMIT);
+    CHECK(camera.pitch == -FreeCameraController::PITCH_LIMIT);
 
     // Moving: ahead is the way it looks, sideways is level, up is the world's.
-    FlyCamera mover;
+    FreeCameraController mover;
     mover.position = {1, 2, 3};
     mover.turn(1.57079633f, 0.5f);
     mover.move(2.0f, 3.0f, 4.0f);
     CHECK(close(mover.position, Vec3{1 + 2 * std::cos(0.5f), 2 + 2 * std::sin(0.5f) + 4, 3 + 3}));
 
-    // The view matrix puts the eye at the origin, what it looks at on -z, its right on +x and what
-    // is above it on +y.
-    const Mat4 view = mover.view();
+    // The controller hands a transform to the render camera, whose view matrix puts the eye at the
+    // origin, what it looks at on -z, its right on +x and what is above it on +y.
+    CHECK(close(mover.transform().position, mover.position));
+    CHECK(close(mover.transform().direction(Vec3{0, 0, -1}), mover.forward()));
+    CHECK(close(mover.transform().direction(Vec3{1, 0, 0}), mover.right()));
+    CHECK(mover.transform().scale == 1.0f);
+    Camera lens;
+    lens.transform = mover.transform();
+    const Mat4 view = lens.view();
     const auto inEye = [&view](const Vec3 &p) {
         const Vec4 e = view * Vec4{p.x, p.y, p.z, 1.0f};
         return Vec3{e.x, e.y, e.z};
@@ -1264,6 +1273,115 @@ void testCamera()
     CHECK(close(inEye(mover.position + mover.forward() * 5.0f), Vec3{0, 0, -5}));
     CHECK(close(inEye(mover.position + mover.right() * 2.0f), Vec3{2, 0, 0}));
     CHECK(close(inEye(mover.position + cross(mover.right(), mover.forward())), Vec3{0, 1, 0}));
+
+    // The render camera's projection is perspective() of its lens.
+    lens.fovY = 0.9f;
+    lens.aspect = 1.5f;
+    lens.nearPlane = 2.0f;
+    lens.farPlane = 50.0f;
+    const Mat4 projection = lens.projection();
+    const Mat4 expected = perspective(0.9f, 1.5f, 2.0f, 50.0f);
+    CHECK(std::memcmp(&projection, &expected, sizeof(Mat4)) == 0);
+
+    // In orbit: the eye is the distance from the target, along +z to begin with, looking back.
+    OrbitCameraController orbit;
+    orbit.target = {1, 2, 3};
+    orbit.distance = 4.0f;
+    CHECK(close(orbit.eye(), Vec3{1, 2, 7}));
+    CHECK(close(orbit.transform().position, orbit.eye()));
+    CHECK(close(orbit.transform().direction(Vec3{0, 0, -1}), Vec3{0, 0, -1}));
+    // A quarter turn round puts it on +x; over the top raises it, and stops short of overhead.
+    orbit.orbit(1.57079633f, 0.0f, 1.0f);
+    CHECK(close(orbit.eye(), Vec3{5, 2, 3}));
+    orbit.orbit(0.0f, 0.5f, 1.0f);
+    CHECK(close(orbit.eye(), Vec3{1 + 4 * std::cos(0.5f), 2 + 4 * std::sin(0.5f), 3}));
+    orbit.orbit(0.0f, 5.0f, 1.0f);
+    CHECK(orbit.elevation == OrbitCameraController::ELEVATION_LIMIT);
+    orbit.orbit(0.0f, -10.0f, 1.0f);
+    CHECK(orbit.elevation == -OrbitCameraController::ELEVATION_LIMIT);
+    // The distance scales, within its limits; and the target comes out straight ahead of the eye.
+    orbit.nearest = 3.0f;
+    orbit.furthest = 6.0f;
+    orbit.orbit(0.0f, 0.0f, 1.25f);
+    CHECK(orbit.distance == 5.0f);
+    orbit.orbit(0.0f, 0.0f, 2.0f);
+    CHECK(orbit.distance == 6.0f);
+    orbit.orbit(0.0f, 0.0f, 0.1f);
+    CHECK(orbit.distance == 3.0f);
+    CHECK(close(orbit.transform().direction(Vec3{0, 0, 1}), orbit.direction()));
+    CHECK(close(orbit.transform().direction(Vec3{1, 0, 0}), normalize(cross(Vec3{0, 1, 0}, orbit.direction()))));
+    lens.transform = orbit.transform();
+    // and the view is the look-at matrix from the eye to the target
+    const Mat4 orbitView = lens.view();
+    const Mat4 looking = lookAt(orbit.eye(), orbit.target, Vec3{0, 1, 0});
+    bool same = true;
+    for (int c = 0; c < 4; ++c)
+        for (int row = 0; row < 4; ++row)
+            same = same && std::fabs(orbitView.m[c][row] - looking.m[c][row]) < 1e-5f;
+    CHECK(same);
+    const Vec4 ahead = lens.view() * Vec4{1, 2, 3, 1};
+    CHECK(close(Vec3{ahead.x, ahead.y, ahead.z}, Vec3{0, 0, -3}));
+}
+
+void testTransform()
+{
+    const auto close = [](const Vec3 &a, const Vec3 &b) {
+        return std::fabs(a.x - b.x) < 1e-5f && std::fabs(a.y - b.y) < 1e-5f && std::fabs(a.z - b.z) < 1e-5f;
+    };
+    constexpr float QUARTER = 1.57079633f;
+    const Vec3 X{1, 0, 0}, Y{0, 1, 0}, Z{0, 0, 1};
+
+    // Quaternions: right-handed quarter turns take x to y to z to x, the identity does nothing,
+    // the conjugate turns back, and a product is the right-hand rotation first.
+    CHECK(close(rotate(Quat::identity(), Vec3{1, 2, 3}), Vec3{1, 2, 3}));
+    const Quat aboutZ = Quat::axisAngle(Z, QUARTER);
+    const Quat aboutX = Quat::axisAngle(X, QUARTER);
+    const Quat aboutY = Quat::axisAngle(Y, QUARTER);
+    CHECK(close(rotate(aboutZ, X), Y));
+    CHECK(close(rotate(aboutX, Y), Z));
+    CHECK(close(rotate(aboutY, Z), X));
+    CHECK(close(rotate(conjugate(aboutZ), Y), X));
+    CHECK(close(rotate(aboutX * aboutZ, X), Z));
+    CHECK(close(rotate(aboutX * aboutZ, Vec3{1, 2, 3}), rotate(aboutX, rotate(aboutZ, Vec3{1, 2, 3}))));
+    const Quat long4 = normalize(Quat{aboutZ.x * 4, aboutZ.y * 4, aboutZ.z * 4, aboutZ.w * 4});
+    CHECK(close(rotate(long4, X), Y));
+    // and as a matrix it does the same to a point
+    const Quat tilted = normalize(aboutX * aboutZ * Quat::axisAngle(normalize(Vec3{1, 2, 3}), 0.7f));
+    const Vec4 byMatrix = rotation(tilted) * Vec4{4, 5, 6, 1};
+    CHECK(close(Vec3{byMatrix.x, byMatrix.y, byMatrix.z}, rotate(tilted, Vec3{4, 5, 6})));
+    CHECK(byMatrix.w == 1.0f);
+
+    // A transform is the scene node's: two qwords, the scale beside the position.
+    CHECK_EQ(sizeof(Transform), 32u);
+    CHECK_EQ(offsetof(Transform, scale), 12u);
+    CHECK_EQ(offsetof(Transform, orientation), 16u);
+    const Transform still;
+    CHECK(close(still.point(Vec3{1, 2, 3}), Vec3{1, 2, 3}));
+
+    // A point is scaled, then turned, then moved; a direction is only turned.
+    Transform parent;
+    parent.position = {10, 20, 30};
+    parent.scale = 2.0f;
+    parent.orientation = aboutZ;
+    CHECK(close(parent.point(Vec3{1, 0, 0}), Vec3{10, 22, 30}));
+    CHECK(close(parent.point(Vec3{0, 1, 3}), Vec3{8, 20, 36}));
+    CHECK(close(parent.direction(X), Y));
+
+    // The matrix, the inverse and the product agree with that.
+    Transform child;
+    child.position = {1, 2, 3};
+    child.scale = 0.5f;
+    child.orientation = tilted;
+    const Vec3 p{0.3f, -0.7f, 1.1f};
+    const Vec4 m = parent.matrix() * Vec4{p.x, p.y, p.z, 1.0f};
+    CHECK(close(Vec3{m.x, m.y, m.z}, parent.point(p)));
+    CHECK(close(child.inverse().point(child.point(p)), p));
+    CHECK(close((child * child.inverse()).point(p), p));
+    const Transform both = parent * child;
+    CHECK(close(both.point(p), parent.point(child.point(p))));
+    CHECK(std::fabs(both.scale - 1.0f) < 1e-6f);
+    const Vec4 mm = (parent.matrix() * child.matrix()) * Vec4{p.x, p.y, p.z, 1.0f};
+    CHECK(close(Vec3{mm.x, mm.y, mm.z}, both.point(p)));
 }
 
 void testControllerSticks()
@@ -1334,6 +1452,7 @@ int main()
     testClippingFan();
     testClippingGuardBand();
     testCamera();
+    testTransform();
     testControllerSticks();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

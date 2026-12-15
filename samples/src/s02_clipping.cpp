@@ -30,6 +30,7 @@
 
 #include "eg/app/app.h"
 #include "eg/core/math.h"
+#include "eg/dynamics/camera_controller.h"
 #include "eg/graphics/camera.h"
 #include "eg/graphics/mesh.h"
 #include "eg/input/controller.h"
@@ -46,6 +47,7 @@
 using namespace eg;
 using namespace eg::graphics;
 using namespace eg::input;
+using namespace eg::dynamics;
 using namespace eg::app;
 
 extern "C" {
@@ -65,11 +67,6 @@ constexpr float LONGEST_EDGE = 1.41421356f;
 constexpr float NEAR_DISTANCE = 1.25f;
 constexpr float FAR_DISTANCE = 160.0f;
 
-// The player's speeds.
-constexpr float MOVE_SPEED = 6.0f; // board squares a second
-constexpr float TURN_SPEED = 1.5f; // radians a second
-constexpr float FAST = 4.0f;       // with R2 held
-
 // The tour: round the middle of the board, rising and falling, looking in towards the middle and
 // nodding. At its lowest and steepest the near plane cuts into the board at the bottom of the
 // screen.
@@ -83,17 +80,18 @@ constexpr float TOUR_PITCH = -0.35f;      // radians above the horizon, on avera
 constexpr float TOUR_NOD = 0.30f;         // and this much up and down from that
 constexpr float TOUR_NOD_RATE = 0.53f;    // radians a second
 
-FlyCamera tour(float t)
+// Puts the camera's controller where the tour is at time t.
+void tour(
+    FreeCameraController &camera,
+    float t)
 {
     const float angle = TOUR_RATE * t;
     const float height = TOUR_LOW + (TOUR_HIGH - TOUR_LOW) * (0.5f + 0.5f * std::cos(TOUR_HEIGHT_RATE * t));
-    FlyCamera camera;
     camera.position = {TOUR_RADIUS * std::sin(angle), height, TOUR_RADIUS * std::cos(angle)};
     // It flies along the circle, which at this angle is the direction with yaw pi/2 - angle, and
     // the middle of the board is on its left.
     camera.yaw = 1.57079633f - angle - TOUR_INWARDS;
     camera.pitch = TOUR_PITCH + TOUR_NOD * std::sin(TOUR_NOD_RATE * t);
-    return camera;
 }
 
 class ClippingRenderer : public Renderer
@@ -118,9 +116,13 @@ public:
         // The frames' chains call the mesh where the loader put it, and the DMAC reads main memory.
         m_foundry.writeBackDataCache();
 
-        m_projection = perspective(FOV_Y, ASPECT, NEAR_DISTANCE, FAR_DISTANCE);
+        m_camera.fovY = FOV_Y;
+        m_camera.aspect = ASPECT;
+        m_camera.nearPlane = NEAR_DISTANCE;
+        m_camera.farPlane = FAR_DISTANCE;
+        m_projection = m_camera.projection();
         EG_ASSERT(clipping_vu1::guardBandHolds(LONGEST_EDGE, NEAR_DISTANCE, m_projection, m_extent));
-        setCamera(FlyCamera{});
+        setCamera(Transform{});
 
         std::printf(
             "clipping: %u triangles as %u strip vertices in %u packets of up to %u; a chain of %u qwords\n",
@@ -135,10 +137,12 @@ public:
                 LONGEST_EDGE, NEAR_DISTANCE, m_projection.m[1][1], (float)m_extent.height * 0.5f));
     }
 
-    // The frame's constants. The board has no matrix of its own: its space is the world's.
-    void setCamera(const FlyCamera &camera)
+    // Where the camera is this frame, and the frame's constants that follow. The board has no
+    // matrix of its own: its space is the world's.
+    void setCamera(const Transform &transform)
     {
-        m_constants = clipping_vu1::makeConstants(m_projection, camera.view(), m_extent, m_mesh);
+        m_camera.transform = transform;
+        m_constants = clipping_vu1::makeConstants(m_projection, m_camera.view(), m_extent, m_mesh);
     }
 
 protected:
@@ -151,7 +155,8 @@ protected:
 
 private:
     VuMesh m_mesh;
-    Mat4 m_projection;
+    Camera m_camera;
+    Mat4 m_projection; // the camera's, which does not change
     clipping_vu1::Constants m_constants;
 };
 
@@ -181,40 +186,15 @@ protected:
             m_touring = false;
 
         if (m_touring)
-            m_camera = tour((float)time());
+            tour(m_camera, (float)time());
         else
-            fly(1.0f / (float)m_foundry.refreshRate());
-        renderer<ClippingRenderer>().setCamera(m_camera);
+            m_camera.update(m_controller, 1.0f / (float)m_foundry.refreshRate());
+        renderer<ClippingRenderer>().setCamera(m_camera.transform());
     }
 
 private:
-    // One frame of the player's flying: the controller's state into the camera.
-    void fly(float seconds)
-    {
-        const Controller &pad = m_controller;
-        const auto pair = [&pad](Controller::Button positive, Controller::Button negative) {
-            return (pad.held(positive) ? 1.0f : 0.0f) - (pad.held(negative) ? 1.0f : 0.0f);
-        };
-        // The sticks, and for a pad without them the buttons, which read as a stick pushed home.
-        float ahead = pad.leftStick().y;
-        float sideways = pad.leftStick().x;
-        float turnRight = pad.rightStick().x;
-        float lookUp = pad.rightStick().y;
-        if (!pad.analog())
-        {
-            ahead = pair(Controller::up, Controller::down);
-            sideways = pair(Controller::right, Controller::left);
-            turnRight = pair(Controller::circle, Controller::square);
-            lookUp = pair(Controller::triangle, Controller::cross);
-        }
-        const float up = pair(Controller::r1, Controller::l1);
-        const float distance = MOVE_SPEED * (pad.held(Controller::r2) ? FAST : 1.0f) * seconds;
-        m_camera.turn(turnRight * TURN_SPEED * seconds, lookUp * TURN_SPEED * seconds);
-        m_camera.move(ahead * distance, sideways * distance, up * distance);
-    }
-
     Controller m_controller;
-    FlyCamera m_camera;
+    FreeCameraController m_camera;
     bool m_touring = true;
 };
 

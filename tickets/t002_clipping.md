@@ -78,7 +78,7 @@ Both stages run on PCSX2 (2026-12-14): guard band, rejection, controller, and th
 - **A square of 1 and a near plane at 1.25**, from the bound above. Eye height on the tour is 1.5 to 6.
 - **Packets of 96**: two buffers end at qword 786 of 1,024, which leaves the rest for the clipper.
 - **The board as a committed OBJ** (660 KB) with the script that writes it, so that it goes through the same export as any model.
-- **`OrbitCamera` stays in s04** for now; it belongs beside `FlyCamera`, with a controller driving it, which [t004] is waiting for.
+- **Cameras moved** (2026-12-15, [t100]): `FlyCamera` and `fly()` are now `dynamics::FreeCameraController` feeding a `graphics::Camera`; s04's `OrbitCamera` is `OrbitCameraController`.
 
 **The second stage: the clipper (2026-12-14), uncommitted until reviewed**
 

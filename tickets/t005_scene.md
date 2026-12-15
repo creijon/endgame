@@ -106,6 +106,15 @@ Initially the scene will be stored in raw JSON, this gives a lot of flexibility 
 - Handling textures
 - Detailed design of the dispatch lists
 
+### Plan
+
+1. get the JSON loader into egIO, define a basic schema for the scene.
+2. build up the classes in egScene as stubs, populate from a manually written JSON file
+3. write the Godot exporter, with necessary guards for ensuring all transforms have uniform scale etc.  Export a simple scene and load it up as nodes and components, without more functionality.
+4. the design of the mesh and materials.  This needs a lot more thought.  We've got the basics of efficient clipping supported but I think we should create normal 3D API concepts like shader, constants and vertex buffer.  Don't go to complex, but the important thing is that vertex buffers and constants can be set a runtime but still use the same shaders.
+
+### Schema
+
 
 
 ### Status
@@ -114,4 +123,9 @@ Initially the scene will be stored in raw JSON, this gives a lot of flexibility 
 
 ### Claude
 
-- 
+- **VU0 for transforms: wait for the dynamic traversal** (user, 2026-12-15).
+  - `eg::Transform` and `eg::Quat` (`endgame/core`) are scalar code for now.
+  - When the dynamic tree's traversal exists, write `parent * child` as one VU0 macro-mode routine and time it against the scalar code in `tests/ee_math.cpp`, as was done for the matrix product.
+  - Good fits: quaternion product, rotating a vector (`OPMULA`/`OPMSUB`). Poor fits: quaternion to matrix, `axisAngle` (sin and cos), `normalize`.
+  - The static tree is baked at load, so only the dynamic tree pays for this each frame.
+  - Timing has to be measured on hardware; PCSX2 as configured does not model it.

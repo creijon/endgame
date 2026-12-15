@@ -24,6 +24,7 @@
 #include "ee_mesh.h"
 #include "eg/app/app.h"
 #include "eg/core/math.h"
+#include "eg/dynamics/camera_controller.h"
 #include "eg/graphics/camera.h"
 #include "eg/graphics/dma.h"
 #include "eg/graphics/mesh.h"
@@ -41,6 +42,7 @@
 
 using namespace eg;
 using namespace eg::graphics;
+using namespace eg::dynamics;
 using namespace eg::app;
 using namespace ee_mesh;
 
@@ -238,10 +240,10 @@ uint32_t compareBuffer(
 clipping_vu1::Constants constantsFor(
     const VuMesh &mesh,
     Extent extent,
-    const FlyCamera &camera)
+    const Transform &transform)
 {
-    return clipping_vu1::makeConstants(
-        perspective(FOV_Y, ASPECT, NEAR_DISTANCE, FAR_DISTANCE), camera.view(), extent, mesh);
+    const Camera camera{transform, FOV_Y, ASPECT, NEAR_DISTANCE, FAR_DISTANCE};
+    return clipping_vu1::makeConstants(camera.projection(), camera.view(), extent, mesh);
 }
 
 // Every packet through the microprogram by itself: the constants and the MSCAL, then the packet
@@ -362,16 +364,16 @@ Tally testPackets(
     return tally;
 }
 
-FlyCamera cameraAt(
+Transform cameraAt(
     const Vec3 &position,
     float yaw,
     float pitch)
 {
-    FlyCamera camera;
+    FreeCameraController camera;
     camera.position = position;
     camera.yaw = yaw;
     camera.pitch = pitch;
-    return camera;
+    return camera.transform();
 }
 
 } // namespace
@@ -437,7 +439,7 @@ int main()
     for (int i = 0; i < 12; ++i)
     {
         const float t = (float)i;
-        const FlyCamera camera =
+        const Transform camera =
             cameraAt({-20.0f + 3.7f * t, 0.2f + 0.15f * t, 15.0f - 2.9f * t}, 0.55f * t, -0.9f + 0.12f * t);
         const Tally tally =
             testPackets(mesh, packets.get(), packetCount, constantsFor(mesh, extent, camera), "skimming", false);
