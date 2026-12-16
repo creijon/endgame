@@ -1,5 +1,5 @@
 # Host tests: the encoders against ps2sdk's macros, the Packet alignment rules, the cube
-# projection, the .gst and .vum headers and s04_bunny's constants, frame chain and model of its
+# projection, the .etx and .ems headers and s04_bunny's constants, frame chain and model of its
 # microprogram, then nlohmann/json with exceptions off as the EE build has it, then the texture
 # tool (tools/png2gs.py, needs python3 with Pillow), then the Godot exporters: textures against
 # that tool, and meshes read back with vum.py (these need the Godot 4 mono binary, see

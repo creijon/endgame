@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-// The mesh s02_clipping embeds: the checkerboard's .vum file as the Godot project exported it.
-// The Makefile passes its path as CHECKERBOARD_VUM. The frames' DMA chains call the chain inside it
+// The mesh s02_clipping embeds: the checkerboard's .ems file as the Godot project exported it.
+// The Makefile passes its path as CHECKERBOARD_EMS. The frames' DMA chains call the chain inside it
 // where it lies, so the file has to start on a 16-byte boundary; it gets the textures' 128.
 // endgame/graphics/include/graphics/mesh.h reads the header.
 
@@ -11,8 +11,8 @@
 
         .section .rodata
         .balign 128
-        .globl checkerboard_vum
-checkerboard_vum:
-        .incbin STRINGIFY(CHECKERBOARD_VUM)
+        .globl checkerboard_ems
+checkerboard_ems:
+        .incbin STRINGIFY(CHECKERBOARD_EMS)
         .globl checkerboard_vum_end
 checkerboard_vum_end:

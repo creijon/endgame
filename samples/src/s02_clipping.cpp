@@ -4,7 +4,7 @@
 // s02_clipping: a camera flown over a large checkerboard with the controller.
 //
 // The board is 64 by 64 separate squares, yellow and green, each a quad of its own: the mesh
-// tools/checkerboard.py writes and the Godot project exports as a .vum file with vertex colours
+// tools/checkerboard.py writes and the Godot project exports as a .ems file with vertex colours
 // (endgame/graphics/include/graphics/mesh.h), embedded by s02_assets.S and drawn as s04 draws the bunny, with
 // one call to the mesh's own chain. What is new is that the camera can be anywhere, so the board
 // reaches off the screen and behind the eye, and the GS can draw neither: it has no clipping, only
@@ -51,7 +51,7 @@ using namespace eg::dynamics;
 using namespace eg::app;
 
 extern "C" {
-extern const uint8_t checkerboard_vum[]; // the .vum file, s02_assets.S
+extern const uint8_t checkerboard_ems[]; // the .ems file, s02_assets.S
 }
 
 namespace {
@@ -108,7 +108,7 @@ public:
                   96,
                   144,
                   208})
-        , m_mesh(checkerboard_vum)
+        , m_mesh(checkerboard_ems)
     {
         EG_ASSERT(clipping_vu1::draws(m_mesh));
         m_foundry.uploadVU1Program(clipping_vu1_CodeStart, clipping_vu1_CodeEnd, clipping_vu1::PROGRAM_START);

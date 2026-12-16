@@ -9,7 +9,7 @@ namespace Endgame;
 /// <summary>
 /// How one PNG in this project becomes a PS2 texture: the source file and the choices png2gs.py
 /// takes as flags. Saved as a .tres beside the image (assets/textures/uvmapping.tres is one);
-/// the export walks the assets folder for these and writes a .gst for each, named after the
+/// the export walks the assets folder for these and writes a .etx for each, named after the
 /// resource file. Edit the values in the inspector; the build runs the same export headlessly.
 /// </summary>
 [Tool, GlobalClass]

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AFL-3.0
 
 // Host-side checks of everything in the framework that does not need the hardware: register
-// encoders against ps2sdk's macros, Packet alignment rules, the .gst texture header, the .vum
+// encoders against ps2sdk's macros, Packet alignment rules, the .etx texture header, the .ems
 // mesh header, and the cube's projection maths. Then s04_bunny's side of its microprogram: the
 // constants, the chain a frame that draws a mesh becomes, the model the EE test compares VU1 with
 // (bunny_model.h, tests/ee_bunny.cpp), and the orbit. Then s02_clipping's: its constants, clip
@@ -151,7 +151,7 @@ void testTextureEncoders()
     CHECK_EQ(st.hi, floatBits(2.0f));
 }
 
-// The .gst header as tools/png2gs.py packs it ("<4sHHHBBHHHHIQ"), read back through texture.h.
+// The .etx header as tools/png2gs.py packs it ("<4sHHHBBHHHHIQ"), read back through texture.h.
 void testGsTextureHeader()
 {
     alignas(16) uint8_t file[32 + 16 * 2]{};
@@ -195,7 +195,7 @@ void testGsTextureHeader()
         gs::tex0(480 * 32, 8, gs::PSMT4, 9, 9, false, gs::Tfx::decal, 496 * 32, gs::PSMCT32, false, 0, 0));
 }
 
-// A whole .vum file: one triangle, positions only, as the Godot exporter writes it
+// A whole .ems file: one triangle, positions only, as the Godot exporter writes it
 // (tests/test_godot_mesh.py checks the exporter against the same numbers). The header is spelled
 // out byte by byte; the chain is built with the framework's own encoders, which must come to the
 // words the format gives.
@@ -458,7 +458,7 @@ void testCubeProjection()
     CHECK_EQ(floatBits(gsViewport(640, 448, zMax).column(3)[0]), floatBits(2048.0f));
 }
 
-// A .vum file that is a header and a chain of one ret tag, shaped as the bunny's is unless told
+// A .ems file that is a header and a chain of one ret tag, shaped as the bunny's is unless told
 // otherwise: positions and normals, in packets of up to 128 vertices.
 struct MeshFile
 {

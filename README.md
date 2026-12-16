@@ -128,6 +128,16 @@ builds the libraries in `endgame/` (`libegcore.a`, `libeggraphics.a` and the res
 
 The intention is to use the Godot game engine as a full scene editor and asset conditioning tool.  Textures, meshes, animation data and audio samples are added to a Godot project and custom editor plugins are used to configure and process them into memory-ready assets that can either be included in the PS2 elf files or streamed in off disc.  There isn't any plan to do code generation from Godot, for simplicity and efficiency I will keep the game logic in native C++.
 
+Exported files use `e**` extensions:
+
+| Extension | Holds |
+| --- | --- |
+| `.etx` | texture |
+| `.ems` | mesh |
+| `.esc` | scene |
+| `.eau` | audio |
+| `.ean` | animation |
+
 Currently I just support textures and meshes:
 
 #### Textures
@@ -143,7 +153,7 @@ Textures have a `GsTextureExport` a metadata resource beside them that defines:
 
 ![The GsTextureExport resource in Godot's inspector](docs/images/t003_godot_inspector.png)
 
-The export writes one `.gst` file per resource: a small header and a GS packet that uploads the texture and its CLUT (if it has one) to the pages chosen.  This is compatible with PATH3 or PATH2 uploads.
+The export writes one `.etx` file per resource: a small header and a GS packet that uploads the texture and its CLUT (if it has one) to the pages chosen.  This is compatible with PATH3 or PATH2 uploads.
 
 #### Meshes
 
@@ -157,7 +167,7 @@ Meshes have a `VuMeshExport` metadata resource next to them.  The inspector show
 
 ![The VuMeshExport resource in Godot's inspector](docs/images/t004_godot_inspector.png)
 
-The export writes one `.vum` file per resource: a header, then a DMA chain for VIF1 that unpacks the mesh into VU1 memory a packet at a time and runs the microprogram on each.  This allows the whole mesh to be rendered with one `call` tag.
+The export writes one `.ems` file per resource: a header, then a DMA chain for VIF1 that unpacks the mesh into VU1 memory a packet at a time and runs the microprogram on each.  This allows the whole mesh to be rendered with one `call` tag.
 
 The mesh is exported as triangle strips, with the vertices laid out in groups of four and swizzled positions, normals and ST attributes that the VU1 loops work on. 
 
@@ -172,23 +182,23 @@ The export can run either directly from the editor or as part of the endgame bui
 
 ```bash
 godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export --out ../build/endgame/assets
-godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode in.png -o out.gst --psm t4 --page 480 --quantize popular
-godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode-mesh res://assets/models/stanford-bunny.obj -o bunny.vum --normal --packet-vertices 128
+godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode in.png -o out.etx --psm t4 --page 480 --quantize popular
+godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode-mesh res://assets/models/stanford-bunny.obj -o bunny.ems --normal --packet-vertices 128
 ```
 
-`tools/png2gs.py` is the reference for the `.gst` format (its docstring describes the file) and the tool for looking inside one. Its `encode` takes the same flags as the line above; for direct-colour textures, and for indexed ones whose colours already fit the CLUT, the two write the same bytes.
+`tools/png2gs.py` is the reference for the `.etx` format (its docstring describes the file) and the tool for looking inside one. Its `encode` takes the same flags as the line above; for direct-colour textures, and for indexed ones whose colours already fit the CLUT, the two write the same bytes.
 
 ```bash
-tools/png2gs.py dump ../build/endgame/assets/uvmapping.gst
-tools/png2gs.py decode ../build/endgame/assets/uvmapping.gst -o check.png
+tools/png2gs.py dump ../build/endgame/assets/uvmapping.etx
+tools/png2gs.py decode ../build/endgame/assets/uvmapping.etx -o check.png
 ```
 
 On the PS2 side `endgame/graphics/include/graphics/texture.h` reads the header, and `samples/src/s03_assets.S` shows how a sample embeds a file.
 
-For meshes, `tests/vum.py` is the reader the tests use: it walks a `.vum` file's DMA chain and VIFcodes as the PS2 would. Run on a file, it prints the header and where the strip vertices go:
+For meshes, `tests/vum.py` is the reader the tests use: it walks a `.ems` file's DMA chain and VIFcodes as the PS2 would. Run on a file, it prints the header and where the strip vertices go:
 
 ```bash
-python3 tests/vum.py ../build/endgame/assets/stanford-bunny.vum
+python3 tests/vum.py ../build/endgame/assets/stanford-bunny.ems
 ```
 
 The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory's 3D Scanning Repository: the `bun_zipper` reconstruction, as the OBJ file in [common-3d-test-models](https://github.com/alecjacobson/common-3d-test-models).
@@ -197,7 +207,7 @@ The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory'
 
 `make test` runs the host tests. It needs the host `g++` (C++20), the ps2sdk headers and Python 3 with Pillow; the Godot tests are skipped if no Godot is found.
 
-- `tests/test_encoders.cpp`: register encoders against ps2sdk's macros, packet alignment, the `.gst` and `.vum` headers, and the maths behind each sample.
+- `tests/test_encoders.cpp`: register encoders against ps2sdk's macros, packet alignment, the `.etx` and `.ems` headers, and the maths behind each sample.
 - `tests/test_json.cpp`: nlohmann/json with exceptions off.
 - `tests/test_png2gs.py`: the texture tool against the GS manual.
 - `tests/test_godot_export.py`: the Godot texture export against the Python tool.

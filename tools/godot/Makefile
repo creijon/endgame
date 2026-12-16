@@ -1,6 +1,6 @@
 # The Godot project's export: builds the C# plugin with dotnet, has Godot import the assets, then
-# runs Godot headlessly to write every texture resource under assets/ as a .gst file and every
-# mesh resource as a .vum file into $(BUILD_ROOT)/assets. Run from the top-level Makefile (make
+# runs Godot headlessly to write every texture resource under assets/ as a .etx file and every
+# mesh resource as a .ems file into $(BUILD_ROOT)/assets. Run from the top-level Makefile (make
 # assets) or here. Needs the Godot 4.6 mono editor binary (GODOT, see godot.mk) and the .NET SDK.
 #
 # The import is what the editor does when it opens the project: models go through Godot's
@@ -14,7 +14,7 @@ DOTNET ?= dotnet
 BUILD_ROOT ?= $(abspath $(CURDIR)/../../../build/endgame)
 OUT := $(BUILD_ROOT)/assets
 DLL := .godot/mono/temp/bin/Debug/endgame_tools.dll
-SOURCES := $(shell find addons -name '*.cs') endgame_tools.csproj
+SOURCES := $(shell find addons labs -name '*.cs') endgame_tools.csproj
 ASSETS := $(shell find assets -type f)
 IMPORTED := .godot/imported/.endgame-imported
 STAMP := $(OUT)/.exported

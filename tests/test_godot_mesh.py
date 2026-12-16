@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AFL-3.0
 
 """Checks the Godot mesh exporter (tools/godot/addons/endgame) through the command line the build
-uses. Meshes made here go in as JSON, and the .vum files that come out are read back with vum.py,
+uses. Meshes made here go in as JSON, and the .ems files that come out are read back with vum.py,
 which walks them as the PS2's DMAC and VIF1 would: the triangles drawn must be the mesh's
 triangles, each once, wound as the mesh has them, carrying the attributes that were asked for and
 no others. Then the project's own export is run, and the Stanford bunny it writes is compared with
@@ -188,7 +188,7 @@ class GodotMesh(unittest.TestCase):
 
     def run_encoder(self, mesh, name, kept=(), packet_vertices=None):
         source = os.path.join(self.tmp, name + ".json")
-        output = os.path.join(self.tmp, name + ".vum")
+        output = os.path.join(self.tmp, name + ".ems")
         with open(source, "w") as out:
             json.dump(mesh, out)
         if os.path.exists(output):
@@ -448,7 +448,7 @@ class GodotMesh(unittest.TestCase):
         fails("the mesh has 9 vertices but 4 numbers of ST0, not 18", dict(plain, st0=[0, 0, 1, 1]), "short", ("st0",))
         fails("the JSON mesh has no positions", {"triangles": [0, 1, 2]}, "empty")
 
-        output = os.path.join(self.tmp, "error.vum")
+        output = os.path.join(self.tmp, "error.ems")
         for text, source in (("no such file", os.path.join(self.tmp, "missing.json")),
                              ("no such resource", "res://assets/models/missing.obj"),
                              ("not a mesh", "res://assets/textures/uvmapping.png"),
@@ -463,7 +463,7 @@ class GodotMesh(unittest.TestCase):
         box = os.path.join(self.tmp, "box.tres")
         with open(box, "w") as out:
             out.write('[gd_resource type="BoxMesh" format=3]\n\n[resource]\nsize = Vector3(1, 2, 3)\nadd_uv2 = true\n')
-        output = os.path.join(self.tmp, "box.vum")
+        output = os.path.join(self.tmp, "box.ems")
         result = godot("encode-mesh", box, "-o", output, "--normal", "--st0", "--st1")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         read = vum.load(output)
@@ -505,7 +505,7 @@ class GodotMesh(unittest.TestCase):
             sphere = os.path.join(self.tmp, "sphere.tres")
             with open(sphere, "w") as out:
                 out.write('[gd_resource type="SphereMesh" format=3]\n\n[resource]\nradial_segments = 16\nrings = 8\n')
-            result = godot("encode-mesh", sphere, "-o", os.path.join(self.tmp, "sphere.vum"), flag)
+            result = godot("encode-mesh", sphere, "-o", os.path.join(self.tmp, "sphere.ems"), flag)
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn(text, result.stderr)
 
@@ -514,7 +514,7 @@ class GodotMesh(unittest.TestCase):
         result = godot("export", "--out", out)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("1 texture and 3 meshes exported", result.stdout)
-        read = vum.load(os.path.join(out, "stanford-bunny.vum"))
+        read = vum.load(os.path.join(out, "stanford-bunny.ems"))
         header = read.header
 
         # The OBJ: positions to six decimals, triangles counter-clockwise, no normals.
@@ -599,7 +599,7 @@ class GodotMesh(unittest.TestCase):
         out = os.path.join(self.tmp, "board")
         result = godot("export", "--out", out)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        read = vum.load(os.path.join(out, "checkerboard.vum"))
+        read = vum.load(os.path.join(out, "checkerboard.ems"))
         header = read.header
 
         # The resource asks for colours with the positions, in packets of 96.

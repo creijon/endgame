@@ -13,7 +13,7 @@
 
 namespace eg::graphics {
 
-// The header of a .gst file: the texture format the Godot project exports (tools/godot, the
+// The header of a .etx file: the texture format the Godot project exports (tools/godot, the
 // addons/endgame plugin) and tools/png2gs.py writes, whose docstring is the reference. 32 bytes,
 // little endian, then one GS packet that uploads the texture and its CLUT to pages fixed when
 // the file was made and ends with TEXFLUSH. Nothing is relocated at run time.
@@ -34,15 +34,15 @@ struct GsTextureHeader
 };
 static_assert(
     sizeof(GsTextureHeader) == 32,
-    "the .gst header is 32 bytes");
+    "the .etx header is 32 bytes");
 constexpr bool gstHeaderLayoutIsPng2gs = offsetof(GsTextureHeader, psm) == 10 && offsetof(GsTextureHeader, tbp) == 12 &&
                                          offsetof(GsTextureHeader, packetQwords) == 20 &&
                                          offsetof(GsTextureHeader, tex0) == 24;
 static_assert(
     gstHeaderLayoutIsPng2gs,
-    "the .gst header layout is png2gs.py's <4sHHHBBHHHHIQ");
+    "the .etx header layout is png2gs.py's <4sHHHBBHHHHIQ");
 
-// A .gst file in memory, qword aligned (the samples embed them with .incbin behind an aligned
+// A .etx file in memory, qword aligned (the samples embed them with .incbin behind an aligned
 // label). Checks the header and hands out its fields and the packet; upload() sends the packet.
 class GsTexture
 {

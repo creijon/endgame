@@ -30,20 +30,20 @@ ELFS := $(BUILD)/s01_cube.elf $(BUILD)/s01_cube_vu1.elf $(BUILD)/s01_cube_vu1_ha
 	$(BUILD)/s03_textured_cube.elf $(BUILD)/s03_textured_cube_vu1.elf \
 	$(BUILD)/s04_bunny.elf
 
-# Textures are .gst files from the Godot project's export (make assets at the top level, or make
+# Textures are .etx files from the Godot project's export (make assets at the top level, or make
 # -C ../tools/godot): a header and a GS packet that uploads the texture to the pages chosen in the
 # texture's .tres. s03_assets.S embeds them in the ELF as they are.
-UVMAPPING_GST := $(ASSETS)/uvmapping.gst
+UVMAPPING_ETX := $(ASSETS)/uvmapping.etx
 
-# Meshes are .vum files from the same export: a header and a DMA chain for VIF1 that unpacks the
+# Meshes are .ems files from the same export: a header and a DMA chain for VIF1 that unpacks the
 # mesh a packet at a time and runs a microprogram on each. s04_assets.S embeds the bunny's and
 # s02_assets.S the checkerboard's.
-BUNNY_VUM := $(ASSETS)/stanford-bunny.vum
-CHECKERBOARD_VUM := $(ASSETS)/checkerboard.vum
+BUNNY_EMS := $(ASSETS)/stanford-bunny.ems
+CHECKERBOARD_EMS := $(ASSETS)/checkerboard.ems
 
 all: $(ELFS)
 
-$(ASSETS)/%.gst $(ASSETS)/%.vum:
+$(ASSETS)/%.etx $(ASSETS)/%.ems:
 	$(MAKE) -C ../tools/godot
 
 $(BUILD)/s01_cube.o: src/s01_cube.cpp
@@ -87,9 +87,9 @@ $(BUILD)/s02_clipping.o: src/s02_clipping.cpp
 	@mkdir -p $(dir $@)
 	$(EE_CXX) $(EE_CXXFLAGS) -DCLIPPING_MAX_FRAMES=$(MAX_FRAMES) -MMD -MP -c $< -o $@
 
-$(BUILD)/s02_assets.o: src/s02_assets.S $(CHECKERBOARD_VUM)
+$(BUILD)/s02_assets.o: src/s02_assets.S $(CHECKERBOARD_EMS)
 	@mkdir -p $(dir $@)
-	$(EE_CXX) -DCHECKERBOARD_VUM=$(CHECKERBOARD_VUM) -c $< -o $@
+	$(EE_CXX) -DCHECKERBOARD_EMS=$(CHECKERBOARD_EMS) -c $< -o $@
 
 $(BUILD)/s02_clipping.elf: $(BUILD)/s02_clipping.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s02_assets.o $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s02_clipping.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s02_assets.o $(EE_LIBS)
@@ -103,9 +103,9 @@ $(BUILD)/s03_textured_cube_vu1.o: src/s03_textured_cube.cpp
 	@mkdir -p $(dir $@)
 	$(EE_CXX) $(EE_CXXFLAGS) -DCUBE_VU1=1 -DCUBE_MAX_FRAMES=$(CUBE_MAX_FRAMES) -MMD -MP -c $< -o $@
 
-$(BUILD)/s03_assets.o: src/s03_assets.S $(UVMAPPING_GST)
+$(BUILD)/s03_assets.o: src/s03_assets.S $(UVMAPPING_ETX)
 	@mkdir -p $(dir $@)
-	$(EE_CXX) -DUVMAPPING_GST=$(UVMAPPING_GST) -c $< -o $@
+	$(EE_CXX) -DUVMAPPING_ETX=$(UVMAPPING_ETX) -c $< -o $@
 
 $(BUILD)/s03_textured_cube.elf: $(BUILD)/s03_textured_cube.o $(BUILD)/s03_assets.o $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s03_textured_cube.o $(BUILD)/s03_assets.o $(EE_LIBS)
@@ -118,9 +118,9 @@ $(BUILD)/s04_bunny.o: src/s04_bunny.cpp
 	@mkdir -p $(dir $@)
 	$(EE_CXX) $(EE_CXXFLAGS) -DBUNNY_MAX_FRAMES=$(MAX_FRAMES) -MMD -MP -c $< -o $@
 
-$(BUILD)/s04_assets.o: src/s04_assets.S $(BUNNY_VUM)
+$(BUILD)/s04_assets.o: src/s04_assets.S $(BUNNY_EMS)
 	@mkdir -p $(dir $@)
-	$(EE_CXX) -DBUNNY_VUM=$(BUNNY_VUM) -c $< -o $@
+	$(EE_CXX) -DBUNNY_EMS=$(BUNNY_EMS) -c $< -o $@
 
 $(BUILD)/s04_bunny.elf: $(BUILD)/s04_bunny.o $(BUILD)/s04_bunny_vu1_prog.o $(BUILD)/s04_assets.o $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s04_bunny.o $(BUILD)/s04_bunny_vu1_prog.o $(BUILD)/s04_assets.o $(EE_LIBS)

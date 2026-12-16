@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-// The EE's side of s04_bunny_vu1.vcl, the microprogram that transforms and lights a .vum mesh:
+// The EE's side of s04_bunny_vu1.vcl, the microprogram that transforms and lights a .ems mesh:
 // where things are in VU1's memory, the constants the microprogram reads once a frame, and the
 // VIF1 codes that draw a mesh with it. s04_bunny.cpp draws with it; tests/ee_bunny.cpp runs the
 // same codes and compares what the microprogram wrote with tests/bunny_model.h.

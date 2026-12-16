@@ -30,13 +30,13 @@ int failures = 0;
 
 const char *const SCENE = R"({
     "name": "bunny",
-    "mesh": "stanford-bunny.vum",
+    "mesh": "stanford-bunny.ems",
     "packetVertices": 128,
     "scale": 0.25,
     "position": [0.0, -1.5, 4.0],
     "lit": true,
     "seed": 1234567890123,
-    "textures": [{"file": "uvmapping.gst", "page": 480}]
+    "textures": [{"file": "uvmapping.etx", "page": 480}]
 })";
 
 void testParse()
@@ -66,7 +66,7 @@ void testParse()
     {
         const json &texture = textures->front();
         CHECK(texture.is_object());
-        CHECK(texture.value("file", std::string()) == "uvmapping.gst");
+        CHECK(texture.value("file", std::string()) == "uvmapping.etx");
         CHECK(texture.value("page", -1) == 480);
     }
 }

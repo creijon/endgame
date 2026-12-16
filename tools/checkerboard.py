@@ -10,7 +10,7 @@ The board lies in the plane y = 0, centred on the origin, facing up: --quads squ
 --size across, yellow and green in turn. Every square is a quad of its own, two triangles and four
 vertices that carry its colour ("v x y z r g b"), so no two squares that share an edge share a
 vertex. The file in the Godot project is this script's output with its defaults; the project's
-export makes the .vum of it (tools/godot/assets/models/checkerboard.tres).
+export makes the .ems of it (tools/godot/assets/models/checkerboard.tres).
 
 The square's size matters to the sample: its microprogram leaves the GS's scissor to cut the
 triangles that cross the edge of the guard band, which works only while no triangle is much

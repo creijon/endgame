@@ -12,7 +12,7 @@
 
 namespace eg::graphics {
 
-// The .vum format: a mesh as the Godot project exports it (tools/godot, the addons/endgame plugin,
+// The .ems format: a mesh as the Godot project exports it (tools/godot, the addons/endgame plugin,
 // one VuMeshExport resource per mesh), ready for VIF1 and a VU1 microprogram with nothing left to
 // do on the EE. This comment is the format's reference. The exporter is Vu/VuMeshEncoder.cs, and
 // tests/vum.py reads the files back on the host by walking them as the hardware would.
@@ -94,16 +94,16 @@ struct VuMeshHeader
 };
 static_assert(
     sizeof(VuMeshHeader) == 80,
-    "the .vum header is 80 bytes");
+    "the .ems header is 80 bytes");
 constexpr bool vumHeaderLayoutIsTheExporters =
     offsetof(VuMeshHeader, chainQwords) == 8 && offsetof(VuMeshHeader, attributes) == 12 &&
     offsetof(VuMeshHeader, packetCount) == 20 && offsetof(VuMeshHeader, boundsMin) == 32 &&
     offsetof(VuMeshHeader, sphere) == 64;
 static_assert(
     vumHeaderLayoutIsTheExporters,
-    "the .vum header layout is the exporter's <4sHHIHHHHIII4f4f4f");
+    "the .ems header layout is the exporter's <4sHHIHHHHIII4f4f4f");
 
-// A .vum file in memory, qword aligned (embedded with .incbin behind an aligned label, like the
+// A .ems file in memory, qword aligned (embedded with .incbin behind an aligned label, like the
 // textures). Checks the header and hands out its fields and the chain.
 class VuMesh
 {

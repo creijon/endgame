@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-// The EE's side of s02_clipping_vu1.vcl, the microprogram that draws a .vum mesh with vertex
+// The EE's side of s02_clipping_vu1.vcl, the microprogram that draws a .ems mesh with vertex
 // colours, leaves out the triangles the GS cannot be given and cuts the ones that cross the near
 // plane: where things are in VU1's memory,
 // clip space and the guard band, the constants the microprogram reads once a frame, and the VIF1

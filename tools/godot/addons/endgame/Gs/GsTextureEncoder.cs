@@ -61,7 +61,7 @@ public sealed class GsTextureException : Exception
 }
 
 /// <summary>
-/// Turns an RGBA image into a .gst file: a 32-byte header and one GS packet that uploads the
+/// Turns an RGBA image into a .etx file: a 32-byte header and one GS packet that uploads the
 /// texture, then its CLUT if it has one, and ends with TEXFLUSH. The EE sends the packet as it is
 /// over PATH3 or wrapped in DIRECT over PATH2. The layout is the one documented at the top of
 /// tools/png2gs.py and read by endgame/graphics/include/graphics/texture.h; this class writes the same bytes

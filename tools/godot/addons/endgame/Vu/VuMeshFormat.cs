@@ -6,7 +6,7 @@ using System;
 namespace Endgame.Vu;
 
 /// <summary>
-/// The vertex attributes a .vum file carries, as the bits of its header's attributes field. The
+/// The vertex attributes a .ems file carries, as the bits of its header's attributes field. The
 /// position is in every file; the others are chosen when the mesh is exported.
 /// </summary>
 [Flags]
@@ -20,7 +20,7 @@ public enum VuMeshAttributes : ushort
 }
 
 /// <summary>
-/// The numbers of the .vum format, which endgame/graphics/include/graphics/mesh.h documents in full and
+/// The numbers of the .ems format, which endgame/graphics/include/graphics/mesh.h documents in full and
 /// reads on the PS2: the header, and how a group of four vertices lies in VU1 memory.
 /// </summary>
 public static class VuMeshFormat

@@ -13,13 +13,13 @@ namespace Endgame;
 /// The headless entry point, which the Makefiles and tests use:
 ///
 ///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export [--out DIR]
-///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode in.png -o out.gst
+///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode in.png -o out.etx
 ///             --psm ct32|ct24|ct16|t8|t4 --page N [--clut-page N] [--colours N]
 ///             [--quantize auto|mediancut|popular] [--dither]
-///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode-mesh MESH -o out.vum
+///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode-mesh MESH -o out.ems
 ///             [--normal] [--st0] [--st1] [--color] [--packet-vertices N]
 ///
-/// "export" writes a .gst for every GsTextureExport resource and a .vum for every VuMeshExport
+/// "export" writes a .etx for every GsTextureExport resource and a .ems for every VuMeshExport
 /// resource under res://assets into DIR (the project's endgame/export/output_directory setting
 /// when --out is absent). "encode" takes the same flags as tools/png2gs.py encode, for one file
 /// at a time. "encode-mesh" does one mesh: MESH is the path of a mesh Godot can load, which for a
@@ -89,8 +89,8 @@ public partial class ExportCli : SceneTree
     private static int Usage()
     {
         GD.PrintErr("usage: ... -- export [--out DIR]");
-        GD.PrintErr("       ... -- encode in.png -o out.gst --psm ct32|ct24|ct16|t8|t4 --page N [--clut-page N] [--colours N] [--quantize auto|mediancut|popular] [--dither]");
-        GD.PrintErr("       ... -- encode-mesh res://model|mesh.tres|mesh.json -o out.vum [--normal] [--st0] [--st1] [--color] [--packet-vertices N]");
+        GD.PrintErr("       ... -- encode in.png -o out.etx --psm ct32|ct24|ct16|t8|t4 --page N [--clut-page N] [--colours N] [--quantize auto|mediancut|popular] [--dither]");
+        GD.PrintErr("       ... -- encode-mesh res://model|mesh.tres|mesh.json -o out.ems [--normal] [--st0] [--st1] [--color] [--packet-vertices N]");
         return 1;
     }
 

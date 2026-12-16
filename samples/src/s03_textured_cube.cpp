@@ -3,12 +3,12 @@
 
 // s03_textured_cube: the s01 cube with a texture on every face. Built two ways from this file:
 //   CUBE_VU1=0  the EE transforms the vertices and writes the GS packet itself (PATH3); the
-//               texture goes up over PATH3 as well, the .gst packet sent as it stands
+//               texture goes up over PATH3 as well, the .etx packet sent as it stands
 //   CUBE_VU1=1  VU1 transforms the resident vertices and XGKICKs the packet (PATH1); the texture
 //               goes up over PATH2, the same packet wrapped in VIF DIRECT codes
 //
 // The texture is tools/godot/assets/textures/uvmapping.png, which the Godot project exports into
-// a .gst file (a header and a GS upload packet, see endgame/graphics/include/graphics/texture.h) that
+// a .etx file (a header and a GS upload packet, see endgame/graphics/include/graphics/texture.h) that
 // s03_assets.S embeds in the ELF. The GS pages are chosen at export time: the presenter's two
 // frame buffers and the Z buffer end at page 480, which leaves 32 pages, so the 512x512 texture is
 // PSMT4 (16 pages) with its CLUT on page 496.
@@ -39,7 +39,7 @@ using namespace eg::graphics;
 using namespace eg::app;
 
 extern "C" {
-extern const uint8_t uvmapping_gst[]; // the .gst file, s03_assets.S
+extern const uint8_t uvmapping_etx[]; // the .etx file, s03_assets.S
 }
 
 #if CUBE_VU1
@@ -196,7 +196,7 @@ public:
                   24,
                   24,
                   48})
-        , m_texture(uvmapping_gst)
+        , m_texture(uvmapping_etx)
     {
         m_viewProjection =
             gsViewport((float)m_extent.width, (float)m_extent.height, Z_MAX) * perspective(FOV_Y, ASPECT, NEAR, FAR);

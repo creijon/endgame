@@ -2,12 +2,12 @@
 # Copyright (c) 2026 Jon Creighton
 # SPDX-License-Identifier: AFL-3.0
 
-"""Pre-processes a PNG into a GS texture file (.gst) that the EE can send to the GS as it stands.
+"""Pre-processes a PNG into a GS texture file (.etx) that the EE can send to the GS as it stands.
 
-    png2gs.py encode in.png -o out.gst --psm t8 --page 480 [--clut-page N] [--colours N]
+    png2gs.py encode in.png -o out.etx --psm t8 --page 480 [--clut-page N] [--colours N]
                                        [--quantize mediancut|maxcoverage|fastoctree|popular] [--dither]
-    png2gs.py decode in.gst -o out.png      rebuild the image from the file, for checking
-    png2gs.py dump in.gst                   print the header and walk the packet
+    png2gs.py decode in.etx -o out.png      rebuild the image from the file, for checking
+    png2gs.py dump in.etx                   print the header and walk the packet
 
 The file is a 32-byte header followed by one GS packet, qword aligned, that uploads the texture
 and its CLUT if it has one and ends with TEXFLUSH. The header, little endian:
@@ -509,7 +509,7 @@ def parse(data):
 
 
 def decode(data):
-    """The image a .gst file describes, as an RGBA PIL image."""
+    """The image a .etx file describes, as an RGBA PIL image."""
     header, transfers, _ = parse(data)
     fmt = FORMAT_BY_PSM.get(header.psm)
     if fmt is None:
@@ -564,7 +564,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="PNG to GS texture file, and back for checking")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    enc = commands.add_parser("encode", help="write a .gst from a PNG")
+    enc = commands.add_parser("encode", help="write a .etx from a PNG")
     enc.add_argument("input")
     enc.add_argument("-o", "--output", required=True)
     enc.add_argument("--psm", required=True, choices=FORMATS.keys(), help="GS storage mode of the texture")
@@ -578,7 +578,7 @@ def main(argv=None):
     )
     enc.add_argument("--dither", action="store_true", help="Floyd-Steinberg dither while reducing colours")
 
-    dec = commands.add_parser("decode", help="rebuild the PNG a .gst describes")
+    dec = commands.add_parser("decode", help="rebuild the PNG a .etx describes")
     dec.add_argument("input")
     dec.add_argument("-o", "--output", required=True)
 

@@ -4,7 +4,7 @@
 // s04_bunny: the Stanford bunny, lit by one directional light, with the camera in orbit round it.
 //
 // The mesh is tools/godot/assets/models/stanford-bunny.obj, which the Godot project exports into a
-// .vum file (endgame/graphics/include/graphics/mesh.h): triangle strips cut into packets of up to 128 vertices,
+// .ems file (endgame/graphics/include/graphics/mesh.h): triangle strips cut into packets of up to 128 vertices,
 // laid out as VU1 wants them, inside a DMA chain that unpacks each packet and runs the microprogram
 // on it. s04_assets.S embeds the file in the ELF, and nothing in it is touched at run time. A frame
 // is twenty qwords from the EE: the twelve of the constants below, the VIF codes round them and
@@ -47,7 +47,7 @@ using namespace eg::dynamics;
 using namespace eg::app;
 
 extern "C" {
-extern const uint8_t stanford_bunny_vum[]; // the .vum file, s04_assets.S
+extern const uint8_t stanford_bunny_ems[]; // the .ems file, s04_assets.S
 }
 
 namespace {
@@ -93,7 +93,7 @@ public:
                   24,
                   24,
                   48})
-        , m_mesh(stanford_bunny_vum)
+        , m_mesh(stanford_bunny_ems)
     {
         EG_ASSERT(bunny_vu1::draws(m_mesh));
         m_foundry.uploadVU1Program(bunny_vu1_CodeStart, bunny_vu1_CodeEnd, bunny_vu1::PROGRAM_START);

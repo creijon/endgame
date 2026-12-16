@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-// EE-side check of what s04_bunny puts through VIF1 and VU1: the bunny's .vum file, the frame's
+// EE-side check of what s04_bunny puts through VIF1 and VU1: the bunny's .ems file, the frame's
 // call to its chain, and the microprogram s04_bunny_vu1.vcl. Build with make test-ee, boot
 // build/endgame/tests/ee_bunny.elf on PCSX2 or a console, and read the console: the last line is
 // "ee_bunny: N checks, M failures".
@@ -39,7 +39,7 @@ using namespace eg::app;
 using namespace ee_mesh;
 
 extern "C" {
-extern const uint8_t stanford_bunny_vum[]; // samples/src/s04_assets.S
+extern const uint8_t stanford_bunny_ems[]; // samples/src/s04_assets.S
 }
 
 namespace {
@@ -311,7 +311,7 @@ int main()
     Foundry foundry(standard);
     Presenter presenter(foundry, extentFor(standard));
 
-    const VuMesh mesh(stanford_bunny_vum);
+    const VuMesh mesh(stanford_bunny_ems);
     EG_ASSERT(bunny_vu1::draws(mesh));
     foundry.uploadVU1Program(bunny_vu1_CodeStart, bunny_vu1_CodeEnd, bunny_vu1::PROGRAM_START);
     foundry.writeBackDataCache();

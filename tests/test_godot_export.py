@@ -85,11 +85,11 @@ class GodotExport(unittest.TestCase):
     def encode_both(self, image, name, psm, page, **options):
         """The same image through the Godot exporter and png2gs.py: (godot bytes, python bytes, python info)."""
         png = os.path.join(self.tmp, name + ".png")
-        gst = os.path.join(self.tmp, name + ".gst")
+        etx = os.path.join(self.tmp, name + ".etx")
         image.save(png)
-        result = godot("encode", png, "-o", gst, "--psm", psm, "--page", str(page), *flags(**options))
+        result = godot("encode", png, "-o", etx, "--psm", psm, "--page", str(page), *flags(**options))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        with open(gst, "rb") as inp:
+        with open(etx, "rb") as inp:
             data = inp.read()
         expected, info = png2gs.encode(image, psm, page, **options)
         return data, expected, info
@@ -143,21 +143,21 @@ class GodotExport(unittest.TestCase):
         for options in ({"quantizer": "mediancut"}, {"quantizer": "mediancut", "dither": True}, {"colours": 4, "quantizer": "popular"}):
             name = "reduced_" + "_".join(f"{k}{v}" for k, v in options.items())
             png = os.path.join(self.tmp, name + ".png")
-            gst = os.path.join(self.tmp, name + ".gst")
+            etx = os.path.join(self.tmp, name + ".etx")
             image.save(png)
-            result = godot("encode", png, "-o", gst, "--psm", "t8", "--page", "0", *flags(**options))
+            result = godot("encode", png, "-o", etx, "--psm", "t8", "--page", "0", *flags(**options))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            with open(gst, "rb") as inp:
+            with open(etx, "rb") as inp:
                 decoded = png2gs.decode(inp.read())
             self.assertLessEqual(len(decoded.getcolors(1 << 16)), options.get("colours", 256))
 
     def test_errors_are_reported(self):
         png = os.path.join(self.tmp, "error.png")
         gradient(64, 64).save(png)
-        result = godot("encode", png, "-o", os.path.join(self.tmp, "error.gst"), "--psm", "ct32", "--page", "511")
+        result = godot("encode", png, "-o", os.path.join(self.tmp, "error.etx"), "--psm", "ct32", "--page", "511")
         self.assertEqual(result.returncode, 1)
         self.assertIn("do not fit", result.stderr)
-        result = godot("encode", png, "-o", os.path.join(self.tmp, "error.gst"), "--psm", "t4", "--page", "0", "--clut-page", "0")
+        result = godot("encode", png, "-o", os.path.join(self.tmp, "error.etx"), "--psm", "t4", "--page", "0", "--clut-page", "0")
         self.assertEqual(result.returncode, 1)
         self.assertIn("inside the texture", result.stderr)
 
@@ -165,7 +165,7 @@ class GodotExport(unittest.TestCase):
         out = os.path.join(self.tmp, "export")
         result = godot("export", "--out", out)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        path = os.path.join(out, "uvmapping.gst")
+        path = os.path.join(out, "uvmapping.etx")
         self.assertTrue(os.path.exists(path), result.stdout)
         with open(path, "rb") as inp:
             data = inp.read()

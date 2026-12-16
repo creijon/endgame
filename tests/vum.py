@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Jon Creighton
 # SPDX-License-Identifier: AFL-3.0
 
-"""Reads a .vum mesh (endgame/graphics/include/graphics/mesh.h) back on the host by doing what the PS2 does
+"""Reads a .ems mesh (endgame/graphics/include/graphics/mesh.h) back on the host by doing what the PS2 does
 with one. The DMA chain is walked tag by tag as the DMAC walks a source chain; the VIFcodes go
 through as much of VIF1 as a mesh uses (STCYCL, ITOP, UNPACK V4-32, MSCNT, and the double buffer's
 TOPS and TOP); and each time the microprogram would be started, the vertices it would find at TOP
@@ -11,7 +11,7 @@ are taken out of VU memory. The triangles then follow from the kick words and th
 Written from the format's description and sharing nothing with the exporter, so that the tests
 (test_godot_mesh.py) compare two readings of the format. Also a command:
 
-    python3 tests/vum.py mesh.vum      prints the header and what the strips cost
+    python3 tests/vum.py mesh.ems      prints the header and what the strips cost
 """
 
 import collections
@@ -244,7 +244,7 @@ def canonical(triangle):
 
 
 def parse(data, base=0, offset=None):
-    """Reads a .vum. base and offset are what the renderer would give VIF1's BASE and OFFSET; the
+    """Reads a .ems. base and offset are what the renderer would give VIF1's BASE and OFFSET; the
     default is two buffers of the file's packet size, one after the other."""
     header = read_header(data)
     if header.chain_offset % 16 or header.chain_offset < HEADER.size:

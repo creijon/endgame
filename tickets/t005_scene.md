@@ -72,7 +72,7 @@ Other Possible Types:
 
 **Resources generated on the EE:** 
 
-Make the mesh table entry a handle, not a file: chain pointer, attributes, packet size, bounding sphere. A loaded `.vum` fills it from its header; a generator fills the same fields for memory it wrote itself. The scene then only needs "anything a DMA `call` tag can point at", which also covers the Lobster case where the "mesh" is a parameter block for a microprogram that makes the vertices. In JSON, a mesh is either a file name or a generator name with parameters. Two catches:
+Make the mesh table entry a handle, not a file: chain pointer, attributes, packet size, bounding sphere. A loaded `.ems` fills it from its header; a generator fills the same fields for memory it wrote itself. The scene then only needs "anything a DMA `call` tag can point at", which also covers the Lobster case where the "mesh" is a parameter block for a microprogram that makes the vertices. In JSON, a mesh is either a file name or a generator name with parameters. Two catches:
 
 - A mesh regenerated every frame has the same race as `DynamicState`: it needs two copies, or it goes into the frame packet.
 - Generated chains need the cache written back before the DMAC reads them (`Foundry::writeBackDataCache()`).
@@ -81,7 +81,7 @@ Make the mesh table entry a handle, not a file: chain pointer, attributes, packe
 
 **Serialisation:**
 
-Initially the scene will be stored in raw JSON, this gives a lot of flexibility for editing.  Later on we might compile it into a binary representation, but I don't think it will be a big enough gain to warrant it.
+Initially the scene will be stored in raw JSON, this gives a lot of flexibility for editing.  The file's extension is `.esc`.  Later on we might compile it into a binary representation, but I don't think it will be a big enough gain to warrant it.
 
 
 

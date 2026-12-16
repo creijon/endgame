@@ -10,7 +10,7 @@ namespace Endgame;
 /// How one mesh in this project becomes a PS2 mesh: the mesh, a check box for each vertex
 /// attribute to export, and the size of a VU1 packet. Saved as a .tres beside the model
 /// (assets/models/stanford-bunny.tres is one); the export walks the assets folder for these and
-/// writes a .vum for each, named after the resource file. Edit the values in the inspector; the
+/// writes a .ems for each, named after the resource file. Edit the values in the inspector; the
 /// build runs the same export headlessly.
 ///
 /// The mesh is any Godot Mesh: an OBJ, which Godot imports as one, with the options of its

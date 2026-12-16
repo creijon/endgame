@@ -66,7 +66,7 @@ public sealed class VuMeshException : Exception
 }
 
 /// <summary>
-/// Turns a mesh into a .vum file: an 80-byte header and a DMA chain for VIF1 that unpacks the
+/// Turns a mesh into a .ems file: an 80-byte header and a DMA chain for VIF1 that unpacks the
 /// mesh into VU1 memory a packet at a time and runs the microprogram on each. The layout is
 /// documented at the top of endgame/graphics/include/graphics/mesh.h, which reads the file on the PS2, and
 /// tests/vum.py reads it back on the host.

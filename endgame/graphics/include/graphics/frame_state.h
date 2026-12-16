@@ -24,7 +24,7 @@ public:
     Packet &packet() { return m_buffer.packet(); }
 
     // Sends the DMAC through another chain at this point of the frame, between what the renderer
-    // has written so far and what it writes next: a mesh's .vum, say (mesh.h). The content so far
+    // has written so far and what it writes next: a mesh's .ems, say (mesh.h). The content so far
     // becomes the data of a DMA call tag (EE p.59), which transfers it, follows the chain at the
     // address given as far as its ret tag and comes back to the qword after the content, where a
     // new piece of content begins. The chain lives outside the frame and must stay put until the

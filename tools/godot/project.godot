@@ -12,6 +12,7 @@ config_version=5
 
 config/name="endgame tools"
 config/description="Asset conditioning for endgame: Godot is the editor, the C# plugin in addons/endgame exports PS2 memory-ready files."
+run/main_scene="res://labs/gs_blend/gs_blend_lab.tscn"
 config/features=PackedStringArray("4.6", "C#")
 
 [dotnet]

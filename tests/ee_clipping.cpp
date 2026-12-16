@@ -47,7 +47,7 @@ using namespace eg::app;
 using namespace ee_mesh;
 
 extern "C" {
-extern const uint8_t checkerboard_vum[]; // samples/src/s02_assets.S
+extern const uint8_t checkerboard_ems[]; // samples/src/s02_assets.S
 }
 
 namespace {
@@ -385,7 +385,7 @@ int main()
     Foundry foundry(standard);
     Presenter presenter(foundry, extentFor(standard));
 
-    const VuMesh mesh(checkerboard_vum);
+    const VuMesh mesh(checkerboard_ems);
     EG_ASSERT(clipping_vu1::draws(mesh));
     foundry.uploadVU1Program(clipping_vu1_CodeStart, clipping_vu1_CodeEnd, clipping_vu1::PROGRAM_START);
     foundry.writeBackDataCache();

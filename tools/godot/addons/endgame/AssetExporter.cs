@@ -91,7 +91,7 @@ public static class AssetExporter
         return image.GetData();
     }
 
-    /// <summary>Encodes one image file with the given options and writes the .gst.</summary>
+    /// <summary>Encodes one image file with the given options and writes the .etx.</summary>
     public static GsTextureInfo EncodeFile(
         string source,
         string destination,
@@ -212,7 +212,7 @@ public static class AssetExporter
         };
     }
 
-    /// <summary>Encodes a mesh with the given options and writes the .vum.</summary>
+    /// <summary>Encodes a mesh with the given options and writes the .ems.</summary>
     public static VuMeshInfo EncodeMesh(
         VuMeshSource source,
         string destination,
@@ -304,11 +304,11 @@ public static class AssetExporter
             switch (resource)
             {
                 case GsTextureExport texture:
-                    ExportTexture(path, texture, Destination(path, ".gst"), log);
+                    ExportTexture(path, texture, Destination(path, ".etx"), log);
                     ++textures;
                     break;
                 case VuMeshExport mesh:
-                    ExportMesh(path, mesh, Destination(path, ".vum"), log);
+                    ExportMesh(path, mesh, Destination(path, ".ems"), log);
                     ++meshes;
                     break;
             }
