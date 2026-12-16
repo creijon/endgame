@@ -60,7 +60,7 @@ From my experience, this codebase will very quickly grow to be quite large.  So 
 | egAudio    | `eg::audio`    | audio playback                                               | egCore            |
 | egAnim     | `eg::anim`     | animation                                                    | egCore egGraphics |
 | egDynamics | `eg::dynamics` | collision detection, physics, camera controllers             | egCore egInput    |
-| egScene    | `eg::scene`    | the scene graph structure.  To avoid creating dependencies, the actual components will live in the relevant libraries.  But they don't need to know about the rest of the scene graph so the interface definition of `eg::component` might live in egCore. | egCore egIO       |
+| egScene    | `eg::scene`    | the scene graph structure.  To avoid creating dependencies, the node subtypes will live in the relevant libraries. | egCore egIO       |
 | egApp      | `eg::app`      | application startup and management.  This will be a thin library but will have dependencies to all others | all               |
 
 The include paths will follow the pattern: `core/include/core/math.h`  `graphics/include/graphics/renderer.h`

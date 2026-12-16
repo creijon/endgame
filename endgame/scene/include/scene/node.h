@@ -21,20 +21,24 @@ namespace eg::scene {
 
 struct alignas(64) Node final
 {
-    // The type of node, stored as a 8-bit value  
+    // The type of node, stored as a 8-bit value
     enum class Type : uint8_t
     {
+        // Rule: keep the names to 8 characters or less so that the JSON files don't get too large, all lower case.
         empty = 0,    // nothing: a transform for its children
         drawable = 1, // a mesh and its Drawable, both in the node
         instance = 2, // another node's subtree, drawn here
         // TODO: add additional node types, such as:
-        //  - particle emitter
-        //  - skinned mesh
-        //  - sound emitter
-        //  - trigger volume
         //  - camera
+        //  - audiosrc - audio source
+        //  - trigger - trigger volume
+        //  - collider - collision volume
+        //  - kinetic - rigid body
+        //  - particle - particle system
+        //  - skinned - skinned mesh with bones
+        //  - occluder - occlusion volume
 
-        // For the user to define their own node types (eg "car" or "tree"), starting at 128.
+        // Reserved for the user to define their own node types (eg "car" or "tree"), starting at 128.
         custom00 = 128,
         custom01 = 129,
         custom02 = 130,
@@ -46,7 +50,7 @@ struct alignas(64) Node final
     };
 
     // The state bits of flags.
-    enum Flag : uint8_t
+    enum Flags : uint8_t
     {
         hidden = 1 << 0,
         deleted = 1 << 1,
@@ -64,7 +68,7 @@ struct alignas(64) Node final
 
     uint16_t dispatchMask = 0; // the dispatch lists it goes into when it is visible
     uint8_t flags = 0;
-    uint8_t type = 0;
+    Type type = Type::empty;
     uint32_t content = 0;
 
     // The child and the sibling, or null.
@@ -75,21 +79,20 @@ struct alignas(64) Node final
 };
 
 // Helper functions for accessing the drawable content of a node.
-namespace drawable
+namespace drawable {
+static constexpr uint32_t INDEX_BITS = 16;
+static constexpr uint32_t INDEX_MASK = (1u << INDEX_BITS) - 1;
+static constexpr uint32_t MESH_MASK = ~INDEX_MASK;
+inline uint32_t mesh(const Node &node) { return (node.content & MESH_MASK) >> INDEX_BITS; }
+inline uint32_t index(const Node &node) { return node.content & INDEX_MASK; }
+inline void setDrawable(
+    Node &node,
+    uint32_t mesh,
+    uint32_t index)
 {
-    static constexpr uint32_t DRAWABLE_BITS = 16;
-    static constexpr uint32_t DRAWABLE_MASK = (1u << DRAWABLE_BITS) - 1;
-    static constexpr uint32_t MESH_MASK = ~DRAWABLE_MASK;
-    uint32_t mesh(const Node& node) { return (node.content >> DRAWABLE_BITS) & MESH_MASK; }
-    uint32_t drawable(const Node& node) { return node.content & DRAWABLE_MASK; }
-    void setDrawable(
-        Node& node,
-        uint32_t mesh,
-        uint32_t drawable)
-    {
-        node.content = ((mesh & MESH_MASK) << DRAWABLE_BITS) | (drawable & DRAWABLE_MASK);
-    }
+    node.content = ((mesh << INDEX_BITS) & MESH_MASK) | (index & INDEX_MASK);
 }
+} // namespace drawable
 
 static_assert(
     sizeof(Node) == 64 && alignof(Node) == 64,

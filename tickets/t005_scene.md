@@ -26,30 +26,40 @@ Very simple structure with:
 - Bounds - sphere centre and radius.  (4 floats = 16 bytes)
 - Relative index to first child and next sibling, 0 for none, which make moving things around cheap.  (8 bytes)
 - Bitmask for dispatch list. (16 bits)
-- Flags for hidden, deleted, frozen, etc. (8 bits)
-- Type identifier: used to specialise the node into a drawable, instance or other custom node
+- Flags for hidden, deleted, etc. (8 bits)
+- Type identifier: used to specialise the node into a drawable, instance or other custom node (8 bits)
 - Content word: flexible storage that depend on the type.  (4 bytes)
 
-This is a neat 64 bytes, which matches the cache line.  It is `eg::scene::Node` in `endgame/scene/include/scene/node.h`.
+This is a neat 64 bytes, which matches the cache line.  It is defined in the code as `eg::scene::Node` in `endgame/scene/include/scene/node.h`.
 
 Transform and Bounds are in world space for static nodes, local for dynamic and prefabs.
 
-The choice of type for a node is immutable after loading.  This isn't a scene editor - it is a game.  There is only one Type per node.  To create a complex entity in the world (such as a car with physics, mesh, collision), multiple nodes are combined together or a custom node defined.
+The choice of type for a node is immutable after loading.  This isn't a scene editor - it is a game.  There is only one Type per node.  To create a complex entity in the world (such as a car with physics, mesh, collision), multiple nodes are combined together or a custom node defined.  I think this gives the right balance between a memory-optimised path for the most common use and future flexibility.
 
 The initial list of Types is:
 
-- Empty - the node is only there to transform child nodes.
-- Drawable - a mesh instance, can be directly added to the dispatch lists.
-- Instance - a reference to node in the prefab tree.  The lower 16 bits are an index into a per-instance state table.
+- empty - the node is only there to transform child nodes.
+- drawable - a mesh instance, can be directly added to the dispatch lists.
+- instance - a reference to node in the prefab tree.
 
-Most nodes will be drawable and the cull is the critical path, so a drawable is packed into the node: the cull copies the content word into the dispatch list and looks nothing up.  The word sorts by mesh as it stands.  A node that draws and needs more (skeleton, particle) is custom and draws through an externally managed table of objects.
+Drawable:
 
-- CollisionBounds - capsule, box, sphere, separate from the visual bounds
-- CollisionMesh - simplified mesh stored in CPU-friendly format for collisions
-- ParticleEmitter
-- AudioEmitter
-- Skeleton - for animation
-- TriggerVolume
+Most nodes will be drawable and the cull is the critical path, so a drawable is packed into the node: the cull copies the content word into the dispatch list and looks nothing up.  The content word is used as the sort key.  A node that draws and needs more (skeleton, particle) is custom and draws through an externally managed table of objects.
+
+Instance:
+
+For instances it will also be split into an index into a index into prefab tree and an index into the per-instance state table. TODO
+
+Other Possible Types:
+
+- camera
+- audiosrc - audio source
+- trigger - trigger volume
+- collider - collision volume
+- kinetic - rigid body
+- particle - particle system
+- skinned - skinned mesh with bones
+- occluder - occlusion volume
 
 **Culling:**
 
@@ -99,6 +109,84 @@ Initially the scene will be stored in raw JSON, this gives a lot of flexibility 
 
 ### Schema
 
+**Node** (draft by Claude, 2026-12-16, awaiting review):
+
+- Every key is optional; a missing key takes the `Node` default.
+- Children are nested. The loader lays the tree out depth first and works out `firstChild` and `nextSibling`.
+- Names stay in the file: the loader resolves them to indices and the node keeps none.
+- Type names are kept to 8 characters or less so that the JSON files don't get too large, all lower case.
+
+
+| Key | Value | Default | Node field |
+| --- | --- | --- | --- |
+| `nme` | string | none | not stored; for `ref` and for messages |
+| `typ` | `"empty"`, `"drawable"`, `"instance"`, `"custom00"` to `"custom07"` | `"empty"` | `type` |
+| `pos` | 3 numbers | `[0, 0, 0]` | `transform.position` |
+| `scl` | number above 0 | `1` | `transform.scale` |
+| `rot` | 4 numbers, x y z w, unit length | `[0, 0, 0, 1]` | `transform.orientation` |
+| `bnd` | 4 numbers, centre x y z and radius | worked out at load | `boundCenter`, `boundRadius` |
+| `dsp` | integer, 0 to 65535 | `0` | `dispatchMask` |
+| `flg` | list of `"hidden"`, `"deleted"` | `[]` | `flags` |
+| `msh` | string, drawable only: a name in the mesh table | required for a drawable | top 16 bits of `content` |
+| `drw` | integer, drawable only: Drawable index ([t006]) | `0` | bottom 16 bits of `content` |
+| `ref` | string, instance only: the `name` of a prefab node | required for an instance | `content` (TODO in Design) |
+| `val` | integer, custom only: the raw content word | `0` | `content` |
+| `chl` | list of nodes | `[]` | `firstChild`, `nextSibling` |
+
+```json
+{
+  "name": "crate_stack",
+  "pos": [4.0, 0.0, -2.5],
+  "chl": [
+    { "type": "drawable", "mesh": "crate", "drw": 3, "dsp": 1 },
+    { "type": "drawable", "mesh": "crate", "drw": 4, "dsp": 1,
+      "pos": [0.0, 1.0, 0.0], "rot": [0.0, 0.3827, 0.0, 0.9239], "scl": 0.5 },
+    { "type": "instance", "ref": "lamp", "pos": [1.5, 0.0, 0.0], "flg": ["hidden"] }
+  ]
+}
+```
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "endgame/scene/node",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string" },
+    "type": { "enum": ["empty", "drawable", "instance", "custom00", "custom01", "custom02",
+                       "custom03", "custom04", "custom05", "custom06", "custom07"] },
+    "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+    "scl": { "type": "number", "exclusiveMinimum": 0 },
+    "rot": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+    "bnd": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+    "dsp": { "type": "integer", "minimum": 0, "maximum": 65535 },
+    "flg": { "type": "array", "items": { "enum": ["hidden", "deleted"] }, "uniqueItems": true },
+    "mesh": { "type": "string" },
+    "drw": { "type": "integer", "minimum": 0, "maximum": 65535 },
+    "ref": { "type": "string" },
+    "val": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "chl": { "type": "array", "items": { "$ref": "#" } }
+  },
+  "allOf": [
+    { "if": { "properties": { "type": { "const": "drawable" } }, "required": ["type"] },
+      "then": { "required": ["mesh"] },
+      "else": { "properties": { "mesh": false, "drw": false } } },
+    { "if": { "properties": { "type": { "const": "instance" } }, "required": ["type"] },
+      "then": { "required": ["ref"] },
+      "else": { "properties": { "ref": false } } },
+    { "if": { "properties": { "type": { "pattern": "^custom" } }, "required": ["type"] },
+      "else": { "properties": { "val": false } } }
+  ]
+}
+```
+
+Open:
+
+- Nested `chl` against a flat list with relative indices as the node stores them. Nested is easier to edit by hand; flat loads with no layout pass.
+- `dsp` as a number until [t007] names the dispatch lists; JSON has no hexadecimal.
+- `drw` and `ref` follow [t006] and the instance TODO.
+- `bnd` when missing: a drawable takes its mesh's sphere; a static node encloses its children.
 
 ### Status
 
@@ -112,8 +200,11 @@ Initially the scene will be stored in raw JSON, this gives a lot of flexibility 
   - Good fits: quaternion product, rotating a vector (`OPMULA`/`OPMSUB`). Poor fits: quaternion to matrix, `axisAngle` (sin and cos), `normalize`.
   - The static tree is baked at load, so only the dynamic tree pays for this each frame.
   - Timing has to be measured on hardware; PCSX2 as configured does not model it.
-- **Dispatch records** (2026-12-15, with the tagged content word now in Design):
-  - Dispatch: the word and an entry index in a small record that is sorted or bucketed; transforms stay where they were appended.
-- **`eg::scene::Node`** (2026-12-15): written by the user and me, as Design describes.
+- **Dispatch records** (2026-12-15): the drawable's content word and an entry index in a small record that is sorted or bucketed; transforms stay where they were appended.
+- **`eg::scene::Node`** (user's redesign, checked 2026-12-16):
+  - Type is its own byte (empty 0, drawable 1, instance 2, custom 128 to 135); content is a whole 32-bit word.
+  - Drawable content: mesh in the top 16 bits, Drawable index in the bottom 16 (`scene::drawable` helpers).
+  - Fixed on review: the mesh mask was applied on the wrong side of the shift, so the mesh always read as 0; the helpers were not `inline`.
   - `alignas(64)`, so node arrays need an aligned allocation.
-  - Checked on the host only: 33 checks in `tests/test_encoders.cpp`; the header also compiles for the EE.
+  - Checked on the host only: 40 checks in `tests/test_encoders.cpp`; two EE files including the header link.
+  - Still open: the instance's content word (marked TODO in Design).

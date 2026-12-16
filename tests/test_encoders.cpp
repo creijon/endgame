@@ -21,10 +21,10 @@
 #include "graphics/packet.h"
 #include "graphics/texture.h"
 #include "input/controller.h"
-#include "scene/node.h"
 #include "ps2sdk_reference.h"
 #include "s02_clipping_vu1.h"
 #include "s04_bunny_vu1.h"
+#include "scene/node.h"
 
 #include <bit>
 #include <cmath>
@@ -1399,44 +1399,52 @@ void testSceneNode()
     CHECK_EQ(offsetof(Node, nextSibling), 52u);
     CHECK_EQ(offsetof(Node, dispatchMask), 56u);
     CHECK_EQ(offsetof(Node, flags), 58u);
+    CHECK_EQ(offsetof(Node, type), 59u);
     CHECK_EQ(offsetof(Node, content), 60u);
 
-    // As it starts: empty, alone, and the content word zero, so cleared memory is empty nodes.
+    // As it starts: empty, alone, in no dispatch list, and all of that zero, so cleared memory
+    // past the transform is empty nodes.
     Node node;
-    CHECK(node.type() == Node::Type::empty);
+    CHECK(node.type == Node::Type::empty);
     CHECK_EQ(node.content, 0u);
+    CHECK_EQ(node.flags, 0u);
+    CHECK_EQ(node.dispatchMask, 0u);
     CHECK(node.child() == nullptr && node.sibling() == nullptr);
     CHECK(node.transform.scale == 1.0f);
 
-    // A drawable: type 1 on top, then the mesh, then the Drawable, so words sort by mesh.
-    node.setDrawable(0x1234, 0xABCD);
-    CHECK(node.type() == Node::Type::drawable);
-    CHECK_EQ(node.content, 0x5234ABCDu);
-    CHECK_EQ(node.mesh(), 0x1234u);
-    CHECK_EQ(node.drawable(), 0xABCDu);
-    node.setDrawable(Node::MESH_MASK, Node::DRAWABLE_MASK);
-    CHECK(node.type() == Node::Type::drawable);
-    CHECK_EQ(node.mesh(), 0x3FFFu);
-    CHECK_EQ(node.drawable(), 0xFFFFu);
+    // The types: the engine's own from zero, the user's eight from 128.
+    CHECK_EQ((uint8_t)Node::Type::empty, 0u);
+    CHECK_EQ((uint8_t)Node::Type::drawable, 1u);
+    CHECK_EQ((uint8_t)Node::Type::instance, 2u);
+    CHECK_EQ((uint8_t)Node::Type::custom00, 128u);
+    CHECK_EQ((uint8_t)Node::Type::custom07, 135u);
+
+    // A drawable's content: the mesh in the top half and the Drawable in the bottom, so content
+    // words sort by mesh. Neither half spills into the other, and nothing else in the node moves.
+    scene::drawable::setDrawable(node, 0x1234, 0xABCD);
+    CHECK_EQ(node.content, 0x1234ABCDu);
+    CHECK_EQ(scene::drawable::mesh(node), 0x1234u);
+    CHECK_EQ(scene::drawable::index(node), 0xABCDu);
+    CHECK(node.type == Node::Type::empty); // the type is the caller's to set
+    scene::drawable::setDrawable(node, 0xFFFF, 0);
+    CHECK_EQ(node.content, 0xFFFF0000u);
+    CHECK_EQ(scene::drawable::mesh(node), 0xFFFFu);
+    CHECK_EQ(scene::drawable::index(node), 0u);
+    scene::drawable::setDrawable(node, 0, 0xFFFF);
+    CHECK_EQ(node.content, 0x0000FFFFu);
+    CHECK_EQ(scene::drawable::mesh(node), 0u);
+    CHECK_EQ(scene::drawable::index(node), 0xFFFFu);
+    scene::drawable::setDrawable(node, 0x10005, 0x20006); // too big: the extra bits are dropped
+    CHECK_EQ(node.content, 0x00050006u);
     Node other;
-    other.setDrawable(5, 0xFFFF);
-    node.setDrawable(6, 0);
+    scene::drawable::setDrawable(other, 5, 0xFFFF);
+    scene::drawable::setDrawable(node, 6, 0);
     CHECK(other.content < node.content);
 
-    // The other kinds keep thirty bits of index.
-    node.setInstance(0x3FFFFFFF);
-    CHECK(node.type() == Node::Type::instance);
-    CHECK_EQ(node.index(), 0x3FFFFFFFu);
-    node.setCustom(77);
-    CHECK(node.type() == Node::Type::custom);
-    CHECK_EQ(node.index(), 77u);
-    CHECK_EQ(node.content, 0xC000004Du);
-    node.setEmpty();
-    CHECK(node.type() == Node::Type::empty);
-
     // Flags, and links that are relative to the node itself.
-    node.flags = Node::hidden | Node::frozen;
-    CHECK(node.is(Node::hidden) && node.is(Node::frozen) && !node.is(Node::deleted));
+    node.flags = Node::hidden;
+    CHECK((node.flags & Node::hidden) != 0 && (node.flags & Node::deleted) == 0);
+    CHECK_EQ(Node::hidden | Node::deleted, 3);
     Node nodes[4];
     nodes[0].firstChild = 1;
     nodes[1].nextSibling = 2;
