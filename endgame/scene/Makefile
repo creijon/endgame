@@ -1,4 +1,4 @@
-# egScene: the scene graph. A placeholder. See ../common.mk.
+# egScene: the scene graph. See ../common.mk.
 
 LIBRARY := scene
 DEPENDS := core io

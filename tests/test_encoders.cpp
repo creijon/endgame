@@ -12,6 +12,7 @@
 #include "bunny_model.h"
 #include "clipping_model.h"
 #include "core/math.h"
+#include "core/sphere.h"
 #include "core/transform.h"
 #include "dynamics/camera_controller.h"
 #include "graphics/camera.h"
@@ -1324,6 +1325,48 @@ void testCamera()
     CHECK(close(Vec3{ahead.x, ahead.y, ahead.z}, Vec3{0, 0, -3}));
 }
 
+void testSphere()
+{
+    const auto same = [](const Sphere &s, float x, float y, float z, float radius) {
+        return std::fabs(s.center.x - x) < 1e-5f && std::fabs(s.center.y - y) < 1e-5f &&
+               std::fabs(s.center.z - z) < 1e-5f && std::fabs(s.radius - radius) < 1e-5f;
+    };
+    CHECK_EQ(sizeof(Sphere), 16u);
+    CHECK_EQ(offsetof(Sphere, radius), 12u);
+
+    // A sphere starts as none, and merging passes over none on either side.
+    const Sphere none;
+    CHECK(none.radius == Sphere::NO_BOUND && none.radius < 0.0f);
+    const Sphere unit{{0, 0, 0}, 1.0f};
+    CHECK(same(Sphere::merge(none, unit), 0, 0, 0, 1));
+    CHECK(same(Sphere::merge(unit, none), 0, 0, 0, 1));
+    CHECK(Sphere::merge(none, none).radius < 0.0f);
+
+    // One inside the other is the bigger one, whichever way round, and so is one on its own centre.
+    const Sphere inside{{0.5f, 0, 0}, 0.25f};
+    CHECK(same(Sphere::merge(unit, inside), 0, 0, 0, 1));
+    CHECK(same(Sphere::merge(inside, unit), 0, 0, 0, 1));
+    CHECK(same(Sphere::merge(unit, Sphere{{0, 0, 0}, 3.0f}), 0, 0, 0, 3));
+    CHECK(same(Sphere::merge(unit, unit), 0, 0, 0, 1));
+    // Touching the inside of the bigger one still fits.
+    CHECK(same(Sphere::merge(unit, Sphere{{0.75f, 0, 0}, 0.25f}), 0, 0, 0, 1));
+
+    // Apart, or overlapping: from the far side of one to the far side of the other.
+    CHECK(same(Sphere::merge(unit, Sphere{{10, 0, 0}, 2.0f}), 5.5f, 0, 0, 6.5f)); // -1 to 12
+    CHECK(same(Sphere::merge(Sphere{{10, 0, 0}, 2.0f}, unit), 5.5f, 0, 0, 6.5f));
+    CHECK(same(Sphere::merge(unit, Sphere{{0, 1.5f, 0}, 1.0f}), 0, 0.75f, 0, 1.75f)); // -1 to 2.5
+    CHECK(same(Sphere::merge(Sphere{{1, 2, 3}, 0.0f}, Sphere{{1, 2, 7}, 0.0f}), 1, 2, 5, 2)); // two points
+
+    // Through a transform: the centre goes where a point goes and the radius takes the scale.
+    Transform t;
+    t.position = {10, 0, 0};
+    t.scale = 2.0f;
+    t.orientation = Quat::axisAngle({0, 1, 0}, 1.57079633f); // x to -z
+    CHECK(same(t * Sphere{{1, 1, 0}, 0.5f}, 10, 2, -2, 1));
+    CHECK((t * none).radius < 0.0f);
+    CHECK(same(Transform{} * unit, 0, 0, 0, 1));
+}
+
 void testTransform()
 {
     const auto close = [](const Vec3 &a, const Vec3 &b) {
@@ -1393,8 +1436,8 @@ void testSceneNode()
     CHECK_EQ(sizeof(Node), 64u);
     CHECK_EQ(alignof(Node), 64u);
     CHECK_EQ(offsetof(Node, transform), 0u);
-    CHECK_EQ(offsetof(Node, boundCenter), 32u);
-    CHECK_EQ(offsetof(Node, boundRadius), 44u);
+    CHECK_EQ(offsetof(Node, bound), 32u);
+    CHECK_EQ(offsetof(Node, bound) + offsetof(Sphere, radius), 44u);
     CHECK_EQ(offsetof(Node, firstChild), 48u);
     CHECK_EQ(offsetof(Node, nextSibling), 52u);
     CHECK_EQ(offsetof(Node, dispatchMask), 56u);
@@ -1403,8 +1446,10 @@ void testSceneNode()
     CHECK_EQ(offsetof(Node, content), 60u);
 
     // As it starts: empty, alone, in no dispatch list, and all of that zero, so cleared memory
-    // past the transform is empty nodes.
+    // past the transform is empty nodes, but for the sphere: a new node has none, where cleared
+    // memory is a point.
     Node node;
+    CHECK(node.bound.radius == Sphere::NO_BOUND);
     CHECK(node.type == Node::Type::empty);
     CHECK_EQ(node.content, 0u);
     CHECK_EQ(node.flags, 0u);
@@ -1524,6 +1569,7 @@ int main()
     testClippingGuardBand();
     testCamera();
     testTransform();
+    testSphere();
     testSceneNode();
     testControllerSticks();
     std::printf("%d checks, %d failures\n", checks, failures);

@@ -109,12 +109,40 @@ Initially the scene will be stored in raw JSON, this gives a lot of flexibility 
 
 ### Schema
 
+**File** (draft by Claude, 2026-12-16, awaiting review):
+
+- One object with up to three keys, `static`, `dynamic` and `prefab`, each the root node of its tree. A missing key is a root alone.
+
+```json
+{
+  "prefab": {
+    "chl": [
+      { "nme": "lamp", "typ": "drawable", "msh": "lamp", "dsp": 1 }
+    ]
+  },
+  "static": {
+    "chl": [
+      { "typ": "drawable", "msh": "floor", "dsp": 1 },
+      { "typ": "instance", "ref": "lamp", "pos": [1.5, 0.0, 0.0] }
+    ]
+  },
+  "dynamic": {
+    "chl": [
+      { "nme": "player", "typ": "drawable", "msh": "crate", "pos": [0.0, 0.0, 3.0], "dsp": 1 }
+    ]
+  }
+}
+```
+
 **Node** (draft by Claude, 2026-12-16, awaiting review):
 
 - Every key is optional; a missing key takes the `Node` default.
 - Children are nested. The loader lays the tree out depth first and works out `firstChild` and `nextSibling`.
 - Names stay in the file: the loader resolves them to indices and the node keeps none.
 - Type names are kept to 8 characters or less so that the JSON files don't get too large, all lower case.
+- A key that is not in the table is an error, so `name` for `nme` is caught.
+- `ref` names any named node of the prefab tree. Inside the prefab tree it can name only one that ends before the instance, so nothing draws itself. Two prefab nodes cannot share a name.
+- A tree is at most 32 levels deep, its root counted.
 
 
 | Key | Value | Default | Node field |
@@ -124,24 +152,24 @@ Initially the scene will be stored in raw JSON, this gives a lot of flexibility 
 | `pos` | 3 numbers | `[0, 0, 0]` | `transform.position` |
 | `scl` | number above 0 | `1` | `transform.scale` |
 | `rot` | 4 numbers, x y z w, unit length | `[0, 0, 0, 1]` | `transform.orientation` |
-| `bnd` | 4 numbers, centre x y z and radius | worked out at load | `boundCenter`, `boundRadius` |
+| `bnd` | 4 numbers, centre x y z and radius | worked out at load | `bound` |
 | `dsp` | integer, 0 to 65535 | `0` | `dispatchMask` |
 | `flg` | list of `"hidden"`, `"deleted"` | `[]` | `flags` |
 | `msh` | string, drawable only: a name in the mesh table | required for a drawable | top 16 bits of `content` |
 | `drw` | integer, drawable only: Drawable index ([t006]) | `0` | bottom 16 bits of `content` |
-| `ref` | string, instance only: the `name` of a prefab node | required for an instance | `content` (TODO in Design) |
+| `ref` | string, instance only: the `nme` of a prefab node | required for an instance | `content` (TODO in Design) |
 | `val` | integer, custom only: the raw content word | `0` | `content` |
 | `chl` | list of nodes | `[]` | `firstChild`, `nextSibling` |
 
 ```json
 {
-  "name": "crate_stack",
+  "nme": "crate_stack",
   "pos": [4.0, 0.0, -2.5],
   "chl": [
-    { "type": "drawable", "mesh": "crate", "drw": 3, "dsp": 1 },
-    { "type": "drawable", "mesh": "crate", "drw": 4, "dsp": 1,
+    { "typ": "drawable", "msh": "crate", "drw": 3, "dsp": 1 },
+    { "typ": "drawable", "msh": "crate", "drw": 4, "dsp": 1,
       "pos": [0.0, 1.0, 0.0], "rot": [0.0, 0.3827, 0.0, 0.9239], "scl": 0.5 },
-    { "type": "instance", "ref": "lamp", "pos": [1.5, 0.0, 0.0], "flg": ["hidden"] }
+    { "typ": "instance", "ref": "lamp", "pos": [1.5, 0.0, 0.0], "flg": ["hidden"] }
   ]
 }
 ```
@@ -153,29 +181,29 @@ Initially the scene will be stored in raw JSON, this gives a lot of flexibility 
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "name": { "type": "string" },
-    "type": { "enum": ["empty", "drawable", "instance", "custom00", "custom01", "custom02",
-                       "custom03", "custom04", "custom05", "custom06", "custom07"] },
+    "nme": { "type": "string" },
+    "typ": { "enum": ["empty", "drawable", "instance", "custom00", "custom01", "custom02",
+                      "custom03", "custom04", "custom05", "custom06", "custom07"] },
     "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
     "scl": { "type": "number", "exclusiveMinimum": 0 },
     "rot": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
     "bnd": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
     "dsp": { "type": "integer", "minimum": 0, "maximum": 65535 },
     "flg": { "type": "array", "items": { "enum": ["hidden", "deleted"] }, "uniqueItems": true },
-    "mesh": { "type": "string" },
+    "msh": { "type": "string" },
     "drw": { "type": "integer", "minimum": 0, "maximum": 65535 },
     "ref": { "type": "string" },
     "val": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
     "chl": { "type": "array", "items": { "$ref": "#" } }
   },
   "allOf": [
-    { "if": { "properties": { "type": { "const": "drawable" } }, "required": ["type"] },
-      "then": { "required": ["mesh"] },
-      "else": { "properties": { "mesh": false, "drw": false } } },
-    { "if": { "properties": { "type": { "const": "instance" } }, "required": ["type"] },
+    { "if": { "properties": { "typ": { "const": "drawable" } }, "required": ["typ"] },
+      "then": { "required": ["msh"] },
+      "else": { "properties": { "msh": false, "drw": false } } },
+    { "if": { "properties": { "typ": { "const": "instance" } }, "required": ["typ"] },
       "then": { "required": ["ref"] },
       "else": { "properties": { "ref": false } } },
-    { "if": { "properties": { "type": { "pattern": "^custom" } }, "required": ["type"] },
+    { "if": { "properties": { "typ": { "pattern": "^custom" } }, "required": ["typ"] },
       "else": { "properties": { "val": false } } }
   ]
 }
@@ -208,3 +236,25 @@ Open:
   - `alignas(64)`, so node arrays need an aligned allocation.
   - Checked on the host only: 40 checks in `tests/test_encoders.cpp`; two EE files including the header link.
   - Still open: the instance's content word (marked TODO in Design).
+- **`eg::scene::Scene`** (2026-12-16; the user's skeleton, named `Scene` by the user, filled out by Claude, awaiting review): `scene/scene.h`, `scene/src/scene.cpp`.
+  - `load(text, resolver)`: a `.esc` file's JSON text into the three trees, by the Schema above. `error()` says what is wrong and where, as `static/crate_stack/[1]: ...`.
+  - Mesh names go through a `Resolver` the caller gives: there is no mesh table yet ([t006]), and egScene cannot see egGraphics.
+  - Static bake, at load: world transforms; each sphere encloses all below it, and an instance's encloses the prefab it draws.
+  - Spheres are `eg::Sphere` (`core/sphere.h`, the user's, 2026-12-16): `Node::bound`, `Sphere::merge()`, `transform * sphere`.
+  - Dynamic tree: the budget is fixed in the constructor (256 nodes by default, 16 KB). `add()` copies a node in as its parent's first child, `remove()` sets `deleted`, `sweep()` unlinks the removed nodes and frees their places. A node has no link to its parent, hence the sweep.
+  - `walk(root, parent, visit)`: world transforms down a dynamic tree or a prefab, a parent first, with no recursion.
+  - `std::vector<Node>` gets its 64-byte alignment from the aligned `operator new`, on the EE too.
+  - Checks: `tests/test_scene.cpp`, 193 on the host (clean under ASan and UBSan) and the same as `ee_scene.elf` on PCSX2.
+  - Mine, to review:
+    - The file's top level, and refusing unknown keys.
+    - An instance's content is the prefab node's index, read only through `Scene::prefab()`, until the TODO in Design is settled.
+    - The prefab node's own transform applies under the instance's.
+    - A new dynamic node goes first among its siblings: no walk along them.
+    - `bnd` is in the node's own space. Missing, a drawable takes its mesh's sphere and any other node has none.
+    - No sphere is a radius below 0 (`eg::Sphere::NO_BOUND`, the default), and a node keeps it after loading: a cull has to pass over such a node, not test it.
+  - Not there yet:
+    - Culling and the dispatch lists ([t007]).
+    - Finding a node or a prefab by name once loaded: names are not kept.
+    - Reading the file from disc (egIO).
+    - The scratchpad for `walk()`'s stack.
+  - Schema: the example and the JSON Schema said `name`, `type`, `mesh` where the table has `nme`, `typ`, `msh`. Changed to the table's, which is what the loader reads.

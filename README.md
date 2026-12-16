@@ -209,6 +209,7 @@ The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory'
 
 - `tests/test_encoders.cpp`: register encoders against ps2sdk's macros, packet alignment, the `.etx` and `.ems` headers, and the maths behind each sample.
 - `tests/test_json.cpp`: nlohmann/json with exceptions off.
+- `tests/test_scene.cpp`: the scene's three trees, loaded from JSON text.
 - `tests/test_png2gs.py`: the texture tool against the GS manual.
 - `tests/test_godot_export.py`: the Godot texture export against the Python tool.
 - `tests/test_godot_mesh.py`: the Godot mesh export, read back with `tests/vum.py`.
@@ -217,6 +218,7 @@ The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory'
 
 - `ee_math.elf`: VU0 matrix code against the scalar version.
 - `ee_json.elf`: the JSON test on the EE.
+- `ee_scene.elf`: the scene test on the EE.
 - `ee_bunny.elf`: s04's microprogram against a C++ model, `tests/bunny_model.h`.
 - `ee_clipping.elf`: s02's microprogram against `tests/clipping_model.h`.
 
@@ -248,4 +250,5 @@ The report counts a block from its label to the next label, so a loop with no la
 
 ## Formatting
 
-`.clang-format` needs clang-format 20 or newer.
+- `.clang-format` needs clang-format 20 or newer.
+- A struct or class of a fixed size is marked `final`, as `Transform` and `Node` are.

@@ -1,12 +1,13 @@
 # Host tests: the encoders against ps2sdk's macros, the Packet alignment rules, the cube
 # projection, the .etx and .ems headers and s04_bunny's constants, frame chain and model of its
-# microprogram, then nlohmann/json with exceptions off as the EE build has it, then the texture
-# tool (tools/png2gs.py, needs python3 with Pillow), then the Godot exporters: textures against
-# that tool, and meshes read back with vum.py (these need the Godot 4 mono binary, see
-# tools/godot/godot.mk, and are skipped without it). Needs only the host compiler and the ps2sdk
-# headers otherwise. The ee target builds the EE-side checks, ee_math.elf, ee_json.elf, ee_bunny.elf
-# and ee_clipping.elf, which need the toolchain on PATH and, for the last two, the libraries and the
-# samples built (the top-level Makefile's test-ee target does both) and run on PCSX2 or a console.
+# microprogram, then nlohmann/json with exceptions off as the EE build has it, then egScene's Scene
+# built the same way, then the texture tool (tools/png2gs.py, needs python3 with Pillow), then the
+# Godot exporters: textures against that tool, and meshes read back with vum.py (these need the
+# Godot 4 mono binary, see tools/godot/godot.mk, and are skipped without it). Needs only the host
+# compiler and the ps2sdk headers otherwise. The ee target builds the EE-side checks, ee_math.elf,
+# ee_json.elf, ee_scene.elf, ee_bunny.elf and ee_clipping.elf, which need the toolchain on PATH
+# and, for the last three, the libraries built, and for the last two the samples as well (the
+# top-level Makefile's test-ee target does both) and run on PCSX2 or a console.
 
 include ../tools/godot/godot.mk
 PS2SDK ?= /usr/local/ps2dev/ps2sdk
@@ -29,9 +30,10 @@ EE_LDFLAGS := -T$(PS2SDK)/ee/startup/linkfile -L$(PS2SDK)/ee/lib -Wl,-zmax-page-
 
 all: run
 
-run: $(BUILD)/test_encoders $(BUILD)/test_json
+run: $(BUILD)/test_encoders $(BUILD)/test_json $(BUILD)/test_scene
 	$(BUILD)/test_encoders
 	$(BUILD)/test_json
+	$(BUILD)/test_scene
 	$(PYTHON) test_png2gs.py
 	$(MAKE) test-godot
 
@@ -51,8 +53,10 @@ endif
 HOST_GRAPHICS_OBJS := $(BUILD)/host_frame_state.o $(BUILD)/host_dma.o
 # and the camera controllers, which are plain arithmetic
 HOST_DYNAMICS_OBJS := $(BUILD)/host_camera_controller.o
+# and egCore's Sphere
+HOST_CORE_OBJS := $(BUILD)/host_sphere.o
 
-$(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o $(HOST_GRAPHICS_OBJS) $(HOST_DYNAMICS_OBJS)
+$(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o $(HOST_GRAPHICS_OBJS) $(HOST_DYNAMICS_OBJS) $(HOST_CORE_OBJS)
 	$(CXX) -o $@ $^
 
 $(BUILD)/test_encoders.o: test_encoders.cpp ps2sdk_reference.h
@@ -64,6 +68,18 @@ $(BUILD)/test_json: test_json.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -o $@ $<
 
+# egScene's Scene, which reads its files with that library: exceptions off for both halves.
+$(BUILD)/test_scene: $(BUILD)/test_scene.o $(BUILD)/host_scene.o $(HOST_CORE_OBJS)
+	$(CXX) -o $@ $^
+
+$(BUILD)/test_scene.o: test_scene.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -c $< -o $@
+
+$(BUILD)/host_scene.o: ../endgame/scene/src/scene.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -c $< -o $@
+
 $(BUILD)/host_%.o: ../endgame/graphics/src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
@@ -72,11 +88,15 @@ $(BUILD)/host_%.o: ../endgame/dynamics/src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD)/host_%.o: ../endgame/core/src/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
 $(BUILD)/ps2sdk_reference.o: ps2sdk_reference.cpp ps2sdk_reference.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(REF_CXXFLAGS) -c $< -o $@
 
-ee: $(BUILD)/ee_math.elf $(BUILD)/ee_json.elf $(BUILD)/ee_bunny.elf $(BUILD)/ee_clipping.elf
+ee: $(BUILD)/ee_math.elf $(BUILD)/ee_json.elf $(BUILD)/ee_scene.elf $(BUILD)/ee_bunny.elf $(BUILD)/ee_clipping.elf
 
 $(BUILD)/ee_math.elf: ee_math.cpp ../endgame/core/include/core/math.h
 	@mkdir -p $(dir $@)
@@ -85,6 +105,14 @@ $(BUILD)/ee_math.elf: ee_math.cpp ../endgame/core/include/core/math.h
 $(BUILD)/ee_json.elf: test_json.cpp
 	@mkdir -p $(dir $@)
 	$(EE_CXX) $(EE_CXXFLAGS) $(EE_LDFLAGS) -MMD -MP -o $@ $<
+
+# The scene test again, against the libraries as the EE has them.
+$(BUILD)/ee_scene.o: test_scene.cpp
+	@mkdir -p $(dir $@)
+	$(EE_CXX) $(EE_CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/ee_scene.elf: $(BUILD)/ee_scene.o $(EG_LIB_FILES)
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/ee_scene.o $(EG_LIBS)
 
 # The bunny check runs s04_bunny's microprogram on s04_bunny's mesh, both as the samples' build
 # left them, through the libraries.
@@ -110,6 +138,6 @@ $(BUILD)/ee_clipping.elf: $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) $(EG_LIB_FILES
 clean:
 	rm -rf $(BUILD)
 
--include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_camera_controller.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/test_json.d $(BUILD)/ee_json.d
+-include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_camera_controller.d $(BUILD)/host_sphere.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d
 
 .PHONY: all run test-godot ee clean

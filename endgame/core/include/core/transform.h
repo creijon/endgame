@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-// Where a thing is, how big and which way round: the transform of a scene node (tickets/
-// t005_scene.md). The scale is one number for all three axes, so transforms compose into
-// transforms, a sphere stays a sphere, and nothing ever skews.
+// The basic transform supported by Endgame: a position, a scale and an orientation.
+//   position: the translation
+//   scale: uniform around position
+//   orientation: quaternion, which is a rotation about an axis by an angle.
+// Fits into two aligned qwords, so that it can be passed to the renderer as a single uniform.  This is enforced.
 
 #pragma once
 
@@ -13,7 +15,7 @@ namespace eg {
 
 // Two qwords: the position with the scale in its fourth lane, and the orientation. A point is
 // scaled, then turned, then moved.
-struct Transform
+struct Transform final
 {
     Vec3 position{};
     float scale = 1.0f;
@@ -26,6 +28,7 @@ struct Transform
     // The same as a matrix, for the renderer.
     Mat4 matrix() const
     {
+        // TODO: for perf it might be better to integrate scale into version of the rotation function.
         Mat4 r = rotation(orientation);
         for (int c = 0; c < 3; ++c)
             for (int row = 0; row < 3; ++row)
