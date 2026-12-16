@@ -30,14 +30,6 @@ The development process will follow a similar strategy to Spock; build functiona
 | s03_textured_cube | A spinning textured cube.                                    | Pre-processing a PNG file into memory-ready format.  Uploading textures to GS over PATH2 and PATH3. | Done   |
 | s04_bunny         | The Stanford Bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. | Done   |
 | s05_scene         | A simple scene with a collection of meshes duplicated in different colors. | JSON serialisation, scene graph, materials, scene exported from Godot into a custom format. |        |
-| s06_display_lists | The sample scene but with particle effects mixed in.         | Generic mesh classes.  The use of multiple display lists to sort the rendering of large scenes. |        |
-| s07_hud           | A collection of text and graphic elements.                   | Immediate-mode rendering of dynamic text and other widgets.  |        |
-| s09_particles     | A fire with flame and smoke.                                 | Particle rendering, blending modes.                          |        |
-| s09_post_effects  | Fog, color grading and depth of field.                       | Full screen post effects using depth and color buffer readback. |        |
-| s10_collisions    | A small scene with objects that the player character collides with. | Bounding volumes: spheres, capsules and boxes.  These are defined in Godot and exported as part of the scene. |        |
-| s11_flight        | A large rolling terrain that you can fly over.               | Bring together all of the existing samples to make a simple game.  Heightmap rendering.  Collision with a heightmap. |        |
-| s12_debugging     | Debugging menus.                                             | CPU and GPU profiling counters.  Allowing in-game profiling to identify performance hotspots. |        |
-| s13_forest        | A rolling terrain covered by trees.                          | Instanced rendering using billboards.                        |        |
 
 ## AI Use
 
@@ -53,7 +45,7 @@ My focus has been:
 
 I think this approach makes sense; I want to produce something useful here and if I spent all my time optimising VU1 code and DMA packets it wouldn't be possible.
 
-Once more of the fundamentals are in place I will add clean APIs for the scene tree, mesh representation, animation etc.  These will be easier for humans to use directly.
+Once more of the fundamentals are in place I will add clean APIs mesh representation, animation etc.  These will be easier for humans to use directly.
 
 ## Architecture
 

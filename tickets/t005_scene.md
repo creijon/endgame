@@ -25,61 +25,31 @@ Very simple structure with:
 - Transform - position, uniform scale, orientation.  (3 + 1 + 4 floats = 32 bytes)
 - Bounds - sphere centre and radius.  (4 floats = 16 bytes)
 - Relative index to first child and next sibling, 0 for none, which make moving things around cheap.  (8 bytes)
-- Bitmask for dispatch list (16 bits), then hidden, deleted, frozen, etc (16 bits).  (4 bytes)
-- Content word: the node's type in the top 2 bits, then 30 bits that depend on the type.  (4 bytes)
+- Bitmask for dispatch list. (16 bits)
+- Flags for hidden, deleted, frozen, etc. (8 bits)
+- Type identifier: used to specialise the node into a drawable, instance or other custom node
+- Content word: flexible storage that depend on the type.  (4 bytes)
 
-So this is a neat 64 bytes, which matches the cache line.  It is `eg::scene::Node` in `endgame/scene/include/scene/node.h`.
-
-A node is one type only:
-
-| Type | Value | The 30 bits |
-| --- | --- | --- |
-| empty | 0 | all zero, so cleared memory is empty nodes |
-| drawable | 1 | mesh ID (14 bits) above the Drawable index (16 bits) |
-| instance | 2 | index of the prototype node |
-| custom | 3 | index of the first component in the component lookup |
-
-- Most nodes will be drawable and the cull is the critical path, so a drawable is packed into the node: the cull copies the content word into the dispatch list and looks nothing up.
-- The word sorts by mesh as it stands.
-- A node that draws and needs more (skeleton, collision bounds) is custom and draws through a component.  Any special case gets its own packing later.
+This is a neat 64 bytes, which matches the cache line.  It is `eg::scene::Node` in `endgame/scene/include/scene/node.h`.
 
 Transform and Bounds are in world space for static nodes, local for dynamic and prefabs.
 
-The selection of components for a node is immutable after loading.  This isn't a scene editor - it is a game.
+The choice of type for a node is immutable after loading.  This isn't a scene editor - it is a game.  There is only one Type per node.  To create a complex entity in the world (such as a car with physics, mesh, collision), multiple nodes are combined together or a custom node defined.
 
+The initial list of Types is:
 
+- Empty - the node is only there to transform child nodes.
+- Drawable - a mesh instance, can be directly added to the dispatch lists.
+- Instance - a reference to node in the prefab tree.  The lower 16 bits are an index into a per-instance state table.
 
-**Components:**
-
-Only custom nodes have components.  The component lookups are laid out in one big array, with each custom Node having an index into the first one.  The others follow after in the list. The component ID has
-
-- 8 bits for Component type
-- 1 bit for "last component in Node"
-- 1 bit for enable/disable
-- 6 bits spare
-- 16 bits for index in that type array
-
-The first set of components will be:
-
-- Instance - a node type, not a component: references another node.  This allows complex models to be built up and then instanced around the scene.  The node's bounding sphere fully encloses the prefab.
-
-- Drawable - indexed straight from a drawable node, or from a custom node's component list: a Mesh, a StateBlock and an optional DynamicState
-  - Mesh - a direct index into the mesh table.
-  - StateBlock - material or other state for the VU1 to use in rendering: a pre-processed DMA packet.
-  - DynamicState - a table of values that can be modified by EE, then copied into the frame packet per draw.
-  
-  
-
-This will get us started, then to follow:
+Most nodes will be drawable and the cull is the critical path, so a drawable is packed into the node: the cull copies the content word into the dispatch list and looks nothing up.  The word sorts by mesh as it stands.  A node that draws and needs more (skeleton, particle) is custom and draws through an externally managed table of objects.
 
 - CollisionBounds - capsule, box, sphere, separate from the visual bounds
 - CollisionMesh - simplified mesh stored in CPU-friendly format for collisions
 - ParticleEmitter
 - AudioEmitter
 - Skeleton - for animation
-- Trigger/gameplay marker
-
-
+- TriggerVolume
 
 **Culling:**
 
@@ -124,7 +94,8 @@ Initially the scene will be stored in raw JSON, this gives a lot of flexibility 
 1. get the JSON loader into egIO, define a basic schema for the scene.
 2. build up the classes in egScene as stubs, populate from a manually written JSON file
 3. write the Godot exporter, with necessary guards for ensuring all transforms have uniform scale etc.  Export a simple scene and load it up as nodes and components, without more functionality.
-4. the design of the mesh and materials.  This needs a lot more thought.  We've got the basics of efficient clipping supported but I think we should create normal 3D API concepts like shader, constants and vertex buffer.  Don't go to complex, but the important thing is that vertex buffers and constants can be set a runtime but still use the same shaders.
+4. [t006] the design of the drawables.  This needs a lot more thought.  We've got the basics of efficient clipping supported but I think we should create normal 3D API concepts like shader, constants and vertex buffer.  Don't go too complex, but the important thing is that vertex buffers and constants can be set a runtime but still use the same shaders.
+5. [t007] dispatch list design
 
 ### Schema
 

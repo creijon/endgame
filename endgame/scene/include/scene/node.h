@@ -1,9 +1,14 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-// The scene graph's node (tickets/t005_scene.md): one cache line, holding where it is, what
-// encloses it, where its child and sibling are, and what it is. Most nodes draw a mesh, so that
-// case is packed into the node itself and the cull looks nothing else up.
+// The scene graph's node.
+// 64 bytes long so that it neatly fits on a cache line, this is enforced.
+// The node's content is stored in a single 32-bit word, which is interpreted differently depending on the type.
+// The graph is walked by following the firstChild and nextSibling offsets, which are relative to the node's address.
+// This allows for moving or copying subtrees without needing to update the offsets.
+// Customisation is possible by using the custom node types, and by setting the flags and dispatchMask.
+
+// See tickets/t005_scene.md for more details.
 
 #pragma once
 
@@ -14,38 +19,38 @@
 
 namespace eg::scene {
 
-struct alignas(64) Node
+struct alignas(64) Node final
 {
-    // What a node is. One of these only: a node that draws and needs more than a mesh is custom, and
-    // draws through a component.
-    enum class Type : uint32_t
+    // The type of node, stored as a 8-bit value  
+    enum class Type : uint8_t
     {
         empty = 0,    // nothing: a transform for its children
         drawable = 1, // a mesh and its Drawable, both in the node
         instance = 2, // another node's subtree, drawn here
-        custom = 3    // a list of components
+        // TODO: add additional node types, such as:
+        //  - particle emitter
+        //  - skinned mesh
+        //  - sound emitter
+        //  - trigger volume
+        //  - camera
+
+        // For the user to define their own node types (eg "car" or "tree"), starting at 128.
+        custom00 = 128,
+        custom01 = 129,
+        custom02 = 130,
+        custom03 = 131,
+        custom04 = 132,
+        custom05 = 133,
+        custom06 = 134,
+        custom07 = 135
     };
 
     // The state bits of flags.
-    enum Flag : uint16_t
+    enum Flag : uint8_t
     {
         hidden = 1 << 0,
         deleted = 1 << 1,
-        frozen = 1 << 2,
     };
-
-    // The content word: type in top two bits, then 30 bits for:
-    //   empty      all zero
-    //   drawable   mesh ID (14 bits) + drawable index (16 bits), used directly for sorting display lists
-    //   instance   index of the prototype node
-    //   custom     index of the first component in the component lookup
-    static constexpr uint32_t TYPE_SHIFT = 30;
-    static constexpr uint32_t INDEX_MASK = (1u << TYPE_SHIFT) - 1;
-    static constexpr uint32_t DRAWABLE_BITS = 16;
-    static constexpr uint32_t DRAWABLE_MASK = (1u << DRAWABLE_BITS) - 1;
-    static constexpr uint32_t MESH_BITS = TYPE_SHIFT - DRAWABLE_BITS;
-    static constexpr uint32_t MESH_MASK = (1u << MESH_BITS) - 1;
-    static constexpr uint32_t EMPTY = 0;
 
     // In world space for static nodes, in the parent's for dynamic nodes and prefabs.
     Transform transform;
@@ -58,37 +63,9 @@ struct alignas(64) Node
     int32_t nextSibling = 0;
 
     uint16_t dispatchMask = 0; // the dispatch lists it goes into when it is visible
-    uint16_t flags = 0;
-    uint32_t content = EMPTY;
-
-    Type type() const { return (Type)(content >> TYPE_SHIFT); }
-    bool is(Flag flag) const { return (flags & flag) != 0; }
-
-    // A drawable's two halves.
-    uint32_t mesh() const { return (content >> DRAWABLE_BITS) & MESH_MASK; }
-    uint32_t drawable() const { return content & DRAWABLE_MASK; }
-    // An instance's node, or a custom node's first component.
-    uint32_t index() const { return content & INDEX_MASK; }
-
-    void setDrawable(
-        uint32_t mesh,
-        uint32_t drawable)
-    {
-        content = ((uint32_t)Type::drawable << TYPE_SHIFT)
-                | ((mesh & MESH_MASK) << DRAWABLE_BITS)
-                | (drawable & DRAWABLE_MASK);
-    }
-    void setInstance(uint32_t node)
-    {
-        content = ((uint32_t)Type::instance << TYPE_SHIFT)
-                | (node & INDEX_MASK);
-    }
-    void setCustom(uint32_t component)
-    {
-        content = ((uint32_t)Type::custom << TYPE_SHIFT)
-                | (component & INDEX_MASK);
-    }
-    void setEmpty() { content = EMPTY; }
+    uint8_t flags = 0;
+    uint8_t type = 0;
+    uint32_t content = 0;
 
     // The child and the sibling, or null.
     Node *child() { return firstChild ? this + firstChild : nullptr; }
@@ -96,6 +73,23 @@ struct alignas(64) Node
     Node *sibling() { return nextSibling ? this + nextSibling : nullptr; }
     const Node *sibling() const { return nextSibling ? this + nextSibling : nullptr; }
 };
+
+// Helper functions for accessing the drawable content of a node.
+namespace drawable
+{
+    static constexpr uint32_t DRAWABLE_BITS = 16;
+    static constexpr uint32_t DRAWABLE_MASK = (1u << DRAWABLE_BITS) - 1;
+    static constexpr uint32_t MESH_MASK = ~DRAWABLE_MASK;
+    uint32_t mesh(const Node& node) { return (node.content >> DRAWABLE_BITS) & MESH_MASK; }
+    uint32_t drawable(const Node& node) { return node.content & DRAWABLE_MASK; }
+    void setDrawable(
+        Node& node,
+        uint32_t mesh,
+        uint32_t drawable)
+    {
+        node.content = ((mesh & MESH_MASK) << DRAWABLE_BITS) | (drawable & DRAWABLE_MASK);
+    }
+}
 
 static_assert(
     sizeof(Node) == 64 && alignof(Node) == 64,
