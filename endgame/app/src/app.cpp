@@ -27,6 +27,7 @@ int App::run(uint64_t maxFrames)
     // constructed when its createRenderer() runs.
     m_conductor = std::make_unique<graphics::Conductor>(
         m_foundry, m_presenter, createRenderer(m_foundry, m_presenter), m_packetQwords);
+    m_foundry.memory().print(m_name);
 
     const double period = 1.0 / (double)m_foundry.refreshRate();
     while (maxFrames == 0 || m_frame < maxFrames)

@@ -3,15 +3,16 @@
 
 // s03_textured_cube: the s01 cube with a texture on every face. Built two ways from this file:
 //   CUBE_VU1=0  the EE transforms the vertices and writes the GS packet itself (PATH3); the
-//               texture goes up over PATH3 as well, the .etx packet sent as it stands
+//               texture goes up over PATH3 as well
 //   CUBE_VU1=1  VU1 transforms the resident vertices and XGKICKs the packet (PATH1); the texture
-//               goes up over PATH2, the same packet wrapped in VIF DIRECT codes
+//               goes up over PATH2, the same DMA chain with its VIF DIRECT codes read
 //
 // The texture is tools/godot/assets/textures/uvmapping.png, which the Godot project exports into
-// a .etx file (a header and a GS upload packet, see endgame/graphics/include/graphics/texture.h) that
-// s03_assets.S embeds in the ELF. The GS pages are chosen at export time: the 512x512 texture is
-// PSMT4, 16 pages from page 480, with its CLUT on page 496. Those are clear of the presenter's
-// buffers, which end at page 400 at their largest (graphics/gs_layout.h); the renderer checks.
+// a .etx file (a header and the texels as GS IMAGE packets, see
+// endgame/graphics/include/graphics/texture.h) that s03_assets.S embeds in the ELF. Where it goes
+// in GS memory is decided here, when it is loaded ([t103]): the 512x512 texture is PSMT4, 16
+// pages, which the Foundry's MemoryManager puts at the bottom of memory, the display's buffers
+// being at the top; its CLUT takes one of the eight places of a CLUT page.
 //
 // Texturing is perspective correct: every vertex carries (s, t), and the GS is given S = s/w,
 // T = t/w and Q = 1/w, which it interpolates linearly and divides per pixel (GS p.60). The vertex
@@ -196,11 +197,10 @@ public:
                   24,
                   24,
                   48})
-        , m_texture(uvmapping_etx)
+        , m_texture(
+              uvmapping_etx,
+              foundry.memory())
     {
-        // The texture's pages were fixed when it was exported: they must be past the buffers.
-        EG_ASSERT(m_texture.header().tbp / BLOCKS_PER_PAGE >= presenter.layout().texturePage);
-        EG_ASSERT(m_texture.header().cbp / BLOCKS_PER_PAGE >= presenter.layout().texturePage);
         m_viewProjection = gsViewport((float)m_extent.width, (float)m_extent.height, m_depthMax) *
                            perspective(FOV_Y, ASPECT, NEAR, FAR);
         m_mvp = m_viewProjection;

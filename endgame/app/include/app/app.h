@@ -16,7 +16,8 @@ namespace eg::app {
 
 // Owns the Foundry, the Presenter and the Conductor, and drives the frame loop: update(), then
 // a frame. Subclasses implement createRenderer() and update(). The Config says which video
-// standard it runs in and how the GS's memory is laid out (config.h).
+// standard it runs in and what buffers the display takes from GS memory (config.h); a renderer
+// takes its textures' pages from the same place, the Foundry's MemoryManager.
 class App
 {
 public:

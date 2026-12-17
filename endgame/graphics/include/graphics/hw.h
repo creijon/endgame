@@ -37,7 +37,8 @@ enum Reg : uint8_t
 };
 // clang-format on
 
-// Pixel storage modes for FRAME/DISPFB (PSM) and ZBUF (PSM, 4-bit field).
+// Pixel storage modes, as TEX0.PSM has them (GS p.26). FRAME and DISPFB take the colour modes; ZBUF
+// takes the Z modes by their low 4 bits, which zbuf() keeps.
 constexpr uint32_t PSMCT32 = 0x00;
 constexpr uint32_t PSMCT24 = 0x01;
 constexpr uint32_t PSMCT16 = 0x02;
@@ -45,10 +46,41 @@ constexpr uint32_t PSMCT16S = 0x0A;
 // Texture-only storage modes (TEX0.PSM, BITBLTBUF.DPSM): CLUT indices, 8 and 4 bits a texel.
 constexpr uint32_t PSMT8 = 0x13;
 constexpr uint32_t PSMT4 = 0x14;
-constexpr uint32_t PSMZ32 = 0x0;
-constexpr uint32_t PSMZ24 = 0x1;
-constexpr uint32_t PSMZ16 = 0x2;
-constexpr uint32_t PSMZ16S = 0xA;
+constexpr uint32_t PSMZ32 = 0x30;
+constexpr uint32_t PSMZ24 = 0x31;
+constexpr uint32_t PSMZ16 = 0x32;
+constexpr uint32_t PSMZ16S = 0x3A;
+
+// Whether a mode is one of the Z modes.
+constexpr bool isDepthFormat(uint32_t psm) { return (psm & 0x30) == 0x30; }
+
+// Whether a mode is one a frame buffer or a Z buffer can have: not the CLUT index modes.
+constexpr bool isBufferFormat(uint32_t psm)
+{
+    return psm == PSMCT32 || psm == PSMCT24 || psm == PSMCT16 || psm == PSMCT16S || psm == PSMZ32 || psm == PSMZ24 ||
+           psm == PSMZ16 || psm == PSMZ16S;
+}
+
+// The bits a pixel of a buffer takes in memory: 32 for the 32- and 24-bit modes, 16 for the rest.
+constexpr uint32_t bufferBits(uint32_t psm) { return (psm & 3) == 2 ? 16 : 32; }
+
+// A frame buffer and the Z buffer drawn with it have to be of one group (GS p.26): PSMCT32, PSMCT24
+// and PSMCT16S go with PSMZ32, PSMZ24 and PSMZ16S, and PSMCT16 with PSMZ16 alone.
+constexpr bool sameFormatGroup(
+    uint32_t colourPsm,
+    uint32_t depthPsm)
+{
+    return (colourPsm == PSMCT16) == (depthPsm == PSMZ16);
+}
+
+// TEX0's TW and TH: the power of two that holds that many texels.
+constexpr uint32_t sizeLog2(uint32_t texels)
+{
+    uint32_t bits = 0;
+    while ((1u << bits) < texels)
+        ++bits;
+    return bits;
+}
 
 enum class Prim : uint32_t
 {

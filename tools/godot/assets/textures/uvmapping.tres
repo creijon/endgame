@@ -6,8 +6,6 @@
 script = ExtResource("1_gstex")
 Source = "res://assets/textures/uvmapping.png"
 Format = 4
-Page = 480
-ClutPage = -1
 Colours = 0
 Quantizer = 2
 Dither = false

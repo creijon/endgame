@@ -136,6 +136,18 @@ void Foundry::sendGS(
     }
 }
 
+void Foundry::sendChain(
+    const Packet &chain,
+    Path path)
+{
+    EG_ASSERT(chain.qwordAligned() && chain.qwords() > 0);
+    writeBackDataCache(); // what the chain points at may sit in the data cache
+    const dma::Channel channel = path == Path::vif1 ? dma::Channel::vif1 : dma::Channel::gif;
+    dma::wait(channel);
+    dma::sendChain(channel, chain.data(), path == Path::vif1);
+    dma::wait(channel);
+}
+
 void Foundry::writeBackDataCache() { FlushCache(0); }
 
 void Foundry::uploadVU1Program(

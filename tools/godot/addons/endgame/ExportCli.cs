@@ -15,7 +15,7 @@ namespace Endgame;
 ///
 ///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export [--out DIR]
 ///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode in.png -o out.etx
-///             --psm ct32|ct24|ct16|t8|t4 --page N [--clut-page N] [--colours N]
+///             --psm ct32|ct24|ct16|t8|t4 [--colours N]
 ///             [--quantize auto|mediancut|popular] [--dither]
 ///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode-mesh MESH -o out.ems
 ///             [--normal] [--st0] [--st1] [--color] [--packet-vertices N]
@@ -96,7 +96,7 @@ public partial class ExportCli : SceneTree
     private static int Usage()
     {
         GD.PrintErr("usage: ... -- export [--out DIR]");
-        GD.PrintErr("       ... -- encode in.png -o out.etx --psm ct32|ct24|ct16|t8|t4 --page N [--clut-page N] [--colours N] [--quantize auto|mediancut|popular] [--dither]");
+        GD.PrintErr("       ... -- encode in.png -o out.etx --psm ct32|ct24|ct16|t8|t4 [--colours N] [--quantize auto|mediancut|popular] [--dither]");
         GD.PrintErr("       ... -- encode-mesh res://model|mesh.tres|mesh.json -o out.ems [--normal] [--st0] [--st1] [--color] [--packet-vertices N]");
         GD.PrintErr("       ... -- export-scene scene.tscn -o out.esc [--no-names]");
         return 1;
@@ -123,8 +123,6 @@ public partial class ExportCli : SceneTree
         string? input = null;
         string? output = null;
         GsTextureFormat? format = null;
-        int? page = null;
-        int? clutPage = null;
         int? colours = null;
         QuantizerKind quantizer = QuantizerKind.Auto;
         bool dither = false;
@@ -146,12 +144,6 @@ public partial class ExportCli : SceneTree
                     break;
                 case "--psm":
                     format = GsTextureFormat.FromKey(Next()) ?? throw new GsTextureException($"unknown format {args[i]}; use ct32, ct24, ct16, t8 or t4");
-                    break;
-                case "--page":
-                    page = ParseInt(Next(), "--page");
-                    break;
-                case "--clut-page":
-                    clutPage = ParseInt(Next(), "--clut-page");
                     break;
                 case "--colours":
                     colours = ParseInt(Next(), "--colours");
@@ -175,14 +167,12 @@ public partial class ExportCli : SceneTree
                     break;
             }
         }
-        if (input == null || output == null || format == null || page == null)
+        if (input == null || output == null || format == null)
             return Usage();
 
         var options = new GsTextureOptions
         {
             Format = format,
-            Page = page.Value,
-            ClutPage = clutPage,
             Colours = colours,
             Quantizer = quantizer,
             Dither = dither,

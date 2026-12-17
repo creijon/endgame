@@ -1,6 +1,7 @@
 # Host tests: the encoders against ps2sdk's macros, the Packet alignment rules, the cube
 # projection, the .etx and .ems headers and s04_bunny's constants, frame chain and model of its
-# microprogram, and the GS memory layouts, then nlohmann/json with exceptions off as the EE build
+# microprogram, and the GS's memory (surfaces, texture pages and the chain that uploads a
+# texture), then nlohmann/json with exceptions off as the EE build
 # has it, then egScene's Scene and egApp's Config built the same way, then the texture tool (tools/png2gs.py, needs python3 with Pillow), then the
 # Godot exporters: textures against that tool, meshes read back with vum.py, and scenes loaded by
 # esc_dump, which is Scene's loader as a command (these need the Godot 4 mono binary, see
@@ -52,10 +53,12 @@ else
 	@echo "tests: no Godot 4 mono binary found (GODOT), skipping test_godot_export.py, test_godot_mesh.py and test_godot_scene.py"
 endif
 
-# The egGraphics sources the host test links as they are, to check the chain a frame builds and
-# the GS packets a memory layout comes to: hw.h's register accessors do nothing off the EE, and the
-# test has a PacketBuffer of its own.
-HOST_GRAPHICS_OBJS := $(BUILD)/host_frame_state.o $(BUILD)/host_dma.o $(BUILD)/host_gs_layout.o
+# The egGraphics sources the host test links as they are, to check the chain a frame builds, the
+# pages the MemoryManager hands out, the GS packets that follow from surfaces and the chain that
+# uploads a texture: hw.h's register accessors do nothing off the EE, and the test has a
+# PacketBuffer of its own.
+HOST_GRAPHICS_OBJS := $(BUILD)/host_frame_state.o $(BUILD)/host_dma.o $(BUILD)/host_surface.o \
+	$(BUILD)/host_memory_manager.o $(BUILD)/host_display.o $(BUILD)/host_texture.o
 # and the camera controllers, which are plain arithmetic
 HOST_DYNAMICS_OBJS := $(BUILD)/host_camera_controller.o
 # and egCore's Sphere
@@ -163,6 +166,6 @@ $(BUILD)/ee_clipping.elf: $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) $(EG_LIB_FILES
 clean:
 	rm -rf $(BUILD)
 
--include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_gs_layout.d $(BUILD)/host_camera_controller.d $(BUILD)/host_sphere.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d $(BUILD)/esc_dump.d $(BUILD)/test_config.d $(BUILD)/host_config.d
+-include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_surface.d $(BUILD)/host_memory_manager.d $(BUILD)/host_display.d $(BUILD)/host_texture.d $(BUILD)/host_camera_controller.d $(BUILD)/host_sphere.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d $(BUILD)/esc_dump.d $(BUILD)/test_config.d $(BUILD)/host_config.d
 
 .PHONY: all run test-godot ee clean

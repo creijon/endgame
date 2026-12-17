@@ -12,12 +12,6 @@ public sealed class GsTextureOptions
 {
     public GsTextureFormat Format { get; init; } = GsTextureFormat.T4;
 
-    /// <summary>First GS page of the texture (8 KB each, 0..511).</summary>
-    public int Page { get; init; }
-
-    /// <summary>GS page of the CLUT; null puts it on the page after the texture.</summary>
-    public int? ClutPage { get; init; }
-
     /// <summary>CLUT entries to use; null means the format's full CLUT.</summary>
     public int? Colours { get; init; }
 
@@ -32,23 +26,21 @@ public sealed class GsTextureInfo
     public int Width { get; init; }
     public int Height { get; init; }
     public GsTextureFormat Format { get; init; } = GsTextureFormat.Ct32;
-    public int Page { get; init; }
     public int Pages { get; init; }
     public int Tbw { get; init; }
     public bool PowerOfTwo { get; init; }
     public int Colours { get; init; }
     public string How { get; init; } = "direct";
-    public int? ClutPage { get; init; }
-    public int PacketQwords { get; init; }
+    public int Qwords { get; init; }
     public int Bytes { get; init; }
 
     public string Describe(
         string source,
         string destination)
     {
-        string colours = Colours > 0 ? $", {Colours} colours ({How}), CLUT page {ClutPage}" : "";
-        return $"{source}: {Width}x{Height} {Format.Name} at pages {Page}..{Page + Pages - 1}{colours}, "
-             + $"{PacketQwords} qwords -> {destination} ({Bytes} bytes)";
+        string colours = Colours > 0 ? $", {Colours} colours ({How})" : "";
+        return $"{source}: {Width}x{Height} {Format.Name}, {Pages} pages{colours}, "
+             + $"{Qwords} qwords -> {destination} ({Bytes} bytes)";
     }
 }
 
@@ -61,46 +53,29 @@ public sealed class GsTextureException : Exception
 }
 
 /// <summary>
-/// Turns an RGBA image into a .etx file: a 32-byte header and one GS packet that uploads the
-/// texture, then its CLUT if it has one, and ends with TEXFLUSH. The EE sends the packet as it is
-/// over PATH3 or wrapped in DIRECT over PATH2. The layout is the one documented at the top of
-/// tools/png2gs.py and read by endgame/graphics/include/graphics/texture.h; this class writes the same bytes
-/// as the Python tool for every direct-colour image and every indexed image whose colours fit the
-/// CLUT, and tests/test_godot_export.py checks that.
+/// Turns an RGBA image into a .etx file: a 32-byte header, then the texels as GS IMAGE packets and
+/// the CLUT, if there is one, as one more. Nothing in the file says where in GS memory the texture
+/// goes: the loader decides that and writes the registers that depend on it. The layout is the one
+/// documented at the top of tools/png2gs.py and read by
+/// endgame/graphics/include/graphics/texture.h; this class writes the same bytes as the Python
+/// tool for every direct-colour image and every indexed image whose colours fit the CLUT, and
+/// tests/test_godot_export.py checks that.
 /// </summary>
 public static class GsTextureEncoder
 {
     public const int HeaderSize = 32;
-    public const ushort Version = 1;
+    public const ushort Version = 2;
 
     private const int Qword = 16;
     private const int VramPages = 512;
-    private const int BlocksPerPage = 32;
     private const int MaxNloop = 0x7FFF; // NLOOP is 15 bits: one IMAGE GIFtag carries at most this many qwords
     private const byte NoClut = 0xFF;
     private const byte Psmct32 = 0x00;
 
-    private const int GifPacked = 0;
     private const int GifImage = 2;
-    private const int GifAd = 0xE;
-
-    private const int RegTexflush = 0x3F;
-    private const int RegBitbltbuf = 0x50;
-    private const int RegTrxpos = 0x51;
-    private const int RegTrxreg = 0x52;
-    private const int RegTrxdir = 0x53;
 
     /// <summary>PNG alpha 0..255 to GS alpha 0..0x80 (0x80 = 1.0).</summary>
     public static byte GsAlpha(int a) => (byte)((a * 128 + 127) / 255);
-
-    /// <summary>TW/TH: the power of two that covers n texels.</summary>
-    public static int Log2Size(int n)
-    {
-        int bits = 0;
-        while ((1 << bits) < n)
-            ++bits;
-        return bits;
-    }
 
     public static byte[] Encode(
         int width,
@@ -121,15 +96,12 @@ public static class GsTextureEncoder
         if (fmt.Bits <= 8 && tbw % 2 == 1)
             ++tbw; // 8- and 4-bit buffers are a multiple of 128 texels wide (GS p.27)
         int footprint = PageFootprint(fmt, height, tbw);
-        if (options.Page < 0 || options.Page + footprint > VramPages)
-            throw new GsTextureException($"pages {options.Page}..{options.Page + footprint - 1} do not fit in the {VramPages} pages of local memory");
-        int tbp = options.Page * BlocksPerPage;
+        if (footprint >= VramPages)
+            throw new GsTextureException($"{footprint} pages: local memory is {VramPages} pages, and the display's buffers are in it");
 
         byte[] texels;
         byte[]? clut = null;
-        int cbp = 0;
         byte cpsm = NoClut;
-        int? clutPage = null;
         int coloursUsed = 0;
         string how = "direct";
 
@@ -141,13 +113,6 @@ public static class GsTextureEncoder
             PaletteResult reduced = Quantizer.Reduce(width, height, rgba, wanted, options.Quantizer, options.Dither);
             texels = fmt.Bits == 8 ? reduced.Indices : PackNibbles(reduced.Indices);
             clut = BuildClut(reduced.Palette, fmt.Colours);
-            int page = options.ClutPage ?? options.Page + footprint;
-            if (page < 0 || page >= VramPages)
-                throw new GsTextureException($"CLUT page {page} is outside local memory");
-            if (page >= options.Page && page < options.Page + footprint)
-                throw new GsTextureException($"CLUT page {page} lies inside the texture's pages {options.Page}..{options.Page + footprint - 1}");
-            clutPage = page;
-            cbp = page * BlocksPerPage;
             cpsm = Psmct32;
             coloursUsed = reduced.Palette.Count;
             how = reduced.How;
@@ -164,18 +129,13 @@ public static class GsTextureEncoder
             };
         }
 
-        var packet = new MemoryStream();
-        Transfer(packet, tbp, tbw, fmt.Psm, width, height, texels);
+        var texelData = new MemoryStream();
+        ImageData(texelData, texels);
+        var clutData = new MemoryStream();
         if (clut != null)
-        {
-            (int clutWidth, int clutHeight) = ClutImageSize(fmt.Colours);
-            Transfer(packet, cbp, 1, Psmct32, clutWidth, clutHeight, clut);
-        }
-        GifTag(packet, 1, true, GifPacked, 1, GifAd);
-        Ad(packet, RegTexflush, 0);
-        int packetQwords = (int)(packet.Length / Qword);
-
-        ulong tex0 = Tex0(tbp, tbw, fmt.Psm, Log2Size(width), Log2Size(height), 1, 0, cbp, Psmct32, 0, 0, clut != null ? 1 : 0);
+            ImageData(clutData, clut);
+        int texelQwords = (int)(texelData.Length / Qword);
+        int clutQwords = (int)(clutData.Length / Qword);
 
         var file = new MemoryStream();
         using (var header = new BinaryWriter(file, System.Text.Encoding.ASCII, leaveOpen: true))
@@ -189,30 +149,28 @@ public static class GsTextureEncoder
             header.Write((ushort)height);
             header.Write(fmt.Psm);
             header.Write(cpsm);
-            header.Write((ushort)tbp);
             header.Write((ushort)tbw);
-            header.Write((ushort)cbp);
-            header.Write((ushort)HeaderSize);
-            header.Write((uint)packetQwords);
-            header.Write(tex0);
+            header.Write((ushort)footprint);
+            header.Write((uint)texelQwords);
+            header.Write((uint)clutQwords);
+            header.Write(0ul); // reserved
         }
         if (file.Length != HeaderSize)
             throw new InvalidOperationException("header is not 32 bytes");
-        packet.WriteTo(file);
+        texelData.WriteTo(file);
+        clutData.WriteTo(file);
 
         info = new GsTextureInfo
         {
             Width = width,
             Height = height,
             Format = fmt,
-            Page = options.Page,
             Pages = footprint,
             Tbw = tbw,
             PowerOfTwo = (width & (width - 1)) == 0 && (height & (height - 1)) == 0,
             Colours = coloursUsed,
             How = how,
-            ClutPage = clutPage,
-            PacketQwords = packetQwords,
+            Qwords = texelQwords + clutQwords,
             Bytes = (int)file.Length,
         };
         return file.ToArray();
@@ -228,7 +186,7 @@ public static class GsTextureEncoder
         return pagesPerRow * ((height + fmt.PageHeight - 1) / fmt.PageHeight);
     }
 
-    // --- register and tag encoders (GS p.79, p.125, p.144-146; GIFtag EE p.149) ---
+    // --- the GIFtag (EE p.149) ---
 
     private static void WriteU64(
         Stream s,
@@ -251,60 +209,6 @@ public static class GsTextureEncoder
         ulong low = (ulong)(uint)(nloop & 0x7FFF) | (eop ? 1ul << 15 : 0) | (ulong)(flg & 3) << 58 | (ulong)(nreg & 0xF) << 60;
         WriteU64(s, low);
         WriteU64(s, regs);
-    }
-
-    private static void Ad(
-        Stream s,
-        int reg,
-        ulong value)
-    {
-        WriteU64(s, value);
-        WriteU64(s, (ulong)reg);
-    }
-
-    private static ulong BitBltBuf(
-        int dbp,
-        int dbw,
-        int dpsm)
-    {
-        // DBP[45:32], DBW[53:48], DPSM[61:56] (GS p.133). The source fields in the low half stay 0:
-        // the host is the source.
-        return (ulong)(uint)(dbp & 0x3FFF) << 32 | (ulong)(dbw & 0x3F) << 48 | (ulong)(dpsm & 0x3F) << 56;
-    }
-
-    private static ulong TrxReg(
-        int width,
-        int height)
-    {
-        return (ulong)(uint)(width & 0xFFF) | (ulong)(height & 0xFFF) << 32;
-    }
-
-    public static ulong Tex0(
-        int tbp,
-        int tbw,
-        int psm,
-        int tw,
-        int th,
-        int tcc,
-        int tfx,
-        int cbp,
-        int cpsm,
-        int csm,
-        int csa,
-        int cld)
-    {
-        return (ulong)(uint)(tbp & 0x3FFF)
-             | (ulong)(tbw & 0x3F) << 14
-             | (ulong)(psm & 0x3F) << 20
-             | (ulong)(tw & 0xF) << 26
-             | (ulong)(th & 0xF) << 30
-             | (ulong)(tcc & 1) << 34
-             | (ulong)(tfx & 3) << 35
-             | (ulong)(cbp & 0x3FFF) << 37
-             | (ulong)(cpsm & 0xF) << 51
-             | (ulong)(csm & 1) << 55
-             | (ulong)(csa & 0x1F) << 56
-             | (ulong)(cld & 7) << 61;
     }
 
     // --- texel packing (GS p.79) ---
@@ -373,8 +277,6 @@ public static class GsTextureEncoder
         return order;
     }
 
-    public static (int Width, int Height) ClutImageSize(int entries) => entries == 256 ? (16, 16) : (8, 2);
-
     private static byte[] BuildClut(
         List<Rgba> palette,
         int entries)
@@ -393,25 +295,15 @@ public static class GsTextureEncoder
         return clut;
     }
 
-    // --- the packet ---
+    // --- the image data ---
 
-    /// <summary>One host-to-local transfer: the four registers, then IMAGE tags with the data.</summary>
-    private static void Transfer(
+    /// <summary>The data of one host-to-local transfer as IMAGE packets: GIFtags, each with its qwords.</summary>
+    private static void ImageData(
         Stream s,
-        int dbp,
-        int dbw,
-        int dpsm,
-        int width,
-        int height,
         byte[] data)
     {
         int padded = (data.Length + Qword - 1) / Qword * Qword;
         int qwords = padded / Qword;
-        GifTag(s, 4, false, GifPacked, 1, GifAd);
-        Ad(s, RegBitbltbuf, BitBltBuf(dbp, dbw, dpsm));
-        Ad(s, RegTrxpos, 0);
-        Ad(s, RegTrxreg, TrxReg(width, height));
-        Ad(s, RegTrxdir, 0);
         for (int start = 0; start < qwords; start += MaxNloop)
         {
             int count = Math.Min(MaxNloop, qwords - start);

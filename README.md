@@ -65,6 +65,93 @@ From my experience, this codebase will very quickly grow to be quite large.  So 
 
 The include paths will follow the pattern: `core/include/core/math.h`  `graphics/include/graphics/renderer.h`
 
+The main classes of a running application, and who owns what.  `App` is egApp's and the rest are egGraphics'.  An application derives from `App` and `Renderer`.
+
+```mermaid
+classDiagram
+    direction TB
+
+    class App {
+        <<abstract>>
+        +run(maxFrames)
+        #createRenderer(foundry, presenter)* Renderer
+        #update()
+    }
+    class Foundry {
+        +memory() MemoryManager
+        +sendGS(packet, path)
+        +sendChain(chain, path)
+        +uploadVU1Program(begin, end)
+    }
+    class MemoryManager {
+        +allocateSurface(extent, psm) SurfacePtr
+        +allocateTexture(pages, clut) TextureMemory
+        +collect()
+    }
+    class Surface {
+        +frame()
+        +zbuf(masked)
+        +dispfb()
+        +tex0(tfx, tcc)
+    }
+    class TextureMemory {
+        +tbp()
+        +cbp()
+    }
+    class Presenter {
+        +backBuffer() Surface
+        +frontBuffer() Surface
+        +depthBuffer() Surface
+        +presentPending()
+    }
+    class Conductor {
+        +renderFrame()
+    }
+    class Renderer {
+        <<abstract>>
+        +recordFrame(frame)
+        #prepare(frame)
+        #render(frame)*
+    }
+    class FrameStatePool {
+        +acquireFrame() FrameStateGuard
+    }
+    class FrameState {
+        +packet() Packet
+        +call(chain)
+    }
+    class GsTexture {
+        +tex0()
+        +upload(foundry, path)
+    }
+    class VuMesh {
+        +chain()
+    }
+
+    App *-- Foundry
+    App *-- Presenter
+    App *-- Conductor
+    Foundry *-- MemoryManager
+    MemoryManager *-- Surface
+    MemoryManager ..> TextureMemory
+    Presenter --> Foundry
+    Presenter o-- Surface : back, front, depth
+    Conductor --> Foundry
+    Conductor --> Presenter
+    Conductor *-- Renderer
+    Conductor *-- FrameStatePool
+    FrameStatePool *-- "2" FrameState
+    Renderer --> Foundry
+    Renderer ..> FrameState : records into
+    GsTexture *-- TextureMemory
+    GsTexture ..> Foundry : uploads through
+    FrameState ..> VuMesh : calls its chain
+```
+
+- Filled diamond: owns.  Open diamond: holds what another class allocated.
+- Arrow: keeps a reference.  Dashed arrow: uses.
+- Not shown: the scene, camera and controller classes, which the frame loop does not depend on.
+
 ## Building
 
 Development has been on Ubuntu 26.04 so far; nothing else has been tried.
@@ -144,7 +231,14 @@ The samples take their display settings from `samples/config/app.json` (t102), w
 - A key left out keeps the value shown above.
 - `make CONFIG=/path/to/other.json` builds the samples with another file.
 
-GS memory is laid out from its first page: a 32-bit back buffer, a 16-bit front buffer, the Z buffer, then textures. A frame is drawn into the back buffer and copied, dithered, to the front buffer after the next vertical sync. In 8 KB pages, of which the GS has 512:
+GS memory is handed out by the Foundry's `MemoryManager` (`endgame/graphics/include/graphics/memory_manager.h`):
+
+- The display's buffers come from the top: a 32-bit back buffer, a 16-bit front buffer, then the Z buffer.
+- Textures go from the first page up, placed when they are loaded. A CLUT takes one of eight places in a page under the buffers.
+- Off-screen surfaces take pages under the Z buffer and hand them back for textures when they are done.
+- A frame is drawn into the back buffer and copied, dithered, to the front buffer after the next vertical sync.
+
+In 8 KB pages, of which the GS has 512:
 
 | Buffers | Back | Front | Z at 32 bits (16) | Left for textures |
 | ------- | ---- | ----- | ----------------- | ----------------- |
@@ -175,14 +269,12 @@ Textures have a `GsTextureExport` a metadata resource beside them that defines:
 
 - source file
 - GS storage mode (PSMCT32, PSMCT24, PSMCT16, PSMT8 or PSMT4)
-- GS page for the texels
-- GS page for the CLUT, if the texture is palleted
 - color reduction
 - dithering
 
 ![The GsTextureExport resource in Godot's inspector](images/t003_godot_inspector.png)
 
-The export writes one `.etx` file per resource: a small header and a GS packet that uploads the texture and its CLUT (if it has one) to the pages chosen.  This is compatible with PATH3 or PATH2 uploads.
+The export writes one `.etx` file per resource: a small header, then the texels and the CLUT (if it has one) as GS image data.  The file does not say where in GS memory the texture goes: that is decided when it is loaded.  The upload works over PATH3 or PATH2.
 
 #### Meshes
 
@@ -224,7 +316,7 @@ The export can run either directly from the editor or as part of the endgame bui
 
 ```bash
 godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export --out ../build/endgame/assets
-godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode in.png -o out.etx --psm t4 --page 480 --quantize popular
+godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode in.png -o out.etx --psm t4 --quantize popular
 godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode-mesh res://assets/models/stanford-bunny.obj -o bunny.ems --normal --packet-vertices 128
 godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export-scene res://assets/scenes/paddock.tscn -o paddock.esc
 ```
@@ -236,7 +328,7 @@ tools/png2gs.py dump ../build/endgame/assets/uvmapping.etx
 tools/png2gs.py decode ../build/endgame/assets/uvmapping.etx -o check.png
 ```
 
-On the PS2 side `endgame/graphics/include/graphics/texture.h` reads the header, and `samples/src/s03_assets.S` shows how a sample embeds a file.
+On the PS2 side `endgame/graphics/include/graphics/texture.h` reads the header, takes the texture's pages from the Foundry's `MemoryManager` and builds its upload and its TEX0, and `samples/src/s03_assets.S` shows how a sample embeds a file.
 
 For meshes, `tests/vum.py` is the reader the tests use: it walks a `.ems` file's DMA chain and VIFcodes as the PS2 would. Run on a file, it prints the header and where the strip vertices go:
 
@@ -250,7 +342,7 @@ The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory'
 
 `make test` runs the host tests. It needs the host `g++` (C++20), the ps2sdk headers and Python 3 with Pillow; the Godot tests are skipped if no Godot is found.
 
-- `tests/test_encoders.cpp`: register encoders against ps2sdk's macros, packet alignment, the `.etx` and `.ems` headers, the GS memory layouts, and the maths behind each sample.
+- `tests/test_encoders.cpp`: register encoders against ps2sdk's macros, packet alignment, the `.etx` and `.ems` headers, GS memory (surfaces, texture pages and texture uploads), and the maths behind each sample.
 - `tests/test_json.cpp`: nlohmann/json with exceptions off.
 - `tests/test_scene.cpp`: the scene's three trees, loaded from JSON text.
 - `tests/test_config.cpp`: the display configuration, loaded from JSON text.

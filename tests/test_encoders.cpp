@@ -7,8 +7,10 @@
 // constants, the chain a frame that draws a mesh becomes, the model the EE test compares VU1 with
 // (bunny_model.h, tests/ee_bunny.cpp), and the orbit. Then s02_clipping's: its constants, clip
 // space and the guard band's bound, the model of its microprogram (clipping_model.h,
-// tests/ee_clipping.cpp), and the camera and the controller's sticks. And the GS's memory as a
-// DisplayConfig lays it out, with the display registers and GS packets that follow (gs_layout.h).
+// tests/ee_clipping.cpp), and the camera and the controller's sticks. And GS memory: the surfaces
+// and texture pages the MemoryManager hands out, the buffers each DisplayConfig takes with the
+// display registers and GS packets that follow, and the chain that uploads a .etx texture to the
+// pages it is given (surface.h, memory_manager.h, display.h, texture.h).
 
 #include "bunny_model.h"
 #include "clipping_model.h"
@@ -17,11 +19,13 @@
 #include "core/transform.h"
 #include "dynamics/camera_controller.h"
 #include "graphics/camera.h"
+#include "graphics/display.h"
 #include "graphics/frame_state.h"
-#include "graphics/gs_layout.h"
 #include "graphics/hw.h"
+#include "graphics/memory_manager.h"
 #include "graphics/mesh.h"
 #include "graphics/packet.h"
+#include "graphics/surface.h"
 #include "graphics/texture.h"
 #include "input/controller.h"
 #include "ps2sdk_reference.h"
@@ -36,6 +40,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <vector>
 
 namespace {
 
@@ -130,7 +135,7 @@ void testGSEncoders()
 
 void testTextureEncoders()
 {
-    // The TEX0 that tools/png2gs.py writes for uvmapping.png as PSMT4 at page 480, CLUT at 496.
+    // The TEX0 of uvmapping.png as PSMT4 with its texels at page 480 and its CLUT at page 496.
     CHECK_EQ(
         gs::tex0(480 * 32, 8, gs::PSMT4, 9, 9, true, gs::Tfx::modulate, 496 * 32, gs::PSMCT32, false, 0, 1),
         ref::tex0(480 * 32, 8, 0x14, 9, 9, 1, 0, 496 * 32, 0, 0, 0, 1));
@@ -169,48 +174,343 @@ void testTextureEncoders()
     CHECK_EQ(st.hi, floatBits(2.0f));
 }
 
-// The .etx header as tools/png2gs.py packs it ("<4sHHHBBHHHHIQ"), read back through texture.h.
-void testGsTextureHeader()
+// What the GS receives from a chain that uploads a texture: the chain followed as the DMAC follows
+// it (EE p.60), a cnt or end tag bringing the qwords after it and a ref tag those at its address,
+// which is somewhere in the file. Notes whether every tag's upper half is [NOP][DIRECT n] for the
+// n qwords it brings, which is what lets VIF1 take the chain.
+struct Received
 {
-    alignas(16) uint8_t file[32 + 16 * 2]{};
+    std::vector<Qword> qwords;
+    uint32_t tags = 0;
+    uint32_t refs = 0;
+    bool directs = true;
+    bool ended = false;
+};
+
+Received receive(
+    const Packet &chain,
+    const void *file,
+    uint32_t fileQwords)
+{
+    Received out;
+    const Qword *fileBegin = static_cast<const Qword *>(file);
+    const Qword *q = chain.data();
+    const Qword *end = q + chain.qwords();
+    while (q < end && !out.ended)
+    {
+        const uint32_t qwc = (uint32_t)(q->lo & 0xFFFF);
+        const dma::Id id = (dma::Id)(q->lo >> 28 & 7);
+        ++out.tags;
+        out.directs = out.directs && q->hi == dword(vif::nop(), vif::direct(qwc));
+        if (id == dma::Id::ref)
+        {
+            // ADDR is a physical address; on the host that is the low bits of the pointer.
+            const uint32_t address = (uint32_t)(q->lo >> 32 & 0x7FFFFFFF);
+            const uint32_t index = ((address - mem::physical(fileBegin)) & (uint32_t)mem::physicalMask) / 16;
+            EG_ASSERT(index + qwc <= fileQwords);
+            out.qwords.insert(out.qwords.end(), fileBegin + index, fileBegin + index + qwc);
+            ++out.refs;
+            ++q;
+        }
+        else
+        {
+            EG_ASSERT(id == dma::Id::cnt || id == dma::Id::end);
+            EG_ASSERT(q + 1 + qwc <= end);
+            out.qwords.insert(out.qwords.end(), q + 1, q + 1 + qwc);
+            out.ended = id == dma::Id::end;
+            q += 1 + qwc;
+        }
+    }
+    out.ended = out.ended && q == end;
+    return out;
+}
+
+bool sameQwords(
+    const std::vector<Qword> &a,
+    const std::vector<Qword> &b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (a[i].lo != b[i].lo || a[i].hi != b[i].hi)
+            return false;
+    return true;
+}
+
+// How many GS packets a run of GIF data is, 0 if it is not whole packets: each GIFtag is followed
+// by its data, and the last one alone has EOP.
+uint32_t gsPackets(const std::vector<Qword> &data)
+{
+    uint32_t packets = 0;
+    size_t i = 0;
+    while (i < data.size())
+    {
+        const uint64_t tag = data[i].lo;
+        const uint32_t nloop = (uint32_t)(tag & 0x7FFF);
+        const uint32_t nreg = (uint32_t)(tag >> 60 & 0xF);
+        const bool image = (tag >> 58 & 3) == (uint64_t)gif::Flg::image;
+        i += 1 + (image ? nloop : nloop * nreg);
+        if (tag >> 15 & 1)
+        {
+            ++packets;
+            if (i != data.size())
+                return 0;
+        }
+    }
+    return i == data.size() ? packets : 0;
+}
+
+// The registers of a host-to-local transfer as GIF data, as writeUploadChain() has to send them.
+void appendTransfer(
+    std::vector<Qword> &out,
+    uint32_t dbp,
+    uint32_t dbw,
+    uint32_t dpsm,
+    uint32_t width,
+    uint32_t height)
+{
+    out.push_back(gif::adTag(4, false));
+    out.push_back(gif::ad(gs::BITBLTBUF, ref::bitbltbuf(0, 0, 0, dbp, dbw, dpsm)));
+    out.push_back(gif::ad(gs::TRXPOS, 0));
+    out.push_back(gif::ad(gs::TRXREG, ref::trxreg(width, height)));
+    out.push_back(gif::ad(gs::TRXDIR, 0));
+}
+
+// A .etx file's header, field by field as tools/png2gs.py packs it ("<4sHHHBBHHIIQ").
+void writeTextureHeader(
+    Qword *file,
+    uint16_t width,
+    uint16_t height,
+    uint8_t psm,
+    uint8_t cpsm,
+    uint16_t tbw,
+    uint16_t pages,
+    uint32_t texelQwords,
+    uint32_t clutQwords)
+{
+    uint8_t *bytes = reinterpret_cast<uint8_t *>(file);
+    std::memset(bytes, 0, 32);
+    std::memcpy(bytes, "GSTX", 4);
+    const uint16_t version = 2;
+    std::memcpy(bytes + 4, &version, 2);
+    std::memcpy(bytes + 6, &width, 2);
+    std::memcpy(bytes + 8, &height, 2);
+    bytes[10] = psm;
+    bytes[11] = cpsm;
+    std::memcpy(bytes + 12, &tbw, 2);
+    std::memcpy(bytes + 14, &pages, 2);
+    std::memcpy(bytes + 16, &texelQwords, 4);
+    std::memcpy(bytes + 20, &clutQwords, 4);
+}
+
+// An IMAGE packet of n qwords, each marked so that one can be told from another.
+void writeImage(
+    Qword *packet,
+    uint32_t qwords,
+    uint64_t mark)
+{
+    packet[0] = gif::tag(qwords, false, false, 0, gif::Flg::image, 0, 0);
+    for (uint32_t i = 1; i <= qwords; ++i)
+        packet[i] = Qword{mark + i, ~(mark + i)};
+}
+
+// [t103] A .etx file says what a texture is and not where it goes: the MemoryManager says that when
+// the file is loaded, and GsTexture writes what depends on it, the chain that uploads the texture
+// and its TEX0.
+void testGsTexture()
+{
+    // uvmapping.etx as the export makes it, the header spelled out byte by byte: 512x512 PSMT4 is
+    // 16 pages of 128x128 texels; the texels are 8192 qwords behind one GIFtag and the 16-colour
+    // CLUT is 4 behind another.
+    constexpr uint32_t UV_TEXELS = 1 + 8192;
+    constexpr uint32_t UV_CLUT = 1 + 4;
+    constexpr uint32_t UV_QWORDS = 2 + UV_TEXELS + UV_CLUT;
+    static Qword uvFile[UV_QWORDS];
     // clang-format off
     const uint8_t header[32] = {
         'G',  'S',  'T',  'X',                           // magic
-        1,    0,                                         // version
+        2,    0,                                         // version
         0x00, 0x02,                                      // width 512
         0x00, 0x02,                                      // height 512
         0x14,                                            // PSMT4
         0x00,                                            // CLUT in PSMCT32
-        0x00, 0x3C,                                      // tbp 15360 (page 480)
         0x08, 0x00,                                      // tbw 8
-        0x00, 0x3E,                                      // cbp 15872 (page 496)
-        0x20, 0x00,                                      // packet at 32
-        0x02, 0x00, 0x00, 0x00,                          // 2 qwords of packet
-        0x00, 0x3C, 0x42, 0x65, 0x06, 0xC0, 0x07, 0x20}; // TEX0 0x2007c00665423c00
+        0x10, 0x00,                                      // 16 pages
+        0x01, 0x20, 0x00, 0x00,                          // 8193 qwords of texels
+        0x05, 0x00, 0x00, 0x00,                          // 5 qwords of CLUT
+        0,    0,    0,    0,    0,    0,    0,    0};    // reserved
     // clang-format on
-    for (int i = 0; i < 32; ++i)
-        file[i] = header[i];
-    file[32] = 0x01; // a GIFtag with NLOOP 1, then one data qword
-    file[32 + 1] = 0x80;
+    std::memcpy(uvFile, header, 32);
+    writeImage(uvFile + 2, 8192, 0x1000000);
+    writeImage(uvFile + 2 + UV_TEXELS, 4, 0x2000000);
 
-    const GsTexture texture(file);
-    CHECK_EQ(texture.width(), 512);
-    CHECK_EQ(texture.height(), 512);
-    CHECK_EQ(texture.psm(), gs::PSMT4);
-    CHECK(texture.hasClut());
-    CHECK_EQ(texture.header().tbp, 480 * 32);
-    CHECK_EQ(texture.header().tbw, 8);
-    CHECK_EQ(texture.header().cbp, 496 * 32);
-    CHECK_EQ(texture.tex0(), 0x2007c00665423c00ull);
-    CHECK_EQ(
-        texture.tex0(),
-        gs::tex0(480 * 32, 8, gs::PSMT4, 9, 9, true, gs::Tfx::modulate, 496 * 32, gs::PSMCT32, false, 0, 1));
-    CHECK_EQ(texture.packetQwords(), 2);
-    CHECK(texture.packet() == reinterpret_cast<const Qword *>(file + 32));
-    CHECK_EQ(texture.packet()[0].lo, 0x8001);
-    CHECK_EQ( // TFX, TCC and CLD replaced, the rest kept
-        texture.tex0(gs::Tfx::decal, false, 0),
-        gs::tex0(480 * 32, 8, gs::PSMT4, 9, 9, false, gs::Tfx::decal, 496 * 32, gs::PSMCT32, false, 0, 0));
+    GsTextureHeader read;
+    std::memcpy(&read, uvFile, sizeof read);
+    CHECK_EQ(read.version, GS_TEXTURE_VERSION);
+    CHECK_EQ(read.width, 512);
+    CHECK_EQ(read.height, 512);
+    CHECK_EQ(read.psm, gs::PSMT4);
+    CHECK_EQ(read.cpsm, gs::PSMCT32);
+    CHECK_EQ(read.tbw, 8);
+    CHECK_EQ(read.pages, 16);
+    CHECK_EQ(read.texelQwords, UV_TEXELS);
+    CHECK_EQ(read.clutQwords, UV_CLUT);
+    CHECK_EQ(read.reserved, 0);
+    CHECK_EQ(uploadChainQwords(read, uvFile), 17);
+
+    {
+        // With the default display's buffers at the top of memory, the texture is at the bottom
+        // and its CLUT in the highest page that was free, which is the one under the Z buffer.
+        MemoryManager memory;
+        const DisplaySurfaces display = allocateDisplaySurfaces(memory, DisplayConfig{});
+        const uint32_t clutPage = display.depth->page() - 1;
+        CHECK_EQ(clutPage, 111);
+
+        const GsTexture texture(uvFile, memory);
+        CHECK_EQ(texture.width(), 512);
+        CHECK_EQ(texture.height(), 512);
+        CHECK_EQ(texture.psm(), gs::PSMT4);
+        CHECK(texture.hasClut());
+        CHECK_EQ(texture.header().tbw, 8);
+        CHECK(static_cast<bool>(texture.memory()));
+        CHECK_EQ(texture.memory().page(), 0);
+        CHECK_EQ(texture.memory().pages(), 16);
+        CHECK_EQ(texture.memory().tbp(), 0);
+        CHECK_EQ(texture.memory().cbp(), clutPage * 32);
+        CHECK_EQ(memory.texturePages(), 16);
+        CHECK_EQ(memory.clutPages(), 1);
+        CHECK_EQ(memory.textures(), 1);
+
+        // TEX0 from the header and the address: TBP0, TBW, PSM, TW and TH 2^9, TCC, MODULATE, CBP,
+        // the CLUT in PSMCT32 and CSM1, and CLD 1 to load it.
+        CHECK_EQ(texture.tex0(), ref::tex0(0, 8, 0x14, 9, 9, 1, 0, clutPage * 32, 0, 0, 0, 1));
+        CHECK_EQ(texture.tex0(gs::Tfx::decal, false, 0), ref::tex0(0, 8, 0x14, 9, 9, 0, 1, clutPage * 32, 0, 0, 0, 0));
+
+        // The chain, qword by qword.
+        const Packet &chain = texture.uploadChain();
+        const Qword *q = chain.data();
+        CHECK_EQ(chain.qwords(), 17);
+        CHECK_EQ(q[0].lo, 0x10000005);              // cnt, 5 qwords
+        CHECK_EQ(q[0].hi, 0x5000000500000000ull);   // NOP, DIRECT 5
+        CHECK_EQ(q[1].lo, gif::adTag(4, false).lo); // four registers, no EOP
+        CHECK_EQ(q[1].lo, 4ull | 1ull << 60);
+        CHECK_EQ(q[1].hi, 0xE);
+        CHECK(q[2].hi == (uint64_t)gs::BITBLTBUF && q[2].lo == ref::bitbltbuf(0, 0, 0, 0, 8, 0x14));
+        CHECK(q[3].hi == (uint64_t)gs::TRXPOS && q[3].lo == 0);
+        CHECK(q[4].hi == (uint64_t)gs::TRXREG && q[4].lo == ref::trxreg(512, 512));
+        CHECK(q[5].hi == (uint64_t)gs::TRXDIR && q[5].lo == 0);
+        CHECK_EQ(q[6].lo, dma::tag(UV_TEXELS, dma::Id::ref, mem::physical(uvFile + 2))); // the texels, in the file
+        CHECK_EQ(q[6].lo & 0xFFFF, 8193);
+        CHECK_EQ(q[6].lo >> 28 & 7, 3);
+        CHECK_EQ(q[6].hi, (uint64_t)(0x50000000u | 8193) << 32);
+        CHECK_EQ(q[7].lo, 0x10000005);
+        CHECK(q[9].hi == (uint64_t)gs::BITBLTBUF && q[9].lo == ref::bitbltbuf(0, 0, 0, clutPage * 32, 1, 0));
+        CHECK(q[11].hi == (uint64_t)gs::TRXREG && q[11].lo == ref::trxreg(8, 2)); // 16 colours: 8 by 2
+        CHECK_EQ(q[13].lo, dma::tag(UV_CLUT, dma::Id::ref, mem::physical(uvFile + 2 + UV_TEXELS)));
+        CHECK_EQ(q[13].hi, (uint64_t)(0x50000000u | 5) << 32);
+        CHECK_EQ(q[14].lo, 0x70000002); // end, 2 qwords
+        CHECK_EQ(q[14].hi, 0x5000000200000000ull);
+        CHECK_EQ(q[15].lo, 1ull | 1ull << 15 | 1ull << 60); // one register, EOP
+        CHECK(q[16].hi == (uint64_t)gs::TEXFLUSH);
+
+        // What reaches the GS is one packet: the registers of the transfer, the file's texels,
+        // the same for the CLUT, and TEXFLUSH.
+        const Received received = receive(chain, uvFile, UV_QWORDS);
+        CHECK(received.ended);
+        CHECK(received.directs);
+        CHECK_EQ(received.tags, 5);
+        CHECK_EQ(received.refs, 2);
+        std::vector<Qword> want;
+        appendTransfer(want, 0, 8, 0x14, 512, 512);
+        want.insert(want.end(), uvFile + 2, uvFile + 2 + UV_TEXELS);
+        appendTransfer(want, clutPage * 32, 1, 0x00, 8, 2);
+        want.insert(want.end(), uvFile + 2 + UV_TEXELS, uvFile + UV_QWORDS);
+        want.push_back(gif::adTag(1, true));
+        want.push_back(gif::ad(gs::TEXFLUSH, 0));
+        CHECK_EQ(received.qwords.size(), 5 + UV_TEXELS + 5 + UV_CLUT + 2);
+        CHECK(sameQwords(received.qwords, want));
+        CHECK_EQ(gsPackets(received.qwords), 1);
+
+        {
+            // The same file again is another texture: the pages after the first, and the next
+            // place in the CLUT page.
+            const GsTexture second(uvFile, memory);
+            CHECK_EQ(second.memory().page(), 16);
+            CHECK_EQ(second.memory().cbp(), clutPage * 32 + 4);
+            CHECK_EQ(second.tex0(), ref::tex0(16 * 32, 8, 0x14, 9, 9, 1, 0, clutPage * 32 + 4, 0, 0, 0, 1));
+            CHECK_EQ(second.uploadChain().data()[2].lo, ref::bitbltbuf(0, 0, 0, 16 * 32, 8, 0x14));
+            CHECK_EQ(second.uploadChain().data()[9].lo, ref::bitbltbuf(0, 0, 0, clutPage * 32 + 4, 1, 0));
+            CHECK_EQ(memory.texturePages(), 32);
+            CHECK_EQ(memory.clutPages(), 1);
+        }
+        // It hands its pages back when it goes, and they are free once the GS has finished.
+        CHECK_EQ(memory.texturePages(), 16);
+        CHECK_EQ(memory.pendingPages(), 16);
+        memory.collect();
+        CHECK_EQ(memory.pendingPages(), 0);
+        CHECK_EQ(memory.freePages(), GS_PAGES - 400 - 16 - 1);
+    }
+
+    {
+        // Direct colour, and texels in more than one IMAGE packet: 64x64 PSMCT32 is two pages and
+        // 1024 qwords, here as 512 and 512. No CLUT, so one transfer, and TEX0 has no CBP or CLD.
+        constexpr uint32_t QWORDS = 2 + 513 + 513;
+        static Qword file[QWORDS];
+        writeTextureHeader(file, 64, 64, gs::PSMCT32, GS_TEXTURE_NO_CLUT, 1, 2, 1026, 0);
+        writeImage(file + 2, 512, 0x3000000);
+        writeImage(file + 2 + 513, 512, 0x4000000);
+
+        MemoryManager memory;
+        TextureMemory below = memory.allocateTexture(7, false);
+        const GsTexture texture(file, memory);
+        CHECK(!texture.hasClut());
+        CHECK_EQ(texture.memory().page(), 7);
+        CHECK_EQ(texture.memory().pages(), 2);
+        CHECK(!texture.memory().hasClut());
+        CHECK_EQ(memory.clutPages(), 0);
+        CHECK_EQ(texture.tex0(), ref::tex0(7 * 32, 1, 0x00, 6, 6, 1, 0, 0, 0, 0, 0, 0));
+
+        const Packet &chain = texture.uploadChain();
+        CHECK_EQ(chain.qwords(), 6 + 2 + 3);
+        CHECK_EQ(uploadChainQwords(texture.header(), file), 11);
+        CHECK_EQ(chain.data()[6].lo, dma::tag(513, dma::Id::ref, mem::physical(file + 2)));
+        CHECK_EQ(chain.data()[7].lo, dma::tag(513, dma::Id::ref, mem::physical(file + 2 + 513)));
+        const Received received = receive(chain, file, QWORDS);
+        CHECK(received.ended && received.directs);
+        CHECK_EQ(received.refs, 2);
+        std::vector<Qword> want;
+        appendTransfer(want, 7 * 32, 1, 0x00, 64, 64);
+        want.insert(want.end(), file + 2, file + QWORDS);
+        want.push_back(gif::adTag(1, true));
+        want.push_back(gif::ad(gs::TEXFLUSH, 0));
+        CHECK(sameQwords(received.qwords, want));
+        CHECK_EQ(gsPackets(received.qwords), 1);
+    }
+
+    {
+        // 256 colours: the CLUT is a 16 by 16 image, 64 qwords, and takes all four blocks of its place.
+        constexpr uint32_t QWORDS = 2 + 513 + 65;
+        static Qword file[QWORDS];
+        writeTextureHeader(file, 128, 64, gs::PSMT8, gs::PSMCT32, 2, 1, 513, 65);
+        writeImage(file + 2, 512, 0x5000000);
+        writeImage(file + 2 + 513, 64, 0x6000000);
+
+        MemoryManager memory;
+        const GsTexture texture(file, memory);
+        CHECK_EQ(texture.memory().page(), 0);
+        CHECK_EQ(texture.memory().cbp(), 511 * 32); // nothing else has the top page
+        CHECK_EQ(texture.tex0(), ref::tex0(0, 2, 0x13, 7, 6, 1, 0, 511 * 32, 0, 0, 0, 1));
+        const Qword *q = texture.uploadChain().data();
+        CHECK_EQ(texture.uploadChain().qwords(), 17);
+        CHECK_EQ(q[2].lo, ref::bitbltbuf(0, 0, 0, 0, 2, 0x13));
+        CHECK_EQ(q[4].lo, ref::trxreg(128, 64));
+        CHECK_EQ(q[9].lo, ref::bitbltbuf(0, 0, 0, 511 * 32, 1, 0));
+        CHECK_EQ(q[11].lo, ref::trxreg(16, 16));
+        const Received received = receive(texture.uploadChain(), file, QWORDS);
+        CHECK(received.ended && received.directs);
+        CHECK_EQ(received.qwords.size(), 5 + 513 + 5 + 65 + 2);
+        CHECK_EQ(gsPackets(received.qwords), 1);
+    }
 }
 
 // A whole .ems file: one triangle, positions only, as the Godot exporter writes it
@@ -418,10 +718,389 @@ void testPacket()
     CHECK_EQ(storage[1].hi, 0x61);
 }
 
+// [t102] A Surface: the pages a buffer takes, the formats, and the registers that follow from where
+// the MemoryManager put it.
+void testSurface()
+{
+    // A page is 64 pixels wide, and 32 lines at 32 bits a pixel or 64 at 16; what is left over at
+    // the right or at the bottom takes whole pages too.
+    CHECK_EQ(bufferPages({640, 512}, 32), 160);
+    CHECK_EQ(bufferPages({640, 512}, 16), 80);
+    CHECK_EQ(bufferPages({640, 480}, 32), 150);
+    CHECK_EQ(bufferPages({640, 480}, 16), 80); // 7.5 rows of pages are 8
+    CHECK_EQ(bufferPages({512, 448}, 32), 112);
+    CHECK_EQ(bufferPages({320, 256}, 32), 40);
+    CHECK_EQ(bufferPages({320, 256}, 16), 20);
+    CHECK_EQ(bufferPages({64, 32}, 32), 1);
+    CHECK_EQ(bufferPages({65, 33}, 32), 4);
+    CHECK_EQ(bufferPages({100, 100}, 32), 2 * 4);
+    CHECK_EQ(bufferPages({1, 1}, 16), 1);
+
+    // The Z modes as BITBLTBUF and TEX0 name them (GS p.27); ZBUF.PSM is their low four bits.
+    CHECK_EQ(gs::PSMZ32, 0x30);
+    CHECK_EQ(gs::PSMZ24, 0x31);
+    CHECK_EQ(gs::PSMZ16, 0x32);
+    CHECK_EQ(gs::PSMZ16S, 0x3A);
+    CHECK_EQ(gs::zbuf(280, gs::PSMZ32, false), ref::zbuf(280, 0, 0));
+    CHECK_EQ(gs::zbuf(280, gs::PSMZ16S, true), ref::zbuf(280, 0xA, 1));
+    CHECK_EQ(gs::zbuf(280, gs::PSMZ16, true), ref::zbuf(280, 2, 1));
+    for (uint32_t psm : {gs::PSMZ32, gs::PSMZ24, gs::PSMZ16, gs::PSMZ16S})
+        CHECK(gs::isDepthFormat(psm) && gs::isBufferFormat(psm));
+    for (uint32_t psm : {gs::PSMCT32, gs::PSMCT24, gs::PSMCT16, gs::PSMCT16S})
+        CHECK(!gs::isDepthFormat(psm) && gs::isBufferFormat(psm));
+    for (uint32_t psm : {gs::PSMT8, gs::PSMT4})
+        CHECK(!gs::isDepthFormat(psm) && !gs::isBufferFormat(psm));
+    for (uint32_t psm : {gs::PSMCT32, gs::PSMCT24, gs::PSMZ32, gs::PSMZ24})
+        CHECK_EQ(gs::bufferBits(psm), 32);
+    for (uint32_t psm : {gs::PSMCT16, gs::PSMCT16S, gs::PSMZ16, gs::PSMZ16S})
+        CHECK_EQ(gs::bufferBits(psm), 16);
+
+    // One group of formats for a frame buffer and its Z buffer (GS p.26): PSMCT16 goes with PSMZ16
+    // and nothing else does.
+    for (uint32_t colour : {gs::PSMCT32, gs::PSMCT24, gs::PSMCT16S})
+    {
+        for (uint32_t depth : {gs::PSMZ32, gs::PSMZ24, gs::PSMZ16S})
+            CHECK(gs::sameFormatGroup(colour, depth));
+        CHECK(!gs::sameFormatGroup(colour, gs::PSMZ16));
+    }
+    CHECK(gs::sameFormatGroup(gs::PSMCT16, gs::PSMZ16));
+    CHECK(!gs::sameFormatGroup(gs::PSMCT16, gs::PSMZ32) && !gs::sameFormatGroup(gs::PSMCT16, gs::PSMZ16S));
+
+    CHECK_EQ(gs::sizeLog2(1), 0);
+    CHECK_EQ(gs::sizeLog2(64), 6);
+    CHECK_EQ(gs::sizeLog2(65), 7);
+    CHECK_EQ(gs::sizeLog2(480), 9);
+    CHECK_EQ(gs::sizeLog2(512), 9);
+    CHECK_EQ(gs::sizeLog2(640), 10);
+    CHECK_EQ(gs::sizeLog2(1024), 10);
+
+    // Surfaces come from the top of memory, each under the last: a quarter-size colour buffer and
+    // two Z buffers for it, one of each group.
+    MemoryManager memory;
+    const SurfacePtr colour = memory.allocateSurface({320, 256}, gs::PSMCT32);
+    const SurfacePtr depth = memory.allocateSurface({320, 256}, gs::PSMZ16S);
+    const SurfacePtr depth16 = memory.allocateSurface({320, 256}, gs::PSMZ16);
+    CHECK(colour && depth && depth16);
+    CHECK_EQ(colour->page(), 472);
+    CHECK_EQ(colour->pages(), 40);
+    CHECK_EQ(colour->end(), GS_PAGES);
+    CHECK_EQ(colour->width64(), 5);
+    CHECK_EQ(colour->bits(), 32);
+    CHECK(!colour->isDepth());
+    CHECK_EQ(colour->extent().width, 320);
+    CHECK_EQ(colour->extent().height, 256);
+    CHECK_EQ(depth->page(), 452);
+    CHECK_EQ(depth->pages(), 20);
+    CHECK_EQ(depth->end(), colour->page());
+    CHECK_EQ(depth->bits(), 16);
+    CHECK(depth->isDepth());
+    CHECK_EQ(depth16->page(), 432);
+
+    // The registers a surface gives: FRAME to draw into it, ZBUF to test against it, DISPFB to
+    // show it, and TEX0 to read it as a texture of the power of two that holds it (512 by 256),
+    // which a Z surface can be as well.
+    CHECK_EQ(colour->frame(), ref::frame(472, 5, 0x00, 0));
+    CHECK_EQ(colour->frame(0xFF000000), ref::frame(472, 5, 0x00, 0xFF000000));
+    CHECK_EQ(depth->zbuf(false), ref::zbuf(452, 0xA, 0));
+    CHECK_EQ(depth->zbuf(true), ref::zbuf(452, 0xA, 1));
+    CHECK_EQ(depth16->zbuf(false), ref::zbuf(432, 0x2, 0));
+    CHECK_EQ(colour->scissor(), ref::scissor(0, 319, 0, 255));
+    CHECK_EQ(colour->dispfb(), ref::dispfb(472, 5, 0x00, 0, 0));
+    CHECK_EQ(colour->tex0(gs::Tfx::decal, false), ref::tex0(472 * 32, 5, 0x00, 9, 8, 0, 1, 0, 0, 0, 0, 0));
+    CHECK_EQ(colour->tex0(gs::Tfx::modulate, true), ref::tex0(472 * 32, 5, 0x00, 9, 8, 1, 0, 0, 0, 0, 0, 0));
+    CHECK_EQ(depth->tex0(gs::Tfx::decal, false), ref::tex0(452 * 32, 5, 0x3A, 9, 8, 0, 1, 0, 0, 0, 0, 0));
+
+    // What can be drawn together: a colour surface and a Z surface of its width and group, with
+    // lines enough.
+    const SurfacePtr small = memory.allocateSurface({256, 256}, gs::PSMZ32);
+    const SurfacePtr tall = memory.allocateSurface({320, 512}, gs::PSMZ32);
+    const SurfacePtr colour16 = memory.allocateSurface({320, 256}, gs::PSMCT16);
+    CHECK(drawsWith(*colour, *depth));
+    CHECK(!drawsWith(*colour, *depth16)); // PSMCT32 with PSMZ16
+    CHECK(drawsWith(*colour16, *depth16));
+    CHECK(!drawsWith(*colour16, *depth));
+    CHECK(!drawsWith(*colour, *small)); // 4 pages across, not 5
+    CHECK(drawsWith(*colour, *tall));
+    CHECK(!drawsWith(*depth, *colour));
+    CHECK(!drawsWith(*colour, *colour));
+    CHECK_EQ(memory.surfaces(), 6);
+}
+
+// [t102] The MemoryManager: surfaces from the top, textures from the bottom, CLUTs eight to a page,
+// and what is handed back free again once the GS has finished with it.
+void testMemoryManager()
+{
+    {
+        MemoryManager memory;
+        CHECK_EQ(memory.freePages(), GS_PAGES);
+        CHECK_EQ(memory.largestFreeRun(), GS_PAGES);
+        CHECK_EQ(memory.surfaceFloor(), GS_PAGES);
+
+        // Textures: the lowest run of pages that holds each.
+        TextureMemory a = memory.allocateTexture(16, false);
+        TextureMemory b = memory.allocateTexture(8, false);
+        TextureMemory c = memory.allocateTexture(4, false);
+        CHECK(a && b && c);
+        CHECK_EQ(a.page(), 0);
+        CHECK_EQ(b.page(), 16);
+        CHECK_EQ(c.page(), 24);
+        CHECK_EQ(a.tbp(), 0);
+        CHECK_EQ(b.tbp(), 16 * 32);
+        CHECK(!a.hasClut());
+        CHECK_EQ(memory.texturePages(), 28);
+        CHECK_EQ(memory.textures(), 3);
+        CHECK_EQ(memory.freePages(), GS_PAGES - 28);
+
+        // One handed back is not free until collect(): a frame on its way to the GS may read it.
+        b = TextureMemory();
+        CHECK(!b);
+        CHECK_EQ(memory.texturePages(), 20);
+        CHECK_EQ(memory.pendingPages(), 8);
+        CHECK_EQ(memory.freePages(), GS_PAGES - 28);
+        TextureMemory d = memory.allocateTexture(8, false);
+        CHECK_EQ(d.page(), 28);
+        memory.collect();
+        CHECK_EQ(memory.pendingPages(), 0);
+        CHECK_EQ(memory.freePages(), GS_PAGES - 28);
+
+        // Then the gap is the lowest place for whatever fits it, and too small for anything larger.
+        // Nothing is moved to make room.
+        TextureMemory e = memory.allocateTexture(12, false);
+        CHECK_EQ(e.page(), 36);
+        TextureMemory f = memory.allocateTexture(6, false);
+        CHECK_EQ(f.page(), 16);
+        TextureMemory g = memory.allocateTexture(2, false);
+        CHECK_EQ(g.page(), 22);
+        TextureMemory h = memory.allocateTexture(1, false);
+        CHECK_EQ(h.page(), 48);
+
+        // Moving one moves the right to its pages: what it is moved from is empty and hands
+        // nothing back, and what it is moved onto hands back what it had.
+        TextureMemory moved(std::move(a));
+        CHECK(moved && !a);
+        CHECK_EQ(moved.page(), 0);
+        CHECK_EQ(moved.pages(), 16);
+        CHECK_EQ(memory.textures(), 7);
+        h = std::move(g);
+        CHECK(h && !g);
+        CHECK_EQ(h.page(), 22);
+        CHECK_EQ(memory.textures(), 6);
+        CHECK_EQ(memory.pendingPages(), 1); // page 48
+        memory.collect();
+        TextureMemory again = memory.allocateTexture(1, false);
+        CHECK_EQ(again.page(), 48); // everything below it is taken
+    }
+
+    {
+        // No room: an empty TextureMemory or SurfacePtr, and nothing changed.
+        MemoryManager memory;
+        const DisplaySurfaces display = allocateDisplaySurfaces(memory, DisplayConfig{});
+        CHECK_EQ(memory.largestFreeRun(), 112);
+        TextureMemory tooBig = memory.allocateTexture(113, false);
+        CHECK(!tooBig);
+        CHECK_EQ(tooBig.pages(), 0);
+        SurfacePtr noRoom = memory.allocateSurface({640, 512}, gs::PSMCT32);
+        CHECK(!noRoom);
+        CHECK_EQ(memory.freePages(), 112);
+        CHECK_EQ(memory.textures(), 0);
+        CHECK_EQ(memory.surfaces(), 3);
+
+        // All of it for one texture leaves no page for its CLUT, and then it gets neither.
+        TextureMemory noClut = memory.allocateTexture(112, true);
+        CHECK(!noClut);
+        CHECK_EQ(memory.freePages(), 112);
+        CHECK_EQ(memory.clutPages(), 0);
+        TextureMemory fits = memory.allocateTexture(111, true);
+        CHECK(fits && fits.hasClut());
+        CHECK_EQ(fits.page(), 0);
+        CHECK_EQ(fits.cbp(), 111 * 32);
+        CHECK_EQ(memory.freePages(), 0);
+        CHECK_EQ(memory.largestFreeRun(), 0);
+    }
+
+    {
+        // An off-screen surface comes and goes: it takes the pages under the display's, and when it
+        // has gone they are the textures' again.
+        MemoryManager memory;
+        const DisplaySurfaces display = allocateDisplaySurfaces(memory, DisplayConfig{});
+        const uint32_t floor = display.depth->page();
+        CHECK_EQ(floor, 112);
+        TextureMemory texture = memory.allocateTexture(64, false);
+        {
+            const SurfacePtr quarter = memory.allocateSurface({320, 256}, gs::PSMCT32);
+            CHECK(quarter != nullptr);
+            CHECK_EQ(quarter->pages(), 40);
+            CHECK_EQ(quarter->end(), floor);
+            CHECK_EQ(memory.surfaceFloor(), floor - 40);
+            CHECK_EQ(memory.surfaces(), 4);
+            CHECK_EQ(memory.surfacePages(), 440);
+            CHECK_EQ(memory.largestFreeRun(), 8);
+            CHECK(!memory.allocateTexture(9, false));
+
+            // Each can be drawn with the display's Z buffer only if it is as wide: this one is not.
+            CHECK(!drawsWith(*quarter, *display.depth));
+        }
+        CHECK_EQ(memory.surfaces(), 3);
+        CHECK_EQ(memory.surfacePages(), 400);
+        CHECK_EQ(memory.surfaceFloor(), floor);
+        CHECK_EQ(memory.pendingPages(), 40);
+        CHECK(!memory.allocateTexture(9, false)); // not before the GS has finished with it
+        memory.collect();
+        CHECK_EQ(memory.largestFreeRun(), 48);
+        TextureMemory large = memory.allocateTexture(48, false);
+        CHECK(static_cast<bool>(large));
+        CHECK_EQ(large.page(), 64);
+
+        // And the surfaces themselves are no more than MAX_SURFACES at once, their places reused.
+        for (int i = 0; i < 20; ++i)
+        {
+            large = TextureMemory();
+            memory.collect();
+            const SurfacePtr again = memory.allocateSurface({320, 256}, gs::PSMCT16S);
+            CHECK(again && again->end() == floor && again->pages() == 20);
+        }
+    }
+
+    {
+        // CLUTs: four blocks each, eight to a page, the page the highest that is free. A page is
+        // taken when the first of its eight is and is an ordinary page again when the last has gone.
+        MemoryManager memory;
+        const SurfacePtr top = memory.allocateSurface({64, 32}, gs::PSMCT32); // page 511
+        TextureMemory textures[17];
+        for (uint32_t i = 0; i < 8; ++i)
+        {
+            textures[i] = memory.allocateTexture(1, true);
+            CHECK(textures[i] && textures[i].hasClut());
+            CHECK_EQ(textures[i].page(), i);
+            CHECK_EQ(textures[i].cbp(), 510 * 32 + i * MemoryManager::CLUT_BLOCKS);
+        }
+        CHECK_EQ(memory.clutPages(), 1);
+        CHECK_EQ(MemoryManager::CLUTS_PER_PAGE, 8);
+        for (uint32_t i = 8; i < 17; ++i)
+            textures[i] = memory.allocateTexture(1, true);
+        CHECK_EQ(textures[8].cbp(), 509 * 32);
+        CHECK_EQ(textures[15].cbp(), 509 * 32 + 28);
+        CHECK_EQ(textures[16].cbp(), 508 * 32);
+        CHECK_EQ(memory.clutPages(), 3);
+        CHECK_EQ(memory.freePages(), GS_PAGES - 1 - 17 - 3);
+
+        // A surface made now goes under the CLUT pages.
+        {
+            const SurfacePtr under = memory.allocateSurface({128, 64}, gs::PSMCT32);
+            CHECK_EQ(under->end(), 508);
+        }
+
+        // A place handed back is the next one used, once collected.
+        textures[3] = TextureMemory();
+        TextureMemory early = memory.allocateTexture(1, true);
+        CHECK_EQ(early.cbp(), 508 * 32 + 4); // not the one handed back: the GS may still read it
+        memory.collect();
+        TextureMemory late = memory.allocateTexture(1, true);
+        CHECK_EQ(late.cbp(), 510 * 32 + 3 * MemoryManager::CLUT_BLOCKS);
+        CHECK_EQ(late.page(), 3);
+
+        // The second page's eight all gone: the page is free, and the others are as they were.
+        for (uint32_t i = 8; i < 16; ++i)
+            textures[i] = TextureMemory();
+        CHECK_EQ(memory.clutPages(), 3);
+        memory.collect();
+        CHECK_EQ(memory.clutPages(), 2);
+        CHECK_EQ(textures[16].cbp(), 508 * 32);
+        const SurfacePtr inGap = memory.allocateSurface({64, 32}, gs::PSMCT32);
+        CHECK_EQ(inGap->page(), 509);
+    }
+
+    {
+        // Many allocations and frees in no order, against a map kept here: nothing ever shares a
+        // page with anything else, and the counts agree.
+        MemoryManager memory;
+        const DisplaySurfaces display = allocateDisplaySurfaces(memory, DisplayConfig{VideoStandard::ntsc, 512, 16});
+        constexpr uint32_t SLOTS = 24;
+        TextureMemory textures[SLOTS];
+        SurfacePtr surfaces[4];
+        uint32_t seed = 12345;
+        const auto random = [&seed](uint32_t below) {
+            seed = seed * 1664525u + 1013904223u;
+            return (seed >> 8) % below;
+        };
+        bool disjoint = true;
+        bool counted = true;
+        for (int step = 0; step < 4000; ++step)
+        {
+            const uint32_t slot = random(SLOTS);
+            if (random(8) == 0)
+            {
+                SurfacePtr &surface = surfaces[random(4)];
+                if (surface)
+                    surface.reset();
+                else
+                    surface = memory.allocateSurface({64 * (1 + random(5)), 32 * (1 + random(8))}, gs::PSMCT32);
+            }
+            else if (textures[slot])
+                textures[slot] = TextureMemory();
+            else
+                textures[slot] = memory.allocateTexture(1 + random(32), random(2) == 0);
+            if (random(4) == 0)
+                memory.collect();
+
+            uint8_t owners[GS_PAGES] = {};
+            uint32_t texturePages = 0;
+            uint32_t surfacePages = 0;
+            uint32_t clutBlocks[SLOTS];
+            uint32_t cluts = 0;
+            const auto claim = [&owners, &disjoint](uint32_t page, uint32_t pages) {
+                for (uint32_t i = page; i < page + pages; ++i)
+                    disjoint = disjoint && i < GS_PAGES && owners[i]++ == 0;
+            };
+            for (const SurfacePtr *surface : {&display.back, &display.front, &display.depth})
+                claim((*surface)->page(), (*surface)->pages());
+            surfacePages += display.back->pages() + display.front->pages() + display.depth->pages();
+            for (const SurfacePtr &surface : surfaces)
+            {
+                if (!surface)
+                    continue;
+                claim(surface->page(), surface->pages());
+                surfacePages += surface->pages();
+            }
+            for (const TextureMemory &texture : textures)
+            {
+                if (!texture)
+                    continue;
+                claim(texture.page(), texture.pages());
+                texturePages += texture.pages();
+                if (texture.hasClut())
+                    clutBlocks[cluts++] = texture.cbp();
+            }
+            // A CLUT's page is nobody's pages, and no two CLUTs have one place.
+            for (uint32_t i = 0; i < cluts; ++i)
+            {
+                disjoint = disjoint && clutBlocks[i] % MemoryManager::CLUT_BLOCKS == 0 &&
+                           owners[clutBlocks[i] / BLOCKS_PER_PAGE] == 0;
+                for (uint32_t j = 0; j < i; ++j)
+                    disjoint = disjoint && clutBlocks[i] != clutBlocks[j];
+            }
+            counted = counted && memory.texturePages() == texturePages && memory.surfacePages() == surfacePages &&
+                      memory.freePages() + memory.pendingPages() + texturePages + surfacePages + memory.clutPages() ==
+                          GS_PAGES;
+        }
+        CHECK(disjoint);
+        CHECK(counted);
+        for (TextureMemory &texture : textures)
+            texture = TextureMemory();
+        for (SurfacePtr &surface : surfaces)
+            surface.reset();
+        memory.collect();
+        CHECK_EQ(memory.textures(), 0);
+        CHECK_EQ(memory.clutPages(), 0);
+        CHECK_EQ(memory.freePages(), GS_PAGES - memory.surfacePages());
+        CHECK_EQ(memory.largestFreeRun(), display.depth->page());
+    }
+}
+
 // [t102] The eight display configurations, and the pages each buffer comes to by hand: a page is
 // 64 pixels wide, and 32 lines at 32 bits a pixel or 64 at 16, so 640 pixels are 10 pages across
 // and 512 are 8, and 512 lines are 16 rows of pages or 8, and 480 lines 15 or 8 (7.5 rounded up).
-struct LayoutCase
+struct DisplayCase
 {
     DisplayConfig config;
     uint32_t height;
@@ -430,14 +1109,14 @@ struct LayoutCase
     uint32_t depthPages;
 };
 
-constexpr LayoutCase LAYOUT_CASES[] = {
+constexpr DisplayCase DISPLAY_CASES[] = {
     {{VideoStandard::pal, 640, 32}, 512, 160, 80, 160},  {{VideoStandard::pal, 640, 16}, 512, 160, 80, 80},
     {{VideoStandard::ntsc, 640, 32}, 480, 150, 80, 150}, {{VideoStandard::ntsc, 640, 16}, 480, 150, 80, 80},
     {{VideoStandard::pal, 512, 32}, 512, 128, 64, 128},  {{VideoStandard::pal, 512, 16}, 512, 128, 64, 64},
     {{VideoStandard::ntsc, 512, 32}, 480, 120, 64, 120}, {{VideoStandard::ntsc, 512, 16}, 480, 120, 64, 64},
 };
 
-void testGsLayout()
+void testDisplaySurfaces()
 {
     // The default is the ticket's: PAL, 640 wide, a 32-bit Z buffer.
     const DisplayConfig standard;
@@ -448,64 +1127,96 @@ void testGsLayout()
     CHECK(!valid(DisplayConfig{VideoStandard::ntsc, 640, 24}));
     CHECK(!valid(DisplayConfig{VideoStandard::ntsc, 640, 0}));
 
-    for (const LayoutCase &c : LAYOUT_CASES)
+    for (const DisplayCase &c : DISPLAY_CASES)
     {
         CHECK(valid(c.config));
-        const GsLayout layout = makeGsLayout(c.config);
+        MemoryManager memory;
+        const DisplaySurfaces display = allocateDisplaySurfaces(memory, c.config);
+        const Surface &back = *display.back;
+        const Surface &front = *display.front;
+        const Surface &depth = *display.depth;
         const bool depth16 = c.config.depthBits == 16;
-        CHECK_EQ(layout.extent.width, c.config.width);
-        CHECK_EQ(layout.extent.height, c.height);
         CHECK_EQ(extentFor(c.config).width, c.config.width);
         CHECK_EQ(extentFor(c.config).height, c.height);
-        CHECK_EQ(layout.width64 * 64, c.config.width);
+        for (const Surface *surface : {&back, &front, &depth})
+        {
+            CHECK_EQ(surface->extent().width, c.config.width);
+            CHECK_EQ(surface->extent().height, c.height);
+            CHECK_EQ(surface->width64() * 64, c.config.width);
+        }
 
-        // Back, front, depth, textures: one after another from page 0 with nothing between.
-        CHECK_EQ(layout.back.page, 0);
-        CHECK_EQ(layout.back.pages, c.backPages);
-        CHECK_EQ(layout.front.page, c.backPages);
-        CHECK_EQ(layout.front.pages, c.frontPages);
-        CHECK_EQ(layout.depth.page, c.backPages + c.frontPages);
-        CHECK_EQ(layout.depth.pages, c.depthPages);
-        CHECK_EQ(layout.texturePage, c.backPages + c.frontPages + c.depthPages);
-        CHECK_EQ(layout.texturePage + layout.texturePages, GS_PAGES);
-        CHECK(layout.texturePage < GS_PAGES);
+        // Back, front, depth: one under another from the top of memory with nothing between, and
+        // every page below them free for textures.
+        const uint32_t backPage = GS_PAGES - c.backPages;
+        const uint32_t frontPage = backPage - c.frontPages;
+        const uint32_t depthPage = frontPage - c.depthPages;
+        CHECK_EQ(back.page(), backPage);
+        CHECK_EQ(back.pages(), c.backPages);
+        CHECK_EQ(back.end(), GS_PAGES);
+        CHECK_EQ(front.page(), frontPage);
+        CHECK_EQ(front.pages(), c.frontPages);
+        CHECK_EQ(depth.page(), depthPage);
+        CHECK_EQ(depth.pages(), c.depthPages);
+        CHECK_EQ(memory.surfaces(), 3);
+        CHECK_EQ(memory.surfacePages(), c.backPages + c.frontPages + c.depthPages);
+        CHECK_EQ(memory.surfaceFloor(), depthPage);
+        CHECK_EQ(memory.freePages(), depthPage);
+        CHECK_EQ(memory.largestFreeRun(), depthPage);
 
         // The formats: one Z format group (GS p.26), and the depth scale that goes with the Z.
-        CHECK_EQ(layout.back.psm, 0x00);                   // PSMCT32
-        CHECK_EQ(layout.front.psm, 0x0A);                  // PSMCT16S
-        CHECK_EQ(layout.depth.psm, depth16 ? 0x0A : 0x00); // PSMZ16S, PSMZ32: ZBUF.PSM is the low 4 bits
-        CHECK(layout.depthMax == (depth16 ? 65535.0f : 16777216.0f));
+        CHECK_EQ(back.psm(), 0x00);                   // PSMCT32
+        CHECK_EQ(front.psm(), 0x0A);                  // PSMCT16S
+        CHECK_EQ(depth.psm(), depth16 ? 0x3A : 0x30); // PSMZ16S, PSMZ32
+        CHECK(drawsWith(back, depth));
+        CHECK(drawsWith(front, depth));
+        CHECK(depthMaxFor(depth.psm()) == (depth16 ? 65535.0f : 16777216.0f));
 
         // Each buffer holds its pixels in 8 KB pages, with less than a row of pages to spare.
         const uint32_t pixels = c.config.width * c.height;
         const uint32_t row32 = c.config.width / 64 * 8192;
-        CHECK(layout.back.pages * 8192 >= pixels * 4 && layout.back.pages * 8192 < pixels * 4 + row32);
-        CHECK(layout.front.pages * 8192 >= pixels * 2 && layout.front.pages * 8192 < pixels * 2 + row32);
+        CHECK(back.pages() * 8192 >= pixels * 4 && back.pages() * 8192 < pixels * 4 + row32);
+        CHECK(front.pages() * 8192 >= pixels * 2 && front.pages() * 8192 < pixels * 2 + row32);
         const uint32_t depthBytes = pixels * (depth16 ? 2 : 4);
-        CHECK(layout.depth.pages * 8192 >= depthBytes && layout.depth.pages * 8192 < depthBytes + row32);
+        CHECK(depth.pages() * 8192 >= depthBytes && depth.pages() * 8192 < depthBytes + row32);
+
+        // The first texture is at page 0 whatever the display, and its CLUT under the buffers.
+        const TextureMemory texture = memory.allocateTexture(16, true);
+        CHECK(static_cast<bool>(texture));
+        CHECK_EQ(texture.page(), 0);
+        CHECK_EQ(texture.cbp(), (depthPage - 1) * BLOCKS_PER_PAGE);
     }
 
-    // The largest layout leaves 112 pages for textures, the smallest 264.
-    CHECK_EQ(makeGsLayout(DisplayConfig{VideoStandard::pal, 640, 32}).texturePages, 112);
-    CHECK_EQ(makeGsLayout(DisplayConfig{VideoStandard::ntsc, 512, 16}).texturePages, 264);
+    // The largest display leaves 112 pages for textures, the smallest 264.
+    {
+        MemoryManager memory;
+        const DisplaySurfaces largest = allocateDisplaySurfaces(memory, DisplayConfig{VideoStandard::pal, 640, 32});
+        CHECK_EQ(memory.freePages(), 112);
+    }
+    {
+        MemoryManager memory;
+        const DisplaySurfaces smallest = allocateDisplaySurfaces(memory, DisplayConfig{VideoStandard::ntsc, 512, 16});
+        CHECK_EQ(memory.freePages(), 264);
+    }
 }
 
 // [t102] The read circuit shows the front buffer, 2560 video clocks wide whatever its width.
 void testDisplayRegisters()
 {
-    for (const LayoutCase &c : LAYOUT_CASES)
+    for (const DisplayCase &c : DISPLAY_CASES)
     {
-        const GsLayout layout = makeGsLayout(c.config);
-        const DisplayRegisters registers = displayRegisters(c.config, layout);
+        MemoryManager memory;
+        const DisplaySurfaces display = allocateDisplaySurfaces(memory, c.config);
+        const DisplayRegisters registers = displayRegisters(c.config, *display.front);
         const bool pal = c.config.standard == VideoStandard::pal;
         const uint32_t magh = c.config.width == 640 ? 3 : 4;
-        CHECK_EQ(registers.dispfb, ref::dispfb(c.backPages, c.config.width / 64, 0x0A, 0, 0));
+        const uint32_t frontPage = GS_PAGES - c.backPages - c.frontPages;
+        CHECK_EQ(registers.dispfb, ref::dispfb(frontPage, c.config.width / 64, 0x0A, 0, 0));
         CHECK_EQ(registers.display, ref::display(pal ? 656 : 636, pal ? 72 : 34, magh, 0, 2559, pal ? 511 : 479));
         CHECK_EQ((magh + 1) * c.config.width, 2560);
     }
 }
 
-// A GS packet for the host: the qwords one of gs_layout.cpp's writers makes.
+// A GS packet for the host: the qwords one of surface.cpp's writers makes.
 struct HostPacket
 {
     alignas(16) Qword storage[128] = {};
@@ -543,21 +1254,24 @@ struct HostPacket
 // buffer to the front, and the first clear of the front buffer.
 void testGsPackets()
 {
-    for (const LayoutCase &c : LAYOUT_CASES)
+    for (const DisplayCase &c : DISPLAY_CASES)
     {
-        const GsLayout layout = makeGsLayout(c.config);
+        MemoryManager memory;
+        const DisplaySurfaces display = allocateDisplaySurfaces(memory, c.config);
         const uint32_t width = c.config.width;
         const uint32_t height = c.height;
         const uint32_t fbw = width / 64;
-        const uint32_t depthPage = c.backPages + c.frontPages;
+        const uint32_t backPage = GS_PAGES - c.backPages;
+        const uint32_t frontPage = backPage - c.frontPages;
+        const uint32_t depthPage = frontPage - c.depthPages;
         const uint32_t zpsm = c.config.depthBits == 16 ? 0xA : 0x0;
 
         // Context 1 draws into the back buffer, and the middle of it is 2048, 2048.
         HostPacket environment;
-        writeEnvironment(environment.packet, layout);
+        writeEnvironment(environment.packet, *display.back, *display.depth);
         CHECK_EQ(environment.packet.qwords(), ENVIRONMENT_QWORDS);
         CHECK(environment.wellFormed());
-        CHECK_EQ(environment.value(gs::FRAME_1), ref::frame(0, fbw, 0x00, 0));
+        CHECK_EQ(environment.value(gs::FRAME_1), ref::frame(backPage, fbw, 0x00, 0));
         CHECK_EQ(environment.value(gs::ZBUF_1), ref::zbuf(depthPage, zpsm, 0));
         CHECK_EQ(environment.value(gs::XYOFFSET_1), ref::xyoffset((2048 - width / 2) << 4, (2048 - height / 2) << 4));
         CHECK_EQ(environment.value(gs::SCISSOR_1), ref::scissor(0, width - 1, 0, height - 1));
@@ -565,20 +1279,22 @@ void testGsPackets()
         CHECK_EQ(environment.value(gs::DTHE), 0); // never dithered: the back buffer is 32-bit
         CHECK_EQ(environment.count(gs::FRAME_2), 0);
 
-        // The copy: context 2 draws into the front buffer, leaves Z alone, and reads the back
-        // buffer as a texture the size of the power of two that holds it.
+        // The copy: context 2 draws into the front buffer with no Z buffer read or written (the
+        // test is ALWAYS and ZMSK is set, and ZBUF names a format of the frame's group and no
+        // page of the display's), and reads the back buffer as a texture the size of the power of
+        // two that holds it.
         HostPacket copy;
-        writeCopy(copy.packet, layout);
-        CHECK_EQ(copy.packet.qwords(), copyQwords(layout));
+        writeCopy(copy.packet, *display.back, *display.front);
+        CHECK_EQ(copy.packet.qwords(), copyQwords(display.front->extent()));
         CHECK_EQ(copy.packet.qwords(), 18 + 4 * (width / 32));
         CHECK(copy.wellFormed());
-        CHECK_EQ(copy.value(gs::FRAME_2), ref::frame(c.backPages, fbw, 0x0A, 0));
-        CHECK_EQ(copy.value(gs::ZBUF_2), ref::zbuf(depthPage, zpsm, 1));
+        CHECK_EQ(copy.value(gs::FRAME_2), ref::frame(frontPage, fbw, 0x0A, 0));
+        CHECK_EQ(copy.value(gs::ZBUF_2), ref::zbuf(0, 0xA, 1));
         CHECK_EQ(copy.value(gs::TEST_2), ref::test(0, 0, 0, 0, 0, 0, 1, 1));
         CHECK_EQ(copy.value(gs::XYOFFSET_2), 0);
         CHECK_EQ(copy.value(gs::SCISSOR_2), ref::scissor(0, width - 1, 0, height - 1));
         const uint32_t tw = width == 640 ? 10 : 9; // 1024 or 512 texels
-        CHECK_EQ(copy.value(gs::TEX0_2), ref::tex0(0, fbw, 0x00, tw, 9, 0, 1, 0, 0, 0, 0, 0));
+        CHECK_EQ(copy.value(gs::TEX0_2), ref::tex0(backPage * 32, fbw, 0x00, tw, 9, 0, 1, 0, 0, 0, 0, 0));
         CHECK_EQ(copy.value(gs::TEX1_2), ref::tex1(1, 0, 0, 0, 0, 0, 0));
         CHECK_EQ(copy.value(gs::CLAMP_2), ref::clamp(1, 1, 0, 0, 0, 0));
         CHECK_EQ(copy.value(gs::DIMX), 0x6071243571603524ull);
@@ -625,11 +1341,12 @@ void testGsPackets()
 
         // The first clear: one black sprite over the front buffer, in context 2, undithered.
         HostPacket clear;
-        writeFrontClear(clear.packet, layout);
-        CHECK_EQ(clear.packet.qwords(), FRONT_CLEAR_QWORDS);
+        writeClear(clear.packet, *display.front);
+        CHECK_EQ(clear.packet.qwords(), CLEAR_QWORDS);
         CHECK(clear.wellFormed());
-        CHECK_EQ(clear.value(gs::FRAME_2), ref::frame(c.backPages, fbw, 0x0A, 0));
-        CHECK_EQ(clear.value(gs::ZBUF_2), ref::zbuf(depthPage, zpsm, 1));
+        CHECK_EQ(clear.value(gs::FRAME_2), ref::frame(frontPage, fbw, 0x0A, 0));
+        CHECK_EQ(clear.value(gs::ZBUF_2), ref::zbuf(0, 0xA, 1));
+        CHECK_EQ(clear.value(gs::TEST_2), ref::test(0, 0, 0, 0, 0, 0, 1, 1));
         CHECK_EQ(clear.value(gs::PRIM), 0x206); // sprite, CTXT
         CHECK_EQ(clear.value(gs::RGBAQ) & 0xFFFFFF, 0);
         CHECK_EQ(clear.value(gs::DTHE), 0);
@@ -638,6 +1355,40 @@ void testGsPackets()
         CHECK_EQ(clear.value(gs::XYZ2, 1), ref::xyz(width << 4, height << 4, 0));
         CHECK_EQ(clear.count(gs::FRAME_1), 0);
     }
+
+    // Between off-screen surfaces: a copy of one 32-bit surface into another is not dithered, the
+    // last strip of a width that is no multiple of 32 stops at the edge, and a PSMCT16 target
+    // takes the Z format of its own group.
+    MemoryManager memory;
+    const SurfacePtr source = memory.allocateSurface({200, 100}, gs::PSMCT32);
+    const SurfacePtr target = memory.allocateSurface({200, 100}, gs::PSMCT32);
+    const SurfacePtr target16 = memory.allocateSurface({200, 100}, gs::PSMCT16);
+    HostPacket copy;
+    writeCopy(copy.packet, *source, *target);
+    CHECK(copy.wellFormed());
+    CHECK_EQ(copy.packet.qwords(), copyQwords({200, 100}));
+    CHECK_EQ(copy.packet.qwords(), 18 + 4 * 7);
+    CHECK_EQ(copy.value(gs::FRAME_2), ref::frame(target->page(), 4, 0x00, 0));
+    CHECK_EQ(copy.value(gs::TEX0_2), ref::tex0(source->page() * 32, 4, 0x00, 8, 7, 0, 1, 0, 0, 0, 0, 0));
+    CHECK_EQ(copy.count(gs::DTHE), 2);
+    CHECK_EQ(copy.value(gs::DTHE, 0), 0);
+    CHECK_EQ(copy.value(gs::DTHE, 1), 0);
+    CHECK_EQ(copy.count(gs::XYZ2), 14);
+    CHECK_EQ(copy.value(gs::XYZ2, 12), ref::xyz(192 << 4, 0, 0));
+    CHECK_EQ(copy.value(gs::XYZ2, 13), ref::xyz(200 << 4, 100 << 4, 0));
+    CHECK_EQ(copy.value(gs::UV, 13), ref::uv((200 << 4) + 8, (100 << 4) + 8));
+
+    HostPacket copy16;
+    writeCopy(copy16.packet, *source, *target16);
+    CHECK_EQ(copy16.value(gs::FRAME_2), ref::frame(target16->page(), 4, 0x02, 0));
+    CHECK_EQ(copy16.value(gs::ZBUF_2), ref::zbuf(0, 0x2, 1));
+    CHECK_EQ(copy16.value(gs::DTHE, 0), 1);
+
+    HostPacket clear16;
+    writeClear(clear16.packet, *target16);
+    CHECK(clear16.wellFormed());
+    CHECK_EQ(clear16.value(gs::ZBUF_2), ref::zbuf(0, 0x2, 1));
+    CHECK_EQ(clear16.value(gs::XYZ2, 1), ref::xyz(200 << 4, 100 << 4, 0));
 }
 
 // The cube's projection: every corner lands inside the window with Z in (0, Z_MAX], for both
@@ -1792,14 +2543,16 @@ int main()
 {
     testGSEncoders();
     testTextureEncoders();
-    testGsTextureHeader();
+    testGsTexture();
     testVuMeshHeader();
     testPrivilegedEncoders();
     testGIF();
     testVIF();
     testDMA();
     testPacket();
-    testGsLayout();
+    testSurface();
+    testMemoryManager();
+    testDisplaySurfaces();
     testDisplayRegisters();
     testGsPackets();
     testCubeProjection();

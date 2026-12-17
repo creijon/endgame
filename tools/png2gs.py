@@ -2,40 +2,40 @@
 # Copyright (c) 2026 Jon Creighton
 # SPDX-License-Identifier: AFL-3.0
 
-"""Pre-processes a PNG into a GS texture file (.etx) that the EE can send to the GS as it stands.
+"""Pre-processes a PNG into a GS texture file (.etx): the texels as the GS takes them, ready to send.
 
-    png2gs.py encode in.png -o out.etx --psm t8 --page 480 [--clut-page N] [--colours N]
+    png2gs.py encode in.png -o out.etx --psm t8 [--colours N]
                                        [--quantize mediancut|maxcoverage|fastoctree|popular] [--dither]
     png2gs.py decode in.etx -o out.png      rebuild the image from the file, for checking
-    png2gs.py dump in.etx                   print the header and walk the packet
+    png2gs.py dump in.etx                   print the header and walk the image data
 
-The file is a 32-byte header followed by one GS packet, qword aligned, that uploads the texture
-and its CLUT if it has one and ends with TEXFLUSH. The header, little endian:
+The file is a 32-byte header followed by GS IMAGE packets, qword aligned: the texels, then the
+CLUT if there is one. Nothing in it says where in GS memory the texture goes: that is decided when
+it is loaded, and the registers that depend on it (BITBLTBUF, TEX0) are written then
+(endgame/graphics/include/graphics/texture.h). The header, little endian:
 
     offset size  field
     0      4     magic "GSTX"
-    4      2     version, 1
+    4      2     version, 2
     6      2     width in texels
     8      2     height in texels
     10     1     psm: the texture's storage mode (PSMCT32 0x00, PSMCT24 0x01, PSMCT16 0x02,
                  PSMT8 0x13, PSMT4 0x14)
     11     1     cpsm: the CLUT's storage mode (PSMCT32 0x00), 0xFF when there is no CLUT
-    12     2     tbp: texture base pointer in 64-word blocks (page * 32)
-    14     2     tbw: texture buffer width in units of 64 texels
-    16     2     cbp: CLUT base pointer in 64-word blocks, 0 when there is no CLUT
-    18     2     offset of the packet from the start of the file, in bytes (32)
-    20     4     length of the packet in qwords
-    24     8     TEX0 for this texture: TCC=1 (RGBA), TFX=0 (modulate), CSM1, CSA=0, CLD=1 with
-                 a CLUT; the sample masks in whatever it wants different
+    12     2     tbw: texture buffer width in units of 64 texels
+    14     2     pages: GS pages (8 KB) the texels take, whole page rows tbw wide
+    16     4     qwords of texel data, GIFtags included, straight after the header
+    20     4     qwords of CLUT data after that, its GIFtag included; 0 when there is no CLUT
+    24     8     reserved, 0
 
-The packet suits PATH3 (GIF channel) as it is, or PATH2 wrapped in DIRECT VIFcodes:
+The data:
 
-    GIFtag PACKED, 4 x A+D: BITBLTBUF (DBP, DBW, DPSM), TRXPOS (0, 0), TRXREG (width, height),
-                            TRXDIR (host to local)
     GIFtag IMAGE, n qwords   as many as needed, each at most 32767 qwords: the texel rows packed
                              as GS p.79, zero padded to a qword
-    the same two again for the CLUT: PSMCT32, 16x16 in CSM1 order for PSMT8, 8x2 for PSMT4
-    GIFtag PACKED, 1 x A+D, EOP: TEXFLUSH
+    GIFtag IMAGE, n qwords   the CLUT: PSMCT32, 16x16 in CSM1 order for PSMT8, 8x2 for PSMT4
+
+No GIFtag has EOP: the loader sends BITBLTBUF, TRXPOS, TRXREG and TRXDIR before each of the two and
+TEXFLUSH, with EOP, after them.
 
 Alpha: PNG alpha 0..255 becomes 0..0x80, the GS's 1.0; an RGB PNG gets 0x80 everywhere. In PSMCT16
 the A bit is set for PNG alpha >= 128. PSMCT24 and the indexed formats carry alpha in TEXA or the
@@ -52,25 +52,16 @@ from dataclasses import dataclass
 from PIL import Image
 
 MAGIC = b"GSTX"
-VERSION = 1
-HEADER_FORMAT = "<4sHHHBBHHHHIQ"
+VERSION = 2
+HEADER_FORMAT = "<4sHHHBBHHIIQ"
 HEADER_SIZE = struct.calcsize(HEADER_FORMAT)
 NO_CLUT = 0xFF
 
 QWORD = 16
 VRAM_PAGES = 512
-BLOCKS_PER_PAGE = 32
 MAX_NLOOP = 0x7FFF  # NLOOP is 15 bits, so one IMAGE GIFtag carries at most this many qwords
 
-GIF_PACKED = 0
 GIF_IMAGE = 2
-GIF_AD = 0xE
-
-REG_TEXFLUSH = 0x3F
-REG_BITBLTBUF = 0x50
-REG_TRXPOS = 0x51
-REG_TRXREG = 0x52
-REG_TRXDIR = 0x53
 
 PSMCT32 = 0x00
 
@@ -116,48 +107,12 @@ GS_ALPHA = bytes(gs_alpha(a) for a in range(256))
 PNG_ALPHA = bytes(png_alpha(a) for a in range(256))
 
 
-# --- register and tag encoders (GS p.79, p.125, p.144-146; GIFtag EE p.149) ---
+# --- the GIFtag (EE p.149) ---
 
 
 def giftag(nloop, eop, flg, nreg=0, regs=0):
     low = (nloop & 0x7FFF) | (eop & 1) << 15 | (flg & 3) << 58 | (nreg & 0xF) << 60
     return struct.pack("<QQ", low, regs)
-
-
-def ad(reg, value):
-    return struct.pack("<QQ", value, reg)
-
-
-def bitbltbuf(dbp, dbw, dpsm):
-    # DBP[45:32], DBW[53:48], DPSM[61:56] (GS p.133). The source fields in the low half stay 0:
-    # the host is the source.
-    return (dbp & 0x3FFF) << 32 | (dbw & 0x3F) << 48 | (dpsm & 0x3F) << 56
-
-
-def trxreg(width, height):
-    return (width & 0xFFF) | (height & 0xFFF) << 32
-
-
-def tex0(tbp, tbw, psm, tw, th, tcc, tfx, cbp, cpsm, csm, csa, cld):
-    return (
-        (tbp & 0x3FFF)
-        | (tbw & 0x3F) << 14
-        | (psm & 0x3F) << 20
-        | (tw & 0xF) << 26
-        | (th & 0xF) << 30
-        | (tcc & 1) << 34
-        | (tfx & 3) << 35
-        | (cbp & 0x3FFF) << 37
-        | (cpsm & 0xF) << 51
-        | (csm & 1) << 55
-        | (csa & 0x1F) << 56
-        | (cld & 7) << 61
-    )
-
-
-def log2_size(n):
-    """TW/TH: the power of two that covers n texels."""
-    return max(0, math.ceil(math.log2(n)))
 
 
 @dataclass
@@ -166,12 +121,11 @@ class Header:
     height: int
     psm: int
     cpsm: int
-    tbp: int
     tbw: int
-    cbp: int
-    packet_offset: int
-    packet_qwords: int
-    tex0: int
+    pages: int
+    texel_qwords: int
+    clut_qwords: int
+    reserved: int = 0
 
     def pack(self):
         return struct.pack(
@@ -182,12 +136,11 @@ class Header:
             self.height,
             self.psm,
             self.cpsm,
-            self.tbp,
             self.tbw,
-            self.cbp,
-            self.packet_offset,
-            self.packet_qwords,
-            self.tex0,
+            self.pages,
+            self.texel_qwords,
+            self.clut_qwords,
+            self.reserved,
         )
 
     @classmethod
@@ -311,19 +264,15 @@ def palette_and_indices(image, colours, quantizer, dither):
     return palette, indices, quantizer
 
 
-# --- the packet ---
+# --- the image data ---
 
 
-def transfer(dbp, dbw, dpsm, width, height, data):
-    """One host-to-local transfer: the four registers, then IMAGE tags with the data."""
+def image_data(data):
+    """The data of one host-to-local transfer as IMAGE packets: GIFtags, each with its qwords."""
     if len(data) % QWORD:
         data += bytes(QWORD - len(data) % QWORD)
     qwords = len(data) // QWORD
-    out = bytearray(giftag(4, 0, GIF_PACKED, 1, GIF_AD))
-    out += ad(REG_BITBLTBUF, bitbltbuf(dbp, dbw, dpsm))
-    out += ad(REG_TRXPOS, 0)
-    out += ad(REG_TRXREG, trxreg(width, height))
-    out += ad(REG_TRXDIR, 0)
+    out = bytearray()
     for start in range(0, qwords, MAX_NLOOP):
         count = min(MAX_NLOOP, qwords - start)
         out += giftag(count, 0, GIF_IMAGE)
@@ -337,7 +286,7 @@ def page_footprint(fmt, height, tbw):
     return pages_per_row * math.ceil(height / fmt.page_height)
 
 
-def encode(image, format_name, page, clut_page=None, colours=None, quantizer=None, dither=False):
+def encode(image, format_name, colours=None, quantizer=None, dither=False):
     """Returns (file bytes, info dict) for a PIL image."""
     fmt = FORMATS[format_name]
     width, height = image.size
@@ -353,25 +302,21 @@ def encode(image, format_name, page, clut_page=None, colours=None, quantizer=Non
     if fmt.bits <= 8 and tbw % 2:
         tbw += 1  # 8- and 4-bit buffers are a multiple of 128 texels wide (GS p.27)
     footprint = page_footprint(fmt, height, tbw)
-    if page < 0 or page + footprint > VRAM_PAGES:
-        raise Png2GsError(f"pages {page}..{page + footprint - 1} do not fit in the {VRAM_PAGES} pages of local memory")
-    tbp = page * BLOCKS_PER_PAGE
+    if footprint >= VRAM_PAGES:
+        raise Png2GsError(f"{footprint} pages: local memory is {VRAM_PAGES} pages, and the display's buffers are in it")
 
     info = {
         "width": width,
         "height": height,
         "format": fmt.name,
-        "page": page,
         "pages": footprint,
         "tbw": tbw,
         "power_of_two": width & (width - 1) == 0 and height & (height - 1) == 0,
         "colours": 0,
         "how": "direct",
-        "clut_page": None,
     }
 
-    clut = None
-    cbp = 0
+    clut = b""
     cpsm = NO_CLUT
     if fmt.colours:
         wanted = colours if colours is not None else fmt.colours
@@ -380,143 +325,91 @@ def encode(image, format_name, page, clut_page=None, colours=None, quantizer=Non
         palette, indices, how = palette_and_indices(rgba, wanted, quantizer, dither)
         texels = indices if fmt.bits == 8 else pack_nibbles(indices)
         entries = palette + [(0, 0, 0, 0)] * (fmt.colours - len(palette))
-        clut = bytes(
-            component
-            for entry in clut_image_order(fmt.colours)
-            for component in (entries[entry][0], entries[entry][1], entries[entry][2], gs_alpha(entries[entry][3]))
+        clut = image_data(
+            bytes(
+                component
+                for entry in clut_image_order(fmt.colours)
+                for component in (entries[entry][0], entries[entry][1], entries[entry][2], gs_alpha(entries[entry][3]))
+            )
         )
-        if clut_page is None:
-            clut_page = page + footprint
-        if clut_page < 0 or clut_page >= VRAM_PAGES:
-            raise Png2GsError(f"CLUT page {clut_page} is outside local memory")
-        if page <= clut_page < page + footprint:
-            raise Png2GsError(f"CLUT page {clut_page} lies inside the texture's pages {page}..{page + footprint - 1}")
-        cbp = clut_page * BLOCKS_PER_PAGE
         cpsm = PSMCT32
-        info.update(colours=len(palette), how=how, clut_page=clut_page)
+        info.update(colours=len(palette), how=how)
     else:
         if colours is not None or quantizer is not None:
             raise Png2GsError(f"{fmt.name} is direct colour; --colours and --quantize apply to t8 and t4")
         texels = {32: texels_ct32, 24: texels_ct24, 16: texels_ct16}[fmt.bits](rgba.tobytes())
 
-    packet = transfer(tbp, tbw, fmt.psm, width, height, texels)
-    if clut is not None:
-        clut_width, clut_height = clut_image_size(fmt.colours)
-        packet += transfer(cbp, 1, PSMCT32, clut_width, clut_height, clut)
-    packet += giftag(1, 1, GIF_PACKED, 1, GIF_AD) + ad(REG_TEXFLUSH, 0)
-
+    texels = image_data(texels)
     header = Header(
         width=width,
         height=height,
         psm=fmt.psm,
         cpsm=cpsm,
-        tbp=tbp,
         tbw=tbw,
-        cbp=cbp,
-        packet_offset=HEADER_SIZE,
-        packet_qwords=len(packet) // QWORD,
-        tex0=tex0(
-            tbp,
-            tbw,
-            fmt.psm,
-            log2_size(width),
-            log2_size(height),
-            1,
-            0,
-            cbp,
-            PSMCT32,
-            0,
-            0,
-            1 if clut is not None else 0,
-        ),
+        pages=footprint,
+        texel_qwords=len(texels) // QWORD,
+        clut_qwords=len(clut) // QWORD,
     )
-    info["packet_qwords"] = header.packet_qwords
-    return header.pack() + packet, info
+    info["qwords"] = header.texel_qwords + header.clut_qwords
+    return header.pack() + texels + clut, info
 
 
 # --- reading it back ---
 
 
 @dataclass
-class Transfer:
-    dbp: int
-    dbw: int
-    dpsm: int
-    width: int
-    height: int
-    data: bytes
-    image_tags: int = 0
+class ImageData:
+    data: bytes  # what the IMAGE packets carry, their GIFtags taken out
+    image_tags: int
+
+
+def read_images(block, what):
+    """The data of a run of IMAGE packets that fills block exactly."""
+    data = bytearray()
+    count = 0
+    position = 0
+    while position < len(block):
+        low, regs = struct.unpack_from("<QQ", block, position)
+        position += QWORD
+        nloop = low & 0x7FFF
+        if low >> 58 & 3 != GIF_IMAGE:
+            raise Png2GsError(f"{what}: the GIFtag at qword {position // QWORD - 1} is not IMAGE")
+        if low >> 15 & 1:
+            raise Png2GsError(f"{what}: an IMAGE GIFtag has EOP")
+        if position + nloop * QWORD > len(block):
+            raise Png2GsError(f"{what}: the data ends inside an IMAGE packet")
+        data += block[position : position + nloop * QWORD]
+        position += nloop * QWORD
+        count += 1
+    return ImageData(bytes(data), count)
 
 
 def parse(data):
-    """Returns (header, transfers, texflush seen). Only the packet shapes encode() writes are read."""
+    """Returns (header, texels, clut): the last two as ImageData, clut None without one."""
     header = Header.unpack(data)
-    packet = data[header.packet_offset :]
-    if len(packet) != header.packet_qwords * QWORD:
-        raise Png2GsError(f"packet is {len(packet)} bytes, header says {header.packet_qwords} qwords")
-    registers = {}
-    transfers = []
-    texflush = False
-    position = 0
-    while position < len(packet):
-        low, regs = struct.unpack_from("<QQ", packet, position)
-        position += QWORD
-        nloop = low & 0x7FFF
-        eop = low >> 15 & 1
-        flg = low >> 58 & 3
-        nreg = low >> 60 & 0xF
-        if flg == GIF_PACKED:
-            if nreg != 1 or regs & 0xF != GIF_AD:
-                raise Png2GsError(f"PACKED tag at qword {position // QWORD - 1} is not A+D only")
-            for _ in range(nloop):
-                value, reg = struct.unpack_from("<QQ", packet, position)
-                position += QWORD
-                reg &= 0xFF
-                if reg == REG_TRXDIR:
-                    if value & 3 != 0:
-                        raise Png2GsError("TRXDIR is not host to local")
-                    bltbuf = registers.get(REG_BITBLTBUF, 0)
-                    region = registers.get(REG_TRXREG, 0)
-                    transfers.append(
-                        Transfer(
-                            dbp=bltbuf >> 32 & 0x3FFF,
-                            dbw=bltbuf >> 48 & 0x3F,
-                            dpsm=bltbuf >> 56 & 0x3F,
-                            width=region & 0xFFF,
-                            height=region >> 32 & 0xFFF,
-                            data=b"",
-                        )
-                    )
-                elif reg == REG_TEXFLUSH:
-                    texflush = True
-                else:
-                    registers[reg] = value
-        elif flg == GIF_IMAGE:
-            if not transfers:
-                raise Png2GsError("IMAGE data before any TRXDIR")
-            transfers[-1].data += packet[position : position + nloop * QWORD]
-            transfers[-1].image_tags += 1
-            position += nloop * QWORD
-        else:
-            raise Png2GsError(f"unexpected GIFtag FLG {flg}")
-        if eop and position != len(packet):
-            raise Png2GsError("EOP before the end of the packet")
-    if position != len(packet):
-        raise Png2GsError("packet ends inside a tag")
-    if not eop:
-        raise Png2GsError("the last tag has no EOP")
-    return header, transfers, texflush
+    body = data[HEADER_SIZE:]
+    texel_bytes = header.texel_qwords * QWORD
+    clut_bytes = header.clut_qwords * QWORD
+    if len(body) != texel_bytes + clut_bytes:
+        raise Png2GsError(
+            f"{len(body)} bytes after the header, which says {header.texel_qwords} + {header.clut_qwords} qwords"
+        )
+    if (header.cpsm == NO_CLUT) != (header.clut_qwords == 0):
+        raise Png2GsError("cpsm and the CLUT's length disagree")
+    texels = read_images(body[:texel_bytes], "texels")
+    clut = read_images(body[texel_bytes:], "CLUT") if clut_bytes else None
+    return header, texels, clut
 
 
 def decode(data):
     """The image a .etx file describes, as an RGBA PIL image."""
-    header, transfers, _ = parse(data)
+    header, texel_data, clut = parse(data)
     fmt = FORMAT_BY_PSM.get(header.psm)
     if fmt is None:
         raise Png2GsError(f"unknown psm 0x{header.psm:02x}")
     width, height = header.width, header.height
     count = width * height
-    texels = transfers[0].data
+    texels = texel_data.data
     if fmt.bits == 32:
         rgba = bytearray(texels[: count * 4])
         rgba[3::4] = rgba[3::4].translate(PNG_ALPHA)
@@ -527,9 +420,9 @@ def decode(data):
         for (word,) in struct.iter_unpack("<H", texels[: count * 2]):
             rgba += bytes(((word & 31) << 3, (word >> 5 & 31) << 3, (word >> 10 & 31) << 3, 255 if word >> 15 else 0))
     else:
-        if len(transfers) < 2:
-            raise Png2GsError("indexed texture without a CLUT transfer")
-        clut_data = transfers[1].data
+        if clut is None:
+            raise Png2GsError("indexed texture without a CLUT")
+        clut_data = clut.data
         entries = [None] * fmt.colours
         for pixel, entry in enumerate(clut_image_order(fmt.colours)):
             r, g, b, a = clut_data[pixel * 4 : pixel * 4 + 4]
@@ -540,21 +433,17 @@ def decode(data):
 
 
 def dump(data, out=sys.stdout):
-    header, transfers, texflush = parse(data)
+    header, texels, clut = parse(data)
     fmt = FORMAT_BY_PSM.get(header.psm)
     print(f"{header.width}x{header.height} {fmt.name if fmt else hex(header.psm)}", file=out)
-    print(f"tbp {header.tbp} (page {header.tbp // BLOCKS_PER_PAGE}), tbw {header.tbw} ({header.tbw * 64} texels)", file=out)
-    if header.cpsm != NO_CLUT:
-        print(f"clut psm 0x{header.cpsm:02x}, cbp {header.cbp} (page {header.cbp // BLOCKS_PER_PAGE})", file=out)
-    print(f"packet at {header.packet_offset}, {header.packet_qwords} qwords; tex0 {header.tex0:016x}", file=out)
-    for index, item in enumerate(transfers):
-        item_fmt = FORMAT_BY_PSM.get(item.dpsm)
+    print(f"tbw {header.tbw} ({header.tbw * 64} texels), {header.pages} pages", file=out)
+    print(f"texels: {header.texel_qwords} qwords in {texels.image_tags} IMAGE packets", file=out)
+    if clut is not None:
+        clut_width, clut_height = clut_image_size(fmt.colours) if fmt else (0, 0)
         print(
-            f"transfer {index}: {item.width}x{item.height} {item_fmt.name if item_fmt else hex(item.dpsm)} to block {item.dbp}"
-            f" (page {item.dbp // BLOCKS_PER_PAGE}), dbw {item.dbw}, {len(item.data) // QWORD} qwords in {item.image_tags} IMAGE tags",
+            f"clut: psm 0x{header.cpsm:02x}, {clut_width}x{clut_height}, {header.clut_qwords} qwords in {clut.image_tags} IMAGE packets",
             file=out,
         )
-    print("texflush" if texflush else "no texflush", file=out)
 
 
 # --- command line ---
@@ -568,8 +457,6 @@ def main(argv=None):
     enc.add_argument("input")
     enc.add_argument("-o", "--output", required=True)
     enc.add_argument("--psm", required=True, choices=FORMATS.keys(), help="GS storage mode of the texture")
-    enc.add_argument("--page", required=True, type=int, help="first GS page of the texture (8 KB each, 0..511)")
-    enc.add_argument("--clut-page", type=int, help="GS page of the CLUT; by default the page after the texture")
     enc.add_argument("--colours", type=int, help="CLUT entries to use, up to 256 for t8 and 16 for t4")
     enc.add_argument(
         "--quantize",
@@ -582,25 +469,22 @@ def main(argv=None):
     dec.add_argument("input")
     dec.add_argument("-o", "--output", required=True)
 
-    dmp = commands.add_parser("dump", help="print the header and the packet's transfers")
+    dmp = commands.add_parser("dump", help="print the header and what the image data holds")
     dmp.add_argument("input")
 
     args = parser.parse_args(argv)
     try:
         if args.command == "encode":
             image = Image.open(args.input)
-            data, info = encode(
-                image, args.psm, args.page, args.clut_page, args.colours, args.quantize, args.dither
-            )
+            data, info = encode(image, args.psm, args.colours, args.quantize, args.dither)
             with open(args.output, "wb") as out:
                 out.write(data)
             if not info["power_of_two"]:
                 print(f"png2gs: warning: {info['width']}x{info['height']} is not a power of two; TEX0 rounds TW/TH up", file=sys.stderr)
-            last = info["page"] + info["pages"] - 1
-            colours = f", {info['colours']} colours ({info['how']}), CLUT page {info['clut_page']}" if info["colours"] else ""
+            colours = f", {info['colours']} colours ({info['how']})" if info["colours"] else ""
             print(
-                f"{args.input}: {info['width']}x{info['height']} {info['format']} at pages {info['page']}..{last}{colours}, "
-                f"{info['packet_qwords']} qwords -> {args.output} ({len(data)} bytes)"
+                f"{args.input}: {info['width']}x{info['height']} {info['format']}, {info['pages']} pages{colours}, "
+                f"{info['qwords']} qwords -> {args.output} ({len(data)} bytes)"
             )
         elif args.command == "decode":
             with open(args.input, "rb") as inp:

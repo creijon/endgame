@@ -39,8 +39,8 @@ CONFIG_JSON := $(abspath $(CONFIG))
 CONFIG_OBJ := $(BUILD)/config.o
 
 # Textures are .etx files from the Godot project's export (make assets at the top level, or make
-# -C ../tools/godot): a header and a GS packet that uploads the texture to the pages chosen in the
-# texture's .tres. s03_assets.S embeds them in the ELF as they are.
+# -C ../tools/godot): a header and the texels as GS IMAGE packets. Where a texture goes in GS
+# memory is decided when it is loaded. s03_assets.S embeds them in the ELF as they are.
 UVMAPPING_ETX := $(ASSETS)/uvmapping.etx
 
 # Meshes are .ems files from the same export: a header and a DMA chain for VIF1 that unpacks the

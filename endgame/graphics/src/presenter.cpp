@@ -20,16 +20,20 @@ Presenter::Presenter(
     const DisplayConfig &config)
     : m_foundry(foundry)
     , m_config(config)
-    , m_layout(makeGsLayout(config))
+    , m_surfaces(allocateDisplaySurfaces(
+          foundry.memory(),
+          config))
 {
-    EG_ASSERT(valid(config));
     EG_ASSERT(config.standard == foundry.standard()); // the Foundry has set the video mode already
+    const Surface &back = *m_surfaces.back;
+    const Surface &front = *m_surfaces.front;
+    const Surface &depth = *m_surfaces.depth;
 
     m_environment = new PacketBuffer(ENVIRONMENT_QWORDS);
-    writeEnvironment(m_environment->packet(), m_layout);
+    writeEnvironment(m_environment->packet(), back, depth);
 
-    m_copy = new PacketBuffer(copyQwords(m_layout));
-    writeCopy(m_copy->packet(), m_layout);
+    m_copy = new PacketBuffer(copyQwords(front.extent()));
+    writeCopy(m_copy->packet(), back, front);
 
     m_finish = new PacketBuffer(2);
     Packet &finish = m_finish->packet();
@@ -38,23 +42,22 @@ Presenter::Presenter(
 
     // The screen shows the front buffer from here on, and nothing is copied into it until the
     // first frame has been drawn: black until then, not whatever was in GS memory.
-    PacketBuffer clear(FRONT_CLEAR_QWORDS);
-    writeFrontClear(clear.packet(), m_layout);
+    PacketBuffer clear(CLEAR_QWORDS);
+    writeClear(clear.packet(), front);
     m_foundry.sendGIF(clear.packet());
 
     setupDisplay();
 
     std::printf(
-        "presenter: %ux%u; back buffer at page %u, front at %u, Z (%u bits) at %u; %u pages for textures from %u\n",
-        (unsigned)m_layout.extent.width, (unsigned)m_layout.extent.height, (unsigned)m_layout.back.page,
-        (unsigned)m_layout.front.page, (unsigned)config.depthBits, (unsigned)m_layout.depth.page,
-        (unsigned)m_layout.texturePages, (unsigned)m_layout.texturePage);
+        "presenter: %ux%u; back buffer at page %u, front at %u, Z (%u bits) at %u; pages 0 to %u for textures\n",
+        (unsigned)back.extent().width, (unsigned)back.extent().height, (unsigned)back.page(), (unsigned)front.page(),
+        (unsigned)depth.bits(), (unsigned)depth.page(), (unsigned)(m_foundry.memory().surfaceFloor() - 1));
 }
 
 void Presenter::setupDisplay()
 {
     using namespace gs::priv;
-    const DisplayRegisters registers = displayRegisters(m_config, m_layout);
+    const DisplayRegisters registers = displayRegisters(m_config, *m_surfaces.front);
     write(SMODE2, smode2(true, false));
     write(DISPFB2, registers.dispfb);
     write(DISPLAY2, registers.display);
@@ -72,9 +75,12 @@ void Presenter::markPending()
 
 bool Presenter::presentPending()
 {
+    if (m_pending)
+        waitFinish();
+    // Nothing the GS was sent is still being drawn, so nothing can still read what was handed back.
+    m_foundry.memory().collect();
     if (!m_pending)
         return false;
-    waitFinish();
     waitVsync();
     m_pending = false;
     ++m_presented;

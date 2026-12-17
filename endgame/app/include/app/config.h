@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "graphics/gs_layout.h"
+#include "graphics/display.h"
 
 #include <string>
 #include <string_view>

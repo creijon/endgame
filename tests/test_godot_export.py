@@ -5,7 +5,7 @@
 """Checks the Godot texture exporter (tools/godot/addons/endgame) against tools/png2gs.py through
 the same command line the build uses. The same PNG through both must give the same bytes for every
 direct-colour format and for indexed images whose colours fit the CLUT; when the colours have to be
-reduced, the same header and packet shape, no more colours than the CLUT, and a picture at least as
+reduced, the same header and data shape, no more colours than the CLUT, and a picture at least as
 close to the source as the Python tool's. Then
 the project export itself (every .tres under tools/godot/assets) is run into a temporary directory
 and read back.
@@ -57,10 +57,8 @@ def godot(*args):
     return subprocess.run(command, capture_output=True, text=True, timeout=300)
 
 
-def flags(clut_page=None, colours=None, quantizer=None, dither=False):
+def flags(colours=None, quantizer=None, dither=False):
     out = []
-    if clut_page is not None:
-        out += ["--clut-page", str(clut_page)]
     if colours is not None:
         out += ["--colours", str(colours)]
     if quantizer is not None:
@@ -82,37 +80,37 @@ class GodotExport(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def encode_both(self, image, name, psm, page, **options):
+    def encode_both(self, image, name, psm, **options):
         """The same image through the Godot exporter and png2gs.py: (godot bytes, python bytes, python info)."""
         png = os.path.join(self.tmp, name + ".png")
         etx = os.path.join(self.tmp, name + ".etx")
         image.save(png)
-        result = godot("encode", png, "-o", etx, "--psm", psm, "--page", str(page), *flags(**options))
+        result = godot("encode", png, "-o", etx, "--psm", psm, *flags(**options))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         with open(etx, "rb") as inp:
             data = inp.read()
-        expected, info = png2gs.encode(image, psm, page, **options)
+        expected, info = png2gs.encode(image, psm, **options)
         return data, expected, info
 
     def test_direct_formats_identical(self):
         image = gradient(64, 32, alpha=lambda x, y: (x * 8) & 0xFF)
         for psm in ("ct32", "ct24", "ct16"):
-            data, expected, _ = self.encode_both(image, "direct_" + psm, psm, 7)
+            data, expected, _ = self.encode_both(image, "direct_" + psm, psm)
             self.assertEqual(data, expected, psm)
 
     def test_uvmapping_ct16_identical(self):
-        data, expected, info = self.encode_both(Image.open(UVMAPPING), "uvmapping_ct16", "ct16", 0)
+        data, expected, info = self.encode_both(Image.open(UVMAPPING), "uvmapping_ct16", "ct16")
         self.assertEqual(info["pages"], 64)
         self.assertEqual(data, expected)
 
     def test_indexed_exact_identical(self):
         few = gradient(32, 32).quantize(colors=16).convert("RGBA")
-        data, expected, info = self.encode_both(few, "exact_t4", "t4", 10, clut_page=20)
+        data, expected, info = self.encode_both(few, "exact_t4", "t4")
         self.assertEqual(info["how"], "exact")
         self.assertEqual(data, expected)
 
         many = gradient(64, 64).quantize(colors=200).convert("RGBA")
-        data, expected, info = self.encode_both(many, "exact_t8", "t8", 0)
+        data, expected, info = self.encode_both(many, "exact_t8", "t8")
         self.assertEqual(info["how"], "exact")
         self.assertLessEqual(info["colours"], 200)
         self.assertEqual(data, expected, "the CSM1 CLUT order and the palette order match")
@@ -120,15 +118,15 @@ class GodotExport(unittest.TestCase):
     def test_reduced_same_shape_and_picture(self):
         image = Image.open(UVMAPPING)
         for psm, pages in (("t4", 16), ("t8", 32)):
-            data, expected, info = self.encode_both(image, "popular_" + psm, psm, 0, quantizer="popular")
+            data, expected, info = self.encode_both(image, "popular_" + psm, psm, quantizer="popular")
             self.assertEqual(info["how"], "popular")
             self.assertEqual(png2gs.Header.unpack(data), png2gs.Header.unpack(expected))
-            header, transfers, texflush = png2gs.parse(data)
-            _, expected_transfers, _ = png2gs.parse(expected)
-            self.assertTrue(texflush)
+            self.assertEqual(png2gs.Header.unpack(data).pages, pages)
+            header, texels, clut = png2gs.parse(data)
+            _, expected_texels, expected_clut = png2gs.parse(expected)
             self.assertEqual(
-                [(t.dbp, t.dbw, t.dpsm, t.width, t.height, len(t.data)) for t in transfers],
-                [(t.dbp, t.dbw, t.dpsm, t.width, t.height, len(t.data)) for t in expected_transfers],
+                (texels.image_tags, len(texels.data), clut.image_tags, len(clut.data)),
+                (expected_texels.image_tags, len(expected_texels.data), expected_clut.image_tags, len(expected_clut.data)),
             )
             decoded = png2gs.decode(data)
             self.assertEqual(decoded.size, (512, 512))
@@ -145,7 +143,7 @@ class GodotExport(unittest.TestCase):
             png = os.path.join(self.tmp, name + ".png")
             etx = os.path.join(self.tmp, name + ".etx")
             image.save(png)
-            result = godot("encode", png, "-o", etx, "--psm", "t8", "--page", "0", *flags(**options))
+            result = godot("encode", png, "-o", etx, "--psm", "t8", *flags(**options))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             with open(etx, "rb") as inp:
                 decoded = png2gs.decode(inp.read())
@@ -153,13 +151,18 @@ class GodotExport(unittest.TestCase):
 
     def test_errors_are_reported(self):
         png = os.path.join(self.tmp, "error.png")
+        gradient(6, 4).save(png)
+        result = godot("encode", png, "-o", os.path.join(self.tmp, "error.etx"), "--psm", "ct16")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("multiple of 4", result.stderr)
         gradient(64, 64).save(png)
-        result = godot("encode", png, "-o", os.path.join(self.tmp, "error.etx"), "--psm", "ct32", "--page", "511")
+        result = godot("encode", png, "-o", os.path.join(self.tmp, "error.etx"), "--psm", "ct32", "--colours", "16")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("do not fit", result.stderr)
-        result = godot("encode", png, "-o", os.path.join(self.tmp, "error.etx"), "--psm", "t4", "--page", "0", "--clut-page", "0")
+        self.assertIn("direct colour", result.stderr)
+        # [t103]: the file no longer says where the texture goes, so the flag that said it is gone.
+        result = godot("encode", png, "-o", os.path.join(self.tmp, "error.etx"), "--psm", "ct32", "--page", "0")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("inside the texture", result.stderr)
+        self.assertIn("usage", result.stderr)
 
     def test_project_export(self):
         out = os.path.join(self.tmp, "export")
@@ -169,13 +172,11 @@ class GodotExport(unittest.TestCase):
         self.assertTrue(os.path.exists(path), result.stdout)
         with open(path, "rb") as inp:
             data = inp.read()
-        header, transfers, texflush = png2gs.parse(data)
+        header, texels, clut = png2gs.parse(data)
         self.assertEqual((header.width, header.height, header.psm), (512, 512, 0x14))
-        self.assertEqual(header.tbp, 480 * 32, "the resource puts the texture at page 480")
-        self.assertEqual(header.cbp, 496 * 32, "and the CLUT on the page after its 16 pages")
-        self.assertEqual(transfers[0].dbp, 480 * 32)
-        self.assertEqual(transfers[1].dbp, 496 * 32)
-        self.assertTrue(texflush)
+        self.assertEqual((header.tbw, header.pages), (8, 16), "PSMT4 pages are 128x128 texels")
+        self.assertEqual(len(texels.data), 512 * 512 // 2)
+        self.assertEqual(len(clut.data), 16 * 4, "sixteen colours as an 8x2 PSMCT32 image")
         decoded = png2gs.decode(data)
         self.assertLessEqual(len(decoded.getcolors(1 << 16)), 16)
 

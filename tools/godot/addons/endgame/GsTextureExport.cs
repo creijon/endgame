@@ -11,6 +11,7 @@ namespace Endgame;
 /// takes as flags. Saved as a .tres beside the image (assets/textures/uvmapping.tres is one);
 /// the export walks the assets folder for these and writes a .etx for each, named after the
 /// resource file. Edit the values in the inspector; the build runs the same export headlessly.
+/// Where the texture goes in GS memory is not among them: that is decided when it is loaded.
 /// </summary>
 [Tool, GlobalClass]
 public partial class GsTextureExport : Resource
@@ -37,14 +38,6 @@ public partial class GsTextureExport : Resource
     [Export]
     public TextureFormat Format { get; set; } = TextureFormat.T4;
 
-    /// <summary>First GS page of the texture (8 KB each, 0..511).</summary>
-    [Export(PropertyHint.Range, "0,511")]
-    public int Page { get; set; }
-
-    /// <summary>GS page of the CLUT for T8 and T4; -1 puts it on the page after the texture.</summary>
-    [Export(PropertyHint.Range, "-1,511")]
-    public int ClutPage { get; set; } = -1;
-
     /// <summary>CLUT entries to use for T8 and T4; 0 means the format's full CLUT.</summary>
     [Export(PropertyHint.Range, "0,256")]
     public int Colours { get; set; }
@@ -70,8 +63,6 @@ public partial class GsTextureExport : Resource
         return new GsTextureOptions
         {
             Format = GsFormat,
-            Page = Page,
-            ClutPage = ClutPage >= 0 ? ClutPage : null,
             Colours = Colours > 0 ? Colours : null,
             Quantizer = Quantizer switch
             {

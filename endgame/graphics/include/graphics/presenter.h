@@ -3,16 +3,17 @@
 
 #pragma once
 
+#include "graphics/display.h"
 #include "graphics/foundry.h"
-#include "graphics/gs_layout.h"
 #include "graphics/packet_buffer.h"
 
 #include <cstdint>
 
 namespace eg::graphics {
 
-// The display lifespan, standing in for Spock's Window and Presenter: the buffers in GS memory
-// (gs_layout.h), the read circuit that shows the front buffer, and the copy that puts a finished
+// The display lifespan, standing in for Spock's Window and Presenter: the back, front and Z
+// surfaces, which it takes from the Foundry's MemoryManager and hands back when it goes
+// (display.h), the read circuit that shows the front buffer, and the copy that puts a finished
 // frame into it.
 //
 // Every frame is drawn into the one back buffer, which is the swapchain image: its lifespan ends
@@ -29,23 +30,25 @@ public:
     Presenter(const Presenter &) = delete;
     Presenter &operator=(const Presenter &) = delete;
 
-    const GsLayout &layout() const { return m_layout; }
-    Extent extent() const { return m_layout.extent; }
+    const Surface &backBuffer() const { return *m_surfaces.back; }
+    const Surface &frontBuffer() const { return *m_surfaces.front; }
+    const Surface &depthBuffer() const { return *m_surfaces.depth; }
+    Extent extent() const { return m_surfaces.back->extent(); }
 
     // The Z the near plane maps to: what gsViewport() is given.
-    float depthMax() const { return m_layout.depthMax; }
+    float depthMax() const { return depthMaxFor(m_surfaces.depth->psm()); }
 
     // Primitive-space origin of the window, in pixels: XYOFFSET removes it, so a vertex at
     // (originX, originY) lands on the top-left pixel.
-    uint32_t originX() const { return 2048 - m_layout.extent.width / 2; }
-    uint32_t originY() const { return 2048 - m_layout.extent.height / 2; }
+    uint32_t originX() const { return 2048 - extent().width / 2; }
+    uint32_t originY() const { return 2048 - extent().height / 2; }
 
-    // GS packet that points drawing context 1 at the back buffer (writeEnvironment() in
-    // gs_layout.h).
+    // GS packet that points drawing context 1 at the back buffer and the Z buffer
+    // (writeEnvironment() in surface.h).
     const Packet &environment() const { return m_environment->packet(); }
 
-    // GS packet that copies the back buffer into the front buffer (writeCopy() in gs_layout.h).
-    // It draws in context 2 and leaves context 1 alone.
+    // GS packet that copies the back buffer into the front buffer (writeCopy() in surface.h). It
+    // draws in context 2 and leaves context 1 alone.
     const Packet &copyPacket() const { return m_copy->packet(); }
 
     // GS packet that writes FINISH.
@@ -62,7 +65,8 @@ public:
 
     // Waits for the pending frame's FINISH and then for the vertical blank, which is when its copy
     // must go: the caller sends copyPacket() next, before anything else is drawn. False, and no
-    // wait, if no frame is pending.
+    // wait, if no frame is pending. Either way the GS has then finished all it was sent, and the
+    // MemoryManager is told so: what was handed back to it is free from here.
     bool presentPending();
 
     uint64_t presentedFrames() const { return m_presented; }
@@ -78,7 +82,7 @@ private:
 
     Foundry &m_foundry;
     DisplayConfig m_config;
-    GsLayout m_layout;
+    DisplaySurfaces m_surfaces;
     PacketBuffer *m_environment = nullptr;
     PacketBuffer *m_copy = nullptr;
     PacketBuffer *m_finish = nullptr;
