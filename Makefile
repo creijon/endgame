@@ -14,6 +14,10 @@ export PATH := $(PS2DEV)/bin:$(PS2DEV)/ee/bin:$(PS2DEV)/dvp/bin:$(PS2SDK)/bin:$(
 BUILD_ROOT ?= $(abspath $(CURDIR)/../build/endgame)
 export BUILD_ROOT
 
+# The samples start with a JSON configuration, samples/config/app.json: the video standard and the
+# layout of the GS's memory. make CONFIG=<file> builds them with another, a path from here.
+SAMPLES_CONFIG := $(if $(CONFIG),CONFIG=$(abspath $(CONFIG)))
+
 # The Godot 4 mono binary for the asset export (GODOT); see tools/godot/godot.mk.
 include tools/godot/godot.mk
 
@@ -28,7 +32,7 @@ assets:
 	$(MAKE) -C tools/godot
 
 samples: endgame assets
-	$(MAKE) -C samples
+	$(MAKE) -C samples $(SAMPLES_CONFIG)
 
 test:
 	$(MAKE) -C tests

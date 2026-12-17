@@ -37,7 +37,7 @@ public:
     Path path() const { return m_path; }
     Extent extent() const { return m_extent; }
 
-    // GS packet that clears colour and depth of the current frame buffer.
+    // GS packet that clears colour and depth of the back buffer.
     const Packet &clearPacket() const { return m_clear.packet(); }
 
     // Writes the frame's content into frame.packet(): prepare() first, then render().
@@ -51,6 +51,7 @@ protected:
     Extent m_extent;
     uint32_t m_originX;
     uint32_t m_originY;
+    float m_depthMax; // the Z the near plane maps to, which the Z buffer's depth decides
 
 private:
     Path m_path;

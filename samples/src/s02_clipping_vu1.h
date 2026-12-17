@@ -45,9 +45,6 @@ constexpr uint32_t FAN_BUFFERS = 2;
 // The microprogram reads positions and colours and nothing else.
 constexpr uint32_t ATTRIBUTES = eg::graphics::VuMesh::position | eg::graphics::VuMesh::color;
 
-// 2^24: exact in a float, and leaves the 32-bit Z buffer room.
-constexpr float Z_MAX = 16777216.0f;
-
 // THE GUARD BAND. The clip volume's sides are not the screen's edges but a rectangle this many
 // times the screen's width and height, about the same centre. A triangle that is wholly outside
 // one side of it is not drawn; one that is partly inside goes to the GS whole, and the GS's
@@ -164,11 +161,13 @@ constexpr eg::Qword fanTag(uint32_t vertices)
 // the clip test and before the divide:
 //     X = (GUARD_BAND * width / 2) x + 2048 w
 //     Y = -(GUARD_BAND * height / 2) y + 2048 w
-//     Z = (-(Z_MAX / 2) z + (Z_MAX / 2) w) / 16       so that one FTOI4 converts X, Y and Z
+//     Z = (-(depthMax / 2) z + (depthMax / 2) w) / 16 so that one FTOI4 converts X, Y and Z
+// depthMax is the Z the near plane comes to, which the Z buffer's depth decides: the Presenter's.
 inline Constants makeConstants(
     const eg::Mat4 &projection,
     const eg::Mat4 &objectToView,
     eg::graphics::Extent extent,
+    float depthMax,
     const eg::graphics::VuMesh &mesh)
 {
     Constants c{};
@@ -178,10 +177,10 @@ inline Constants makeConstants(
     c.objectToClip = guard * projection * objectToView;
     c.gsScale[0] = GUARD_BAND * (float)extent.width * 0.5f;
     c.gsScale[1] = -GUARD_BAND * (float)extent.height * 0.5f;
-    c.gsScale[2] = -Z_MAX / 32.0f;
+    c.gsScale[2] = -depthMax / 32.0f;
     c.gsOffset[0] = 2048.0f;
     c.gsOffset[1] = 2048.0f;
-    c.gsOffset[2] = Z_MAX / 32.0f;
+    c.gsOffset[2] = depthMax / 32.0f;
     c.gifTag = gifTag(0);
     c.outputOffset = mesh.packetQwords();
     c.endOfPacket = 0x8000;

@@ -161,6 +161,27 @@ constexpr uint64_t xyz(
     return (uint64_t)(x & 0xFFFF) | (uint64_t)(y & 0xFFFF) << 16 | (uint64_t)z << 32;
 }
 
+// UV: U[13:0], V[29:16], texel coordinates in 10.4 fixed point, read when PRIM.FST is 1. A texel's
+// centre is at its number and a half (GS p.28).
+constexpr uint64_t uv(
+    uint32_t u,
+    uint32_t v)
+{
+    return (uint64_t)(u & 0x3FFF) | (uint64_t)(v & 0x3FFF) << 16;
+}
+
+// DIMX: the 4 by 4 dither matrix, DM[row][column] in the 3 bits at 4 * (4 * row + column), each a
+// signed number from -4 to 3. With DTHE on, DM[y % 4][x % 4] is added to a pixel's 8-bit R, G and
+// B before a 16-bit frame buffer keeps the top 5 bits of each (GS p.70, p.104).
+constexpr uint64_t dimx(const int8_t matrix[4][4])
+{
+    uint64_t value = 0;
+    for (int row = 0; row < 4; ++row)
+        for (int column = 0; column < 4; ++column)
+            value |= (uint64_t)((uint8_t)matrix[row][column] & 7) << (4 * (4 * row + column));
+    return value;
+}
+
 // Texture function (TEX0.TFX, GS p.59): how the texel and the fragment colour combine.
 enum class Tfx : uint32_t
 {

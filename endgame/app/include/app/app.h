@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "app/config.h"
 #include "graphics/conductor.h"
 #include "graphics/foundry.h"
 #include "graphics/presenter.h"
@@ -14,12 +15,13 @@
 namespace eg::app {
 
 // Owns the Foundry, the Presenter and the Conductor, and drives the frame loop: update(), then
-// a frame. Subclasses implement createRenderer() and update().
+// a frame. Subclasses implement createRenderer() and update(). The Config says which video
+// standard it runs in and how the GS's memory is laid out (config.h).
 class App
 {
 public:
     App(const char *name,
-        graphics::VideoStandard standard,
+        const Config &config,
         uint32_t packetQwords = 4096);
     virtual ~App() = default;
 
@@ -58,10 +60,10 @@ private:
 
 template <class T>
 int runApp(
-    graphics::VideoStandard standard,
+    const Config &config,
     uint64_t maxFrames = 0)
 {
-    T app(standard);
+    T app(config);
     return app.run(maxFrames);
 }
 

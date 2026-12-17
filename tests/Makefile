@@ -1,7 +1,7 @@
 # Host tests: the encoders against ps2sdk's macros, the Packet alignment rules, the cube
 # projection, the .etx and .ems headers and s04_bunny's constants, frame chain and model of its
-# microprogram, then nlohmann/json with exceptions off as the EE build has it, then egScene's Scene
-# built the same way, then the texture tool (tools/png2gs.py, needs python3 with Pillow), then the
+# microprogram, and the GS memory layouts, then nlohmann/json with exceptions off as the EE build
+# has it, then egScene's Scene and egApp's Config built the same way, then the texture tool (tools/png2gs.py, needs python3 with Pillow), then the
 # Godot exporters: textures against that tool, meshes read back with vum.py, and scenes loaded by
 # esc_dump, which is Scene's loader as a command (these need the Godot 4 mono binary, see
 # tools/godot/godot.mk, and are skipped without it). Needs only the host compiler and the ps2sdk
@@ -31,10 +31,11 @@ EE_LDFLAGS := -T$(PS2SDK)/ee/startup/linkfile -L$(PS2SDK)/ee/lib -Wl,-zmax-page-
 
 all: run
 
-run: $(BUILD)/test_encoders $(BUILD)/test_json $(BUILD)/test_scene
+run: $(BUILD)/test_encoders $(BUILD)/test_json $(BUILD)/test_scene $(BUILD)/test_config
 	$(BUILD)/test_encoders
 	$(BUILD)/test_json
 	$(BUILD)/test_scene
+	$(BUILD)/test_config ../samples/config/app.json
 	$(PYTHON) test_png2gs.py
 	$(MAKE) test-godot
 
@@ -51,9 +52,10 @@ else
 	@echo "tests: no Godot 4 mono binary found (GODOT), skipping test_godot_export.py, test_godot_mesh.py and test_godot_scene.py"
 endif
 
-# The egGraphics sources the host test links as they are, to check the chain a frame builds: hw.h's
-# register accessors do nothing off the EE, and the test has a PacketBuffer of its own.
-HOST_GRAPHICS_OBJS := $(BUILD)/host_frame_state.o $(BUILD)/host_dma.o
+# The egGraphics sources the host test links as they are, to check the chain a frame builds and
+# the GS packets a memory layout comes to: hw.h's register accessors do nothing off the EE, and the
+# test has a PacketBuffer of its own.
+HOST_GRAPHICS_OBJS := $(BUILD)/host_frame_state.o $(BUILD)/host_dma.o $(BUILD)/host_gs_layout.o
 # and the camera controllers, which are plain arithmetic
 HOST_DYNAMICS_OBJS := $(BUILD)/host_camera_controller.o
 # and egCore's Sphere
@@ -80,6 +82,18 @@ $(BUILD)/test_scene.o: test_scene.cpp
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -c $< -o $@
 
 $(BUILD)/host_scene.o: ../endgame/scene/src/scene.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -c $< -o $@
+
+# egApp's Config, which reads its file with the same library ([t102]).
+$(BUILD)/test_config: $(BUILD)/test_config.o $(BUILD)/host_config.o
+	$(CXX) -o $@ $^
+
+$(BUILD)/test_config.o: test_config.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -c $< -o $@
+
+$(BUILD)/host_config.o: ../endgame/app/src/config.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -c $< -o $@
 
@@ -149,6 +163,6 @@ $(BUILD)/ee_clipping.elf: $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) $(EG_LIB_FILES
 clean:
 	rm -rf $(BUILD)
 
--include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_camera_controller.d $(BUILD)/host_sphere.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d $(BUILD)/esc_dump.d
+-include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_gs_layout.d $(BUILD)/host_camera_controller.d $(BUILD)/host_sphere.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d $(BUILD)/esc_dump.d $(BUILD)/test_config.d $(BUILD)/host_config.d
 
 .PHONY: all run test-godot ee clean

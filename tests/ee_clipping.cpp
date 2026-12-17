@@ -243,7 +243,7 @@ clipping_vu1::Constants constantsFor(
     const Transform &transform)
 {
     const Camera camera{transform, FOV_Y, ASPECT, NEAR_DISTANCE, FAR_DISTANCE};
-    return clipping_vu1::makeConstants(camera.projection(), camera.view(), extent, mesh);
+    return clipping_vu1::makeConstants(camera.projection(), camera.view(), extent, DEPTH_MAX_32, mesh);
 }
 
 // Every packet through the microprogram by itself: the constants and the MSCAL, then the packet
@@ -381,9 +381,9 @@ Transform cameraAt(
 int main()
 {
     g_name = "ee_clipping";
-    const VideoStandard standard = VideoStandard::pal;
-    Foundry foundry(standard);
-    Presenter presenter(foundry, extentFor(standard));
+    const DisplayConfig display; // PAL, 640 wide, a 32-bit Z buffer, which is DEPTH_MAX_32
+    Foundry foundry(display.standard);
+    Presenter presenter(foundry, display);
 
     const VuMesh mesh(checkerboard_ems);
     EG_ASSERT(clipping_vu1::draws(mesh));

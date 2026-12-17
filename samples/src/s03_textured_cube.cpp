@@ -9,15 +9,16 @@
 //
 // The texture is tools/godot/assets/textures/uvmapping.png, which the Godot project exports into
 // a .etx file (a header and a GS upload packet, see endgame/graphics/include/graphics/texture.h) that
-// s03_assets.S embeds in the ELF. The GS pages are chosen at export time: the presenter's two
-// frame buffers and the Z buffer end at page 480, which leaves 32 pages, so the 512x512 texture is
-// PSMT4 (16 pages) with its CLUT on page 496.
+// s03_assets.S embeds in the ELF. The GS pages are chosen at export time: the 512x512 texture is
+// PSMT4, 16 pages from page 480, with its CLUT on page 496. Those are clear of the presenter's
+// buffers, which end at page 400 at their largest (graphics/gs_layout.h); the renderer checks.
 //
 // Texturing is perspective correct: every vertex carries (s, t), and the GS is given S = s/w,
 // T = t/w and Q = 1/w, which it interpolates linearly and divides per pixel (GS p.60). The vertex
 // colour is white (0x80, the GS's 1.0) so MODULATE shows the texture as it is.
 
 #include "app/app.h"
+#include "config.h"
 #include "core/math.h"
 #include "graphics/texture.h"
 
@@ -54,7 +55,6 @@ namespace {
 
 constexpr uint32_t VERTEX_COUNT = 36;
 constexpr uint32_t GROUP_COUNT = VERTEX_COUNT / 4;
-constexpr float Z_MAX = 16777216.0f; // 2^24: exact in a float, and leaves the 32-bit Z buffer room
 constexpr float FOV_Y = 45.0f * 3.14159265f / 180.0f;
 constexpr float ASPECT = 4.0f / 3.0f;
 constexpr float NEAR = 1.0f;
@@ -198,8 +198,11 @@ public:
                   48})
         , m_texture(uvmapping_etx)
     {
-        m_viewProjection =
-            gsViewport((float)m_extent.width, (float)m_extent.height, Z_MAX) * perspective(FOV_Y, ASPECT, NEAR, FAR);
+        // The texture's pages were fixed when it was exported: they must be past the buffers.
+        EG_ASSERT(m_texture.header().tbp / BLOCKS_PER_PAGE >= presenter.layout().texturePage);
+        EG_ASSERT(m_texture.header().cbp / BLOCKS_PER_PAGE >= presenter.layout().texturePage);
+        m_viewProjection = gsViewport((float)m_extent.width, (float)m_extent.height, m_depthMax) *
+                           perspective(FOV_Y, ASPECT, NEAR, FAR);
         m_mvp = m_viewProjection;
         uploadTexture();
 #if CUBE_VU1
@@ -302,9 +305,9 @@ private:
 class TexturedCubeApp : public App
 {
 public:
-    explicit TexturedCubeApp(VideoStandard standard)
+    explicit TexturedCubeApp(const Config &config)
         : App(APP_NAME,
-              standard)
+              config)
     {
     }
 
@@ -328,6 +331,6 @@ protected:
 
 int main()
 {
-    // PAL by default: the consoles this is tested on are European. NTSC is the other value.
-    return runApp<TexturedCubeApp>(VideoStandard::pal, CUBE_MAX_FRAMES);
+    // The video standard and the GS's memory layout are samples/config/app.json's (config.h).
+    return runApp<TexturedCubeApp>(sampleConfig(), CUBE_MAX_FRAMES);
 }

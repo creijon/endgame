@@ -7,7 +7,8 @@
 // constants, the chain a frame that draws a mesh becomes, the model the EE test compares VU1 with
 // (bunny_model.h, tests/ee_bunny.cpp), and the orbit. Then s02_clipping's: its constants, clip
 // space and the guard band's bound, the model of its microprogram (clipping_model.h,
-// tests/ee_clipping.cpp), and the camera and the controller's sticks.
+// tests/ee_clipping.cpp), and the camera and the controller's sticks. And the GS's memory as a
+// DisplayConfig lays it out, with the display registers and GS packets that follow (gs_layout.h).
 
 #include "bunny_model.h"
 #include "clipping_model.h"
@@ -17,6 +18,7 @@
 #include "dynamics/camera_controller.h"
 #include "graphics/camera.h"
 #include "graphics/frame_state.h"
+#include "graphics/gs_layout.h"
 #include "graphics/hw.h"
 #include "graphics/mesh.h"
 #include "graphics/packet.h"
@@ -33,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 
 namespace {
 
@@ -106,6 +109,20 @@ void testGSEncoders()
     CHECK_EQ(gs::xyz(1728 << 4, 1824 << 4, 0), ref::xyz(1728 << 4, 1824 << 4, 0));
     CHECK_EQ(gs::xyz(~0u, ~0u, ~0u), ref::xyz(~0u, ~0u, ~0u));
     CHECK_EQ(gs::xyz(0x1234, 0x5678, 0x9ABCDEF0), 0x9ABCDEF056781234ull);
+
+    CHECK_EQ(gs::uv((639 << 4) + 8, (511 << 4) + 8), ref::uv((639 << 4) + 8, (511 << 4) + 8));
+    CHECK_EQ(gs::uv(~0u, ~0u), ref::uv(~0u, ~0u));
+    CHECK_EQ(gs::uv(0x1234, 0x2678), 0x26781234);
+
+    // DIMX by hand from the manual's layout (GS p.104): ps2sdk's macro keeps two bits of each
+    // entry where the register has three. An entry is a signed number in the 3 bits at
+    // 4 * (4 * row + column), so -4 is 4, -3 is 5, -2 is 6 and -1 is 7.
+    static const int8_t dither[4][4] = {{-4, 2, -3, 3}, {0, -2, 1, -1}, {-3, 3, -4, 2}, {1, -1, 0, -2}};
+    CHECK_EQ(gs::dimx(dither), 0x6071243571603524ull);
+    static const int8_t corners[4][4] = {{3, 0, 0, -4}, {0, 0, 0, 0}, {0, 0, 0, 0}, {-1, 0, 0, 1}};
+    CHECK_EQ(gs::dimx(corners), 0x1007000000004003ull);
+    static const int8_t all[4][4] = {{-1, -1, -1, -1}, {-1, -1, -1, -1}, {-1, -1, -1, -1}, {-1, -1, -1, -1}};
+    CHECK_EQ(gs::dimx(all), 0x7777777777777777ull); // nothing above an entry's 3 bits
 
     CHECK_EQ(gs::prmodecont(true), ref::prmodecont(1));
     CHECK_EQ(gs::finish(), 0);
@@ -401,6 +418,228 @@ void testPacket()
     CHECK_EQ(storage[1].hi, 0x61);
 }
 
+// [t102] The eight display configurations, and the pages each buffer comes to by hand: a page is
+// 64 pixels wide, and 32 lines at 32 bits a pixel or 64 at 16, so 640 pixels are 10 pages across
+// and 512 are 8, and 512 lines are 16 rows of pages or 8, and 480 lines 15 or 8 (7.5 rounded up).
+struct LayoutCase
+{
+    DisplayConfig config;
+    uint32_t height;
+    uint32_t backPages;
+    uint32_t frontPages;
+    uint32_t depthPages;
+};
+
+constexpr LayoutCase LAYOUT_CASES[] = {
+    {{VideoStandard::pal, 640, 32}, 512, 160, 80, 160},  {{VideoStandard::pal, 640, 16}, 512, 160, 80, 80},
+    {{VideoStandard::ntsc, 640, 32}, 480, 150, 80, 150}, {{VideoStandard::ntsc, 640, 16}, 480, 150, 80, 80},
+    {{VideoStandard::pal, 512, 32}, 512, 128, 64, 128},  {{VideoStandard::pal, 512, 16}, 512, 128, 64, 64},
+    {{VideoStandard::ntsc, 512, 32}, 480, 120, 64, 120}, {{VideoStandard::ntsc, 512, 16}, 480, 120, 64, 64},
+};
+
+void testGsLayout()
+{
+    // The default is the ticket's: PAL, 640 wide, a 32-bit Z buffer.
+    const DisplayConfig standard;
+    CHECK(standard.standard == VideoStandard::pal && standard.width == 640 && standard.depthBits == 32);
+    CHECK(valid(standard));
+    CHECK(!valid(DisplayConfig{VideoStandard::pal, 320, 32}));
+    CHECK(!valid(DisplayConfig{VideoStandard::pal, 576, 32}));
+    CHECK(!valid(DisplayConfig{VideoStandard::ntsc, 640, 24}));
+    CHECK(!valid(DisplayConfig{VideoStandard::ntsc, 640, 0}));
+
+    for (const LayoutCase &c : LAYOUT_CASES)
+    {
+        CHECK(valid(c.config));
+        const GsLayout layout = makeGsLayout(c.config);
+        const bool depth16 = c.config.depthBits == 16;
+        CHECK_EQ(layout.extent.width, c.config.width);
+        CHECK_EQ(layout.extent.height, c.height);
+        CHECK_EQ(extentFor(c.config).width, c.config.width);
+        CHECK_EQ(extentFor(c.config).height, c.height);
+        CHECK_EQ(layout.width64 * 64, c.config.width);
+
+        // Back, front, depth, textures: one after another from page 0 with nothing between.
+        CHECK_EQ(layout.back.page, 0);
+        CHECK_EQ(layout.back.pages, c.backPages);
+        CHECK_EQ(layout.front.page, c.backPages);
+        CHECK_EQ(layout.front.pages, c.frontPages);
+        CHECK_EQ(layout.depth.page, c.backPages + c.frontPages);
+        CHECK_EQ(layout.depth.pages, c.depthPages);
+        CHECK_EQ(layout.texturePage, c.backPages + c.frontPages + c.depthPages);
+        CHECK_EQ(layout.texturePage + layout.texturePages, GS_PAGES);
+        CHECK(layout.texturePage < GS_PAGES);
+
+        // The formats: one Z format group (GS p.26), and the depth scale that goes with the Z.
+        CHECK_EQ(layout.back.psm, 0x00);                   // PSMCT32
+        CHECK_EQ(layout.front.psm, 0x0A);                  // PSMCT16S
+        CHECK_EQ(layout.depth.psm, depth16 ? 0x0A : 0x00); // PSMZ16S, PSMZ32: ZBUF.PSM is the low 4 bits
+        CHECK(layout.depthMax == (depth16 ? 65535.0f : 16777216.0f));
+
+        // Each buffer holds its pixels in 8 KB pages, with less than a row of pages to spare.
+        const uint32_t pixels = c.config.width * c.height;
+        const uint32_t row32 = c.config.width / 64 * 8192;
+        CHECK(layout.back.pages * 8192 >= pixels * 4 && layout.back.pages * 8192 < pixels * 4 + row32);
+        CHECK(layout.front.pages * 8192 >= pixels * 2 && layout.front.pages * 8192 < pixels * 2 + row32);
+        const uint32_t depthBytes = pixels * (depth16 ? 2 : 4);
+        CHECK(layout.depth.pages * 8192 >= depthBytes && layout.depth.pages * 8192 < depthBytes + row32);
+    }
+
+    // The largest layout leaves 112 pages for textures, the smallest 264.
+    CHECK_EQ(makeGsLayout(DisplayConfig{VideoStandard::pal, 640, 32}).texturePages, 112);
+    CHECK_EQ(makeGsLayout(DisplayConfig{VideoStandard::ntsc, 512, 16}).texturePages, 264);
+}
+
+// [t102] The read circuit shows the front buffer, 2560 video clocks wide whatever its width.
+void testDisplayRegisters()
+{
+    for (const LayoutCase &c : LAYOUT_CASES)
+    {
+        const GsLayout layout = makeGsLayout(c.config);
+        const DisplayRegisters registers = displayRegisters(c.config, layout);
+        const bool pal = c.config.standard == VideoStandard::pal;
+        const uint32_t magh = c.config.width == 640 ? 3 : 4;
+        CHECK_EQ(registers.dispfb, ref::dispfb(c.backPages, c.config.width / 64, 0x0A, 0, 0));
+        CHECK_EQ(registers.display, ref::display(pal ? 656 : 636, pal ? 72 : 34, magh, 0, 2559, pal ? 511 : 479));
+        CHECK_EQ((magh + 1) * c.config.width, 2560);
+    }
+}
+
+// A GS packet for the host: the qwords one of gs_layout.cpp's writers makes.
+struct HostPacket
+{
+    alignas(16) Qword storage[128] = {};
+    Packet packet{storage, 128};
+
+    // How many times the packet writes a register, and the value it writes the nth time.
+    uint32_t count(gs::Reg reg) const
+    {
+        uint32_t n = 0;
+        for (uint32_t i = 1; i < packet.qwords(); ++i)
+            n += storage[i].hi == (uint64_t)reg ? 1 : 0;
+        return n;
+    }
+
+    uint64_t value(
+        gs::Reg reg,
+        uint32_t nth = 0) const
+    {
+        for (uint32_t i = 1; i < packet.qwords(); ++i)
+            if (storage[i].hi == (uint64_t)reg && nth-- == 0)
+                return storage[i].lo;
+        return ~0ull;
+    }
+
+    // One GIFtag of A+D writes that ends the packet, counting every qword after it.
+    bool wellFormed() const
+    {
+        const Qword want = gif::adTag(packet.qwords() - 1);
+        return packet.qwordAligned() && storage[0].lo == want.lo && storage[0].hi == want.hi &&
+               (storage[0].lo & 0x7FFF) == packet.qwords() - 1 && (storage[0].lo >> 15 & 1) == 1;
+    }
+};
+
+// [t102] The packets the Presenter sends: the environment of a frame, the copy from the back
+// buffer to the front, and the first clear of the front buffer.
+void testGsPackets()
+{
+    for (const LayoutCase &c : LAYOUT_CASES)
+    {
+        const GsLayout layout = makeGsLayout(c.config);
+        const uint32_t width = c.config.width;
+        const uint32_t height = c.height;
+        const uint32_t fbw = width / 64;
+        const uint32_t depthPage = c.backPages + c.frontPages;
+        const uint32_t zpsm = c.config.depthBits == 16 ? 0xA : 0x0;
+
+        // Context 1 draws into the back buffer, and the middle of it is 2048, 2048.
+        HostPacket environment;
+        writeEnvironment(environment.packet, layout);
+        CHECK_EQ(environment.packet.qwords(), ENVIRONMENT_QWORDS);
+        CHECK(environment.wellFormed());
+        CHECK_EQ(environment.value(gs::FRAME_1), ref::frame(0, fbw, 0x00, 0));
+        CHECK_EQ(environment.value(gs::ZBUF_1), ref::zbuf(depthPage, zpsm, 0));
+        CHECK_EQ(environment.value(gs::XYOFFSET_1), ref::xyoffset((2048 - width / 2) << 4, (2048 - height / 2) << 4));
+        CHECK_EQ(environment.value(gs::SCISSOR_1), ref::scissor(0, width - 1, 0, height - 1));
+        CHECK_EQ(environment.value(gs::TEST_1), ref::test(0, 0, 0, 0, 0, 0, 1, 2));
+        CHECK_EQ(environment.value(gs::DTHE), 0); // never dithered: the back buffer is 32-bit
+        CHECK_EQ(environment.count(gs::FRAME_2), 0);
+
+        // The copy: context 2 draws into the front buffer, leaves Z alone, and reads the back
+        // buffer as a texture the size of the power of two that holds it.
+        HostPacket copy;
+        writeCopy(copy.packet, layout);
+        CHECK_EQ(copy.packet.qwords(), copyQwords(layout));
+        CHECK_EQ(copy.packet.qwords(), 18 + 4 * (width / 32));
+        CHECK(copy.wellFormed());
+        CHECK_EQ(copy.value(gs::FRAME_2), ref::frame(c.backPages, fbw, 0x0A, 0));
+        CHECK_EQ(copy.value(gs::ZBUF_2), ref::zbuf(depthPage, zpsm, 1));
+        CHECK_EQ(copy.value(gs::TEST_2), ref::test(0, 0, 0, 0, 0, 0, 1, 1));
+        CHECK_EQ(copy.value(gs::XYOFFSET_2), 0);
+        CHECK_EQ(copy.value(gs::SCISSOR_2), ref::scissor(0, width - 1, 0, height - 1));
+        const uint32_t tw = width == 640 ? 10 : 9; // 1024 or 512 texels
+        CHECK_EQ(copy.value(gs::TEX0_2), ref::tex0(0, fbw, 0x00, tw, 9, 0, 1, 0, 0, 0, 0, 0));
+        CHECK_EQ(copy.value(gs::TEX1_2), ref::tex1(1, 0, 0, 0, 0, 0, 0));
+        CHECK_EQ(copy.value(gs::CLAMP_2), ref::clamp(1, 1, 0, 0, 0, 0));
+        CHECK_EQ(copy.value(gs::DIMX), 0x6071243571603524ull);
+        CHECK_EQ(copy.value(gs::PRIM), 0x316); // sprite, TME, FST, CTXT
+        CHECK_EQ(copy.value(gs::PRIM), ref::prim(6, 0, 1, 0, 0, 0, 1, 1, 0));
+
+        // Nothing of context 1's is written, so a renderer's textures and tests are as it left them.
+        for (gs::Reg reg :
+             {gs::FRAME_1, gs::ZBUF_1, gs::XYOFFSET_1, gs::SCISSOR_1, gs::TEST_1, gs::TEX0_1, gs::TEX1_1, gs::CLAMP_1,
+              gs::ALPHA_1, gs::FBA_1})
+            CHECK_EQ(copy.count(reg), 0);
+
+        // Dithering is on for the sprites and off again in the packet's last qword.
+        CHECK_EQ(copy.count(gs::DTHE), 2);
+        CHECK_EQ(copy.value(gs::DTHE, 0), 1);
+        CHECK_EQ(copy.value(gs::DTHE, 1), 0);
+        const uint32_t last = copy.packet.qwords() - 1;
+        CHECK(copy.storage[last].hi == (uint64_t)gs::DTHE && copy.storage[last].lo == 0);
+
+        // The sprites: 32 pixels wide from a multiple of 32, edge to edge across the buffer and
+        // its full height, each corner's UV half a texel on from its XY, and a UV before each XYZ2.
+        const uint32_t strips = width / 32;
+        CHECK_EQ(copy.count(gs::XYZ2), 2 * strips);
+        CHECK_EQ(copy.count(gs::UV), 2 * strips);
+        bool edgeToEdge = true;
+        bool texelToPixel = true;
+        bool uvFirst = true;
+        for (uint32_t strip = 0; strip < strips; ++strip)
+        {
+            const uint32_t x0 = strip * 32;
+            const uint32_t x1 = x0 + 32;
+            edgeToEdge = edgeToEdge && copy.value(gs::XYZ2, 2 * strip) == ref::xyz(x0 << 4, 0, 0) &&
+                         copy.value(gs::XYZ2, 2 * strip + 1) == ref::xyz(x1 << 4, height << 4, 0);
+            texelToPixel = texelToPixel && copy.value(gs::UV, 2 * strip) == ref::uv((x0 << 4) + 8, 8) &&
+                           copy.value(gs::UV, 2 * strip + 1) == ref::uv((x1 << 4) + 8, (height << 4) + 8);
+        }
+        for (uint32_t i = 1; i < copy.packet.qwords(); ++i)
+            if (copy.storage[i].hi == (uint64_t)gs::XYZ2)
+                uvFirst = uvFirst && copy.storage[i - 1].hi == (uint64_t)gs::UV;
+        CHECK(edgeToEdge);
+        CHECK(texelToPixel);
+        CHECK(uvFirst);
+        CHECK_EQ(copy.value(gs::XYZ2, 2 * strips - 1), ref::xyz(width << 4, height << 4, 0));
+
+        // The first clear: one black sprite over the front buffer, in context 2, undithered.
+        HostPacket clear;
+        writeFrontClear(clear.packet, layout);
+        CHECK_EQ(clear.packet.qwords(), FRONT_CLEAR_QWORDS);
+        CHECK(clear.wellFormed());
+        CHECK_EQ(clear.value(gs::FRAME_2), ref::frame(c.backPages, fbw, 0x0A, 0));
+        CHECK_EQ(clear.value(gs::ZBUF_2), ref::zbuf(depthPage, zpsm, 1));
+        CHECK_EQ(clear.value(gs::PRIM), 0x206); // sprite, CTXT
+        CHECK_EQ(clear.value(gs::RGBAQ) & 0xFFFFFF, 0);
+        CHECK_EQ(clear.value(gs::DTHE), 0);
+        CHECK_EQ(clear.count(gs::XYZ2), 2);
+        CHECK_EQ(clear.value(gs::XYZ2, 0), 0);
+        CHECK_EQ(clear.value(gs::XYZ2, 1), ref::xyz(width << 4, height << 4, 0));
+        CHECK_EQ(clear.count(gs::FRAME_1), 0);
+    }
+}
+
 // The cube's projection: every corner lands inside the window with Z in (0, Z_MAX], for both
 // video modes and all the way round the orbit. The numbers mirror s01_cube.cpp.
 void testCubeProjection()
@@ -605,9 +844,10 @@ void testBunnyFrame()
     const bunny_vu1::Constants constants =
         bunny_vu1::makeConstants(Mat4::identity(), testLighting(Vec3{0, 1, 0}, Vec3{0, 1, 0}), mesh);
 
-    // A frame as Conductor::beginChain() leaves it: three tags, and the content after them.
+    // A frame as Conductor::beginChain() leaves it: four tags, and the content after them.
     FrameState frame(64);
     Packet &p = frame.packet();
+    frame.copyTag = p.reserveQwords(1);
     frame.environmentTag = p.reserveQwords(1);
     frame.clearTag = p.reserveQwords(1);
     frame.contentTag = p.reserveQwords(1);
@@ -617,7 +857,7 @@ void testBunnyFrame()
 
     // The codes: wait for the microprogram, two buffers, the constants, start the microprogram.
     uint32_t words[14 * 4];
-    std::memcpy(words, p.data() + 3, sizeof words);
+    std::memcpy(words, p.data() + 4, sizeof words);
     CHECK_EQ(words[0], 0x10000000); // FLUSHE
     CHECK_EQ(words[1], 0x03000010); // BASE 16
     CHECK_EQ(words[2], 0x020001E1); // OFFSET 481
@@ -630,28 +870,28 @@ void testBunnyFrame()
     // Those fourteen qwords are now the data of a call to the mesh's chain, whose tag has two VIF
     // NOPs for the VIF, and a new piece of content has begun behind a tag of its own: the qword
     // the chain's ret comes back to.
-    CHECK_EQ(p.data()[2].lo, dma::tag(14, dma::Id::call, mem::physical(mesh.chain())));
-    CHECK_EQ(p.data()[2].lo & 0x7000FFFF, 0x5000000E);
-    CHECK_EQ(p.data()[2].hi, 0);
-    CHECK_EQ(frame.contentTag, 17);
-    CHECK_EQ(frame.contentStart, 18);
-    CHECK_EQ(p.qwords(), 18);
+    CHECK_EQ(p.data()[3].lo, dma::tag(14, dma::Id::call, mem::physical(mesh.chain())));
+    CHECK_EQ(p.data()[3].lo & 0x7000FFFF, 0x5000000E);
+    CHECK_EQ(p.data()[3].hi, 0);
+    CHECK_EQ(frame.contentTag, 18);
+    CHECK_EQ(frame.contentStart, 19);
+    CHECK_EQ(p.qwords(), 19);
 
     // A second call straight away has no content to carry: its tag alone.
     alignas(16) static const Qword other[1] = {{dma::tag(0, dma::Id::ret), 0}};
     frame.call(other);
-    CHECK_EQ(p.data()[17].lo, dma::tag(0, dma::Id::call, mem::physical(other)));
-    CHECK_EQ(frame.contentTag, 18);
-    CHECK_EQ(frame.contentStart, 19);
+    CHECK_EQ(p.data()[18].lo, dma::tag(0, dma::Id::call, mem::physical(other)));
+    CHECK_EQ(frame.contentTag, 19);
+    CHECK_EQ(frame.contentStart, 20);
 
     // Content that stops inside a qword is filled out with NOPs and counted whole.
     p.vif(vif::flush());
     frame.call(other);
-    CHECK_EQ(p.data()[18].lo, dma::tag(1, dma::Id::call, mem::physical(other)));
-    CHECK_EQ(p.data()[19].lo, 0x11000000); // FLUSH, NOP
-    CHECK_EQ(p.data()[19].hi, 0);
-    CHECK_EQ(frame.contentTag, 20);
-    CHECK_EQ(frame.contentStart, 21);
+    CHECK_EQ(p.data()[19].lo, dma::tag(1, dma::Id::call, mem::physical(other)));
+    CHECK_EQ(p.data()[20].lo, 0x11000000); // FLUSH, NOP
+    CHECK_EQ(p.data()[20].hi, 0);
+    CHECK_EQ(frame.contentTag, 21);
+    CHECK_EQ(frame.contentStart, 22);
 }
 
 // The model of the microprogram, bunny_model.h, against cases worked out by hand. The EE test
@@ -902,7 +1142,7 @@ void testClippingConstants()
     // Clip space is the projection's with x and y halved, which is the guard band, and the way to
     // the GS doubles them again: 640 and 512 where gsViewport() has 320 and 256.
     const Mat4 projection = clipTestProjection();
-    const Constants c = clipping_vu1::makeConstants(projection, Mat4::identity(), CLIP_EXTENT, mesh);
+    const Constants c = clipping_vu1::makeConstants(projection, Mat4::identity(), CLIP_EXTENT, DEPTH_MAX_32, mesh);
     bool clipSpaceAsDescribed = true;
     for (int column = 0; column < 4; ++column)
         for (int row = 0; row < 4; ++row)
@@ -928,13 +1168,14 @@ void testClippingConstants()
     // one: the bunny's codes with these buffers and constants, ten qwords, then the call.
     FrameState frame(64);
     Packet &p = frame.packet();
+    frame.copyTag = p.reserveQwords(1);
     frame.environmentTag = p.reserveQwords(1);
     frame.clearTag = p.reserveQwords(1);
     frame.contentTag = p.reserveQwords(1);
     frame.contentStart = p.qwords();
     clipping_vu1::draw(frame, mesh, c);
     uint32_t words[11 * 4];
-    std::memcpy(words, p.data() + 3, sizeof words);
+    std::memcpy(words, p.data() + 4, sizeof words);
     CHECK_EQ(words[0], 0x10000000); // FLUSHE
     CHECK_EQ(words[1], 0x03000010); // BASE 16
     CHECK_EQ(words[2], 0x02000181); // OFFSET 385
@@ -943,7 +1184,7 @@ void testClippingConstants()
     CHECK(std::memcmp(words + 5, &c, sizeof c) == 0);
     CHECK_EQ(words[41], 0x14000000); // MSCAL 0
     CHECK(words[42] == 0 && words[43] == 0);
-    CHECK_EQ(p.data()[2].lo, dma::tag(11, dma::Id::call, mem::physical(mesh.chain())));
+    CHECK_EQ(p.data()[3].lo, dma::tag(11, dma::Id::call, mem::physical(mesh.chain())));
 }
 
 void testClippingModel()
@@ -952,7 +1193,7 @@ void testClippingModel()
     const MeshFile file(VuMesh::position | VuMesh::color, 96);
     const VuMesh mesh(file.bytes);
     const clipping_vu1::Constants c =
-        clipping_vu1::makeConstants(clipTestProjection(), Mat4::identity(), CLIP_EXTENT, mesh);
+        clipping_vu1::makeConstants(clipTestProjection(), Mat4::identity(), CLIP_EXTENT, DEPTH_MAX_32, mesh);
 
     // One vertex at a time: where it lands, and its flags. Two units ahead w is 2, so the screen's
     // right edge is at x = 1.10457 and the guard band's at 2.20914; the top edges are at y = 0.82843
@@ -1071,7 +1312,7 @@ void testClippingFan()
     const MeshFile file(VuMesh::position | VuMesh::color, 96);
     const VuMesh mesh(file.bytes);
     const clipping_vu1::Constants c =
-        clipping_vu1::makeConstants(clipTestProjection(), Mat4::identity(), CLIP_EXTENT, mesh);
+        clipping_vu1::makeConstants(clipTestProjection(), Mat4::identity(), CLIP_EXTENT, DEPTH_MAX_32, mesh);
     const auto vertices = [&c](const Group &group, Vertex v[4]) {
         History history;
         for (int lane = 0; lane < 4; ++lane)
@@ -1190,8 +1431,8 @@ void testClippingGuardBand()
         int drawn = 0, beyondGuardBand = 0, beyondReach = 0;
     };
     const auto count = [&](float near) {
-        const clipping_vu1::Constants c =
-            clipping_vu1::makeConstants(clipTestProjection(near, 160.0f), Mat4::identity(), CLIP_EXTENT, mesh);
+        const clipping_vu1::Constants c = clipping_vu1::makeConstants(
+            clipTestProjection(near, 160.0f), Mat4::identity(), CLIP_EXTENT, DEPTH_MAX_32, mesh);
         Count result;
         for (int i = 0; i < 200000; ++i)
         {
@@ -1558,6 +1799,9 @@ int main()
     testVIF();
     testDMA();
     testPacket();
+    testGsLayout();
+    testDisplayRegisters();
+    testGsPackets();
     testCubeProjection();
     testBunnyConstants();
     testBunnyFrame();

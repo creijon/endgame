@@ -159,6 +159,12 @@ uint64_t st(
 {
     return GS_SET_ST(sBits, tBits);
 }
+uint64_t uv(
+    uint32_t u,
+    uint32_t v)
+{
+    return GS_SET_UV(u, v);
+}
 uint64_t pmode(
     uint32_t en1,
     uint32_t en2,

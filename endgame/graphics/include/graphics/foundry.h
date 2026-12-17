@@ -3,17 +3,12 @@
 
 #pragma once
 
+#include "graphics/gs_layout.h"
 #include "graphics/packet.h"
 
 #include <cstdint>
 
 namespace eg::graphics {
-
-enum class VideoStandard
-{
-    ntsc, // 640x448, 60 Hz fields
-    pal   // 640x512, 50 Hz fields
-};
 
 // Which road into the GS a transfer takes:
 //   gif:  GS data (GIFtags) on DMA channel 2, PATH3

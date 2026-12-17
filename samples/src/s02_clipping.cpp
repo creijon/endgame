@@ -29,6 +29,7 @@
 // itself, which is also what an emulator run without anyone at the pad shows.
 
 #include "app/app.h"
+#include "config.h"
 #include "core/math.h"
 #include "dynamics/camera_controller.h"
 #include "graphics/camera.h"
@@ -142,7 +143,7 @@ public:
     void setCamera(const Transform &transform)
     {
         m_camera.transform = transform;
-        m_constants = clipping_vu1::makeConstants(m_projection, m_camera.view(), m_extent, m_mesh);
+        m_constants = clipping_vu1::makeConstants(m_projection, m_camera.view(), m_extent, m_depthMax, m_mesh);
     }
 
 protected:
@@ -163,9 +164,9 @@ private:
 class ClippingApp : public App
 {
 public:
-    explicit ClippingApp(VideoStandard standard)
+    explicit ClippingApp(const Config &config)
         : App("s02_clipping",
-              standard)
+              config)
     {
     }
 
@@ -202,6 +203,6 @@ private:
 
 int main()
 {
-    // PAL by default: the consoles this is tested on are European. NTSC is the other value.
-    return runApp<ClippingApp>(VideoStandard::pal, CLIPPING_MAX_FRAMES);
+    // The video standard and the GS's memory layout are samples/config/app.json's (config.h).
+    return runApp<ClippingApp>(sampleConfig(), CLIPPING_MAX_FRAMES);
 }

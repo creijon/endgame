@@ -4,54 +4,49 @@
 #pragma once
 
 #include "graphics/foundry.h"
+#include "graphics/gs_layout.h"
 #include "graphics/packet_buffer.h"
 
 #include <cstdint>
 
 namespace eg::graphics {
 
-struct Extent
-{
-    uint32_t width;
-    uint32_t height;
-};
-
-// The frame buffer size each standard displays.
-inline Extent extentFor(VideoStandard standard)
-{
-    return standard == VideoStandard::pal ? Extent{640, 512} : Extent{640, 448};
-}
-
-// The display lifespan, standing in for Spock's Window and Presenter: two frame buffers and a
-// Z buffer in GS memory, the read circuit that shows one of them, and the flip.
+// The display lifespan, standing in for Spock's Window and Presenter: the buffers in GS memory
+// (gs_layout.h), the read circuit that shows the front buffer, and the copy that puts a finished
+// frame into it.
 //
-// The frame buffer being drawn into is the swapchain image: its lifespan ends when the GS has
-// raised FINISH for the frame and the next vertical blank has pointed DISPFB at it.
+// Every frame is drawn into the one back buffer, which is the swapchain image: its lifespan ends
+// when the GS has raised FINISH for the frame and the copy to the front buffer has been sent. The
+// copy is sent at the vertical blank, at the head of the next frame's chain, so that the screen
+// never shows half of it.
 class Presenter
 {
 public:
     Presenter(
         Foundry &foundry,
-        Extent extent);
+        const DisplayConfig &config);
 
     Presenter(const Presenter &) = delete;
     Presenter &operator=(const Presenter &) = delete;
 
-    Extent extent() const { return m_extent; }
-    uint32_t imageCount() const { return 2; }
+    const GsLayout &layout() const { return m_layout; }
+    Extent extent() const { return m_layout.extent; }
+
+    // The Z the near plane maps to: what gsViewport() is given.
+    float depthMax() const { return m_layout.depthMax; }
 
     // Primitive-space origin of the window, in pixels: XYOFFSET removes it, so a vertex at
     // (originX, originY) lands on the top-left pixel.
-    uint32_t originX() const { return 2048 - m_extent.width / 2; }
-    uint32_t originY() const { return 2048 - m_extent.height / 2; }
+    uint32_t originX() const { return 2048 - m_layout.extent.width / 2; }
+    uint32_t originY() const { return 2048 - m_layout.extent.height / 2; }
 
-    // The image the next frame draws into. Images alternate; the caller must not draw into it
-    // before presentPending() has flipped the previous frame off it.
-    uint32_t acquireImage();
+    // GS packet that points drawing context 1 at the back buffer (writeEnvironment() in
+    // gs_layout.h).
+    const Packet &environment() const { return m_environment->packet(); }
 
-    // GS packet that points the drawing context at an image: FRAME, ZBUF, XYOFFSET, SCISSOR,
-    // PRMODECONT, COLCLAMP, DTHE, FBA and the default depth test.
-    const Packet &environment(uint32_t image) const { return m_environment[image]->packet(); }
+    // GS packet that copies the back buffer into the front buffer (writeCopy() in gs_layout.h).
+    // It draws in context 2 and leaves context 1 alone.
+    const Packet &copyPacket() const { return m_copy->packet(); }
 
     // GS packet that writes FINISH.
     const Packet &finishPacket() const { return m_finish->packet(); }
@@ -59,12 +54,16 @@ public:
     // Re-arms CSR.FINISH. Call before kicking a frame that ends with the finish packet.
     void clearFinish();
 
-    // Records that a frame has been kicked into image and will raise FINISH.
-    void markPending(uint32_t image);
+    // Records that a frame has been kicked and will raise FINISH.
+    void markPending();
 
-    // Waits for the pending frame's FINISH, then for vertical blank, then shows its image.
-    // Does nothing if no frame is pending.
-    void presentPending();
+    // Whether a frame has been kicked whose copy has not been sent yet.
+    bool pending() const { return m_pending; }
+
+    // Waits for the pending frame's FINISH and then for the vertical blank, which is when its copy
+    // must go: the caller sends copyPacket() next, before anything else is drawn. False, and no
+    // wait, if no frame is pending.
+    bool presentPending();
 
     uint64_t presentedFrames() const { return m_presented; }
 
@@ -73,21 +72,17 @@ public:
     uint64_t finishWaits() const { return m_finishWaits; }
 
 private:
-    void buildEnvironment(uint32_t image);
     void setupDisplay();
     void waitFinish();
     void waitVsync();
 
     Foundry &m_foundry;
-    Extent m_extent;
-    uint32_t m_frameWidth64; // FBW: width in 64-pixel units
-    uint32_t m_pagesPerBuffer;
-    uint32_t m_fbp[2];
-    uint32_t m_zbp;
-    PacketBuffer *m_environment[2]{};
+    DisplayConfig m_config;
+    GsLayout m_layout;
+    PacketBuffer *m_environment = nullptr;
+    PacketBuffer *m_copy = nullptr;
     PacketBuffer *m_finish = nullptr;
-    uint32_t m_nextImage = 0;
-    int m_pendingImage = -1;
+    bool m_pending = false;
     uint64_t m_presented = 0;
     uint64_t m_finishWaits = 0;
 };

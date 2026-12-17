@@ -109,6 +109,9 @@ uint64_t trxdir(uint32_t dir);
 uint64_t st(
     uint32_t sBits,
     uint32_t tBits);
+uint64_t uv(
+    uint32_t u,
+    uint32_t v);
 uint64_t pmode(
     uint32_t en1,
     uint32_t en2,

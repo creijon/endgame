@@ -32,10 +32,10 @@ public:
     // upper halves must be VIFcodes. The DMAC keeps two return addresses, and this uses one.
     void call(const Qword *chain);
 
-    uint32_t image = 0; // the Presenter image this frame draws into
     uint64_t index = 0; // frame number
 
     // Chain bookkeeping owned by the Conductor.
+    uint32_t copyTag = 0;
     uint32_t environmentTag = 0;
     uint32_t clearTag = 0;
     uint32_t contentTag = 0;

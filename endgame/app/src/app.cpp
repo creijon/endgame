@@ -9,13 +9,13 @@ namespace eg::app {
 
 App::App(
     const char *name,
-    graphics::VideoStandard standard,
+    const Config &config,
     uint32_t packetQwords)
     : m_name(name)
-    , m_foundry(standard)
+    , m_foundry(config.display.standard)
     , m_presenter(
           m_foundry,
-          graphics::extentFor(standard))
+          config.display)
     , m_packetQwords(packetQwords)
 {
 }

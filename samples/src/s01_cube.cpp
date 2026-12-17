@@ -18,6 +18,7 @@
 // table one lane at a time.
 
 #include "app/app.h"
+#include "config.h"
 #include "core/math.h"
 
 #include <cmath>
@@ -55,7 +56,6 @@ namespace {
 
 constexpr uint32_t VERTEX_COUNT = 36;
 constexpr uint32_t GROUP_COUNT = VERTEX_COUNT / 4;
-constexpr float Z_MAX = 16777216.0f; // 2^24: exact in a float, and leaves the 32-bit Z buffer room
 constexpr float FOV_Y = 45.0f * 3.14159265f / 180.0f;
 constexpr float ASPECT = 4.0f / 3.0f; // a TV, whatever the frame buffer's pixel aspect is
 constexpr float NEAR = 1.0f;
@@ -165,8 +165,8 @@ public:
                   24,
                   48})
     {
-        m_viewProjection =
-            gsViewport((float)m_extent.width, (float)m_extent.height, Z_MAX) * perspective(FOV_Y, ASPECT, NEAR, FAR);
+        m_viewProjection = gsViewport((float)m_extent.width, (float)m_extent.height, m_depthMax) *
+                           perspective(FOV_Y, ASPECT, NEAR, FAR);
         m_mvp = m_viewProjection;
 #if CUBE_VU1
         m_foundry.uploadVU1Program(VU1_PROGRAM_START, VU1_PROGRAM_END, VU_PROGRAM_START);
@@ -261,9 +261,9 @@ private:
 class CubeApp : public App
 {
 public:
-    explicit CubeApp(VideoStandard standard)
+    explicit CubeApp(const Config &config)
         : App(APP_NAME,
-              standard)
+              config)
     {
     }
 
@@ -287,6 +287,6 @@ protected:
 
 int main()
 {
-    // PAL by default: the consoles this is tested on are European. NTSC is the other value.
-    return runApp<CubeApp>(VideoStandard::pal, CUBE_MAX_FRAMES);
+    // The video standard and the GS's memory layout are samples/config/app.json's (config.h).
+    return runApp<CubeApp>(sampleConfig(), CUBE_MAX_FRAMES);
 }

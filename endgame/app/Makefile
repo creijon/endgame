@@ -2,4 +2,5 @@
 
 LIBRARY := app
 DEPENDS := core io input graphics audio anim dynamics scene
+INCLUDES := -isystem ../../deps/json/single_include
 include ../common.mk

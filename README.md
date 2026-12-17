@@ -124,6 +124,35 @@ builds the libraries in `endgame/` (`libegcore.a`, `libeggraphics.a` and the res
 
 `make MAX_FRAMES=600` builds samples that stop after 600 frames, for emulator runs that end by themselves (`CUBE_MAX_FRAMES=600` does it for the cubes alone). `make clean` removes the build directory.
 
+### Display Configuration
+
+The samples take their display settings from `samples/config/app.json` (t102), which is embedded in each ELF and read at startup:
+
+```json
+{
+    "display": {
+        "standard": "pal",
+        "width": 640,
+        "depthBits": 32
+    }
+}
+```
+
+- `standard`: `"pal"` (512 lines, 50 Hz) or `"ntsc"` (480 lines, 60 Hz).
+- `width`: 640 or 512 pixels, for the back, front and Z buffers alike.
+- `depthBits`: 32 or 16, for the Z buffer.
+- A key left out keeps the value shown above.
+- `make CONFIG=/path/to/other.json` builds the samples with another file.
+
+GS memory is laid out from its first page: a 32-bit back buffer, a 16-bit front buffer, the Z buffer, then textures. A frame is drawn into the back buffer and copied, dithered, to the front buffer after the next vertical sync. In 8 KB pages, of which the GS has 512:
+
+| Buffers | Back | Front | Z at 32 bits (16) | Left for textures |
+| ------- | ---- | ----- | ----------------- | ----------------- |
+| 640x512 | 160  | 80    | 160 (80)          | 112 (192)         |
+| 640x480 | 150  | 80    | 150 (80)          | 132 (202)         |
+| 512x512 | 128  | 64    | 128 (64)          | 192 (256)         |
+| 512x480 | 120  | 64    | 120 (64)          | 208 (264)         |
+
 ## Assets
 
 The intention is to use the Godot game engine as a full scene editor and asset conditioning tool.  Textures, meshes, animation data and audio samples are added to a Godot project and custom editor plugins are used to configure and process them into memory-ready assets that can either be included in the PS2 elf files or streamed in off disc.  There isn't any plan to do code generation from Godot, for simplicity and efficiency I will keep the game logic in native C++.
@@ -221,9 +250,10 @@ The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory'
 
 `make test` runs the host tests. It needs the host `g++` (C++20), the ps2sdk headers and Python 3 with Pillow; the Godot tests are skipped if no Godot is found.
 
-- `tests/test_encoders.cpp`: register encoders against ps2sdk's macros, packet alignment, the `.etx` and `.ems` headers, and the maths behind each sample.
+- `tests/test_encoders.cpp`: register encoders against ps2sdk's macros, packet alignment, the `.etx` and `.ems` headers, the GS memory layouts, and the maths behind each sample.
 - `tests/test_json.cpp`: nlohmann/json with exceptions off.
 - `tests/test_scene.cpp`: the scene's three trees, loaded from JSON text.
+- `tests/test_config.cpp`: the display configuration, loaded from JSON text.
 - `tests/test_png2gs.py`: the texture tool against the GS manual.
 - `tests/test_godot_export.py`: the Godot texture export against the Python tool.
 - `tests/test_godot_mesh.py`: the Godot mesh export, read back with `tests/vum.py`.
@@ -245,7 +275,7 @@ The samples have been run on PCSX2 2.8.2, the Linux AppImage, with a BIOS dumped
 pcsx2 -batch -elf /path/to/build/endgame/samples/s01_cube_vu1.elf -logfile run.log
 ```
 
-The samples print their set-up and a frame count every 300 frames, which PCSX2 only passes on with `EnableEEConsole = true` in `~/.config/PCSX2/inis/PCSX2.ini`. They run in PAL at 640x512; NTSC is a one-word change in `main()`.
+The samples print their set-up and a frame count every 300 frames, which PCSX2 only passes on with `EnableEEConsole = true` in `~/.config/PCSX2/inis/PCSX2.ini`. They run in PAL at 640x512 unless the display configuration says otherwise.
 
 Running on a console (ps2link and `ps2client` come with the toolchain) has not been done yet.
 

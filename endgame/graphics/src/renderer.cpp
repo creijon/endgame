@@ -14,6 +14,7 @@ Renderer::Renderer(
     , m_extent(presenter.extent())
     , m_originX(presenter.originX())
     , m_originY(presenter.originY())
+    , m_depthMax(presenter.depthMax())
     , m_path(path)
     , m_clear(8)
 {

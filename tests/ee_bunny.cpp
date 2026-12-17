@@ -123,6 +123,7 @@ uint32_t compareBuffer(
 bunny_vu1::Constants constantsFor(
     const VuMesh &mesh,
     Extent extent,
+    float depthMax,
     float azimuth,
     float elevation)
 {
@@ -134,7 +135,7 @@ bunny_vu1::Constants constantsFor(
     const float distance = 2.8f * radius;
     const Vec3 eye{
         centre.x + distance * toViewer.x, centre.y + distance * toViewer.y, centre.z + distance * toViewer.z};
-    const Mat4 objectToGs = gsViewport((float)extent.width, (float)extent.height, 16777216.0f) *
+    const Mat4 objectToGs = gsViewport((float)extent.width, (float)extent.height, depthMax) *
                             perspective(45.0f * 3.14159265f / 180.0f, 4.0f / 3.0f, 1.3f * radius, 4.3f * radius) *
                             lookAt(eye, centre, Vec3{0, 1, 0});
     bunny_vu1::Lighting lighting{};
@@ -307,9 +308,9 @@ void testPackets(
 int main()
 {
     g_name = "ee_bunny";
-    const VideoStandard standard = VideoStandard::pal;
-    Foundry foundry(standard);
-    Presenter presenter(foundry, extentFor(standard));
+    const DisplayConfig display; // PAL, 640 wide, a 32-bit Z buffer
+    Foundry foundry(display.standard);
+    Presenter presenter(foundry, display);
 
     const VuMesh mesh(stanford_bunny_ems);
     EG_ASSERT(bunny_vu1::draws(mesh));
@@ -329,8 +330,8 @@ int main()
 
     // The camera on the lit side, and on the far side with the light behind the mesh, where the
     // highlight has to be held back.
-    const bunny_vu1::Constants lit = constantsFor(mesh, presenter.extent(), 0.6f, 0.3f);
-    const bunny_vu1::Constants unlit = constantsFor(mesh, presenter.extent(), 3.9f, 0.1f);
+    const bunny_vu1::Constants lit = constantsFor(mesh, presenter.extent(), presenter.depthMax(), 0.6f, 0.3f);
+    const bunny_vu1::Constants unlit = constantsFor(mesh, presenter.extent(), presenter.depthMax(), 3.9f, 0.1f);
 
     testFrames(foundry, presenter, mesh, packets.get(), packetCount, lit);
     testPackets(mesh, packets.get(), packetCount, lit, "from the lit side");

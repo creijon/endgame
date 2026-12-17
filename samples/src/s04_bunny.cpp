@@ -25,6 +25,7 @@
 //     START                                     hand the camera back
 
 #include "app/app.h"
+#include "config.h"
 #include "core/math.h"
 #include "dynamics/camera_controller.h"
 #include "graphics/camera.h"
@@ -52,7 +53,6 @@ extern const uint8_t stanford_bunny_ems[]; // the .ems file, s04_assets.S
 
 namespace {
 
-constexpr float Z_MAX = 16777216.0f; // 2^24: exact in a float, and leaves the 32-bit Z buffer room
 constexpr float FOV_Y = 45.0f * 3.14159265f / 180.0f;
 constexpr float ASPECT = 4.0f / 3.0f;
 
@@ -102,7 +102,7 @@ public:
         m_foundry.writeBackDataCache();
 
         const float radius = m_mesh.header().sphere[3];
-        m_viewport = gsViewport((float)m_extent.width, (float)m_extent.height, Z_MAX);
+        m_viewport = gsViewport((float)m_extent.width, (float)m_extent.height, m_depthMax);
         m_camera.fovY = FOV_Y;
         m_camera.aspect = ASPECT;
         m_camera.nearPlane = NEAR_DISTANCE * radius;
@@ -164,9 +164,9 @@ private:
 class BunnyApp : public App
 {
 public:
-    explicit BunnyApp(VideoStandard standard)
+    explicit BunnyApp(const Config &config)
         : App("s04_bunny",
-              standard)
+              config)
     {
     }
 
@@ -213,6 +213,6 @@ private:
 
 int main()
 {
-    // PAL by default: the consoles this is tested on are European. NTSC is the other value.
-    return runApp<BunnyApp>(VideoStandard::pal, BUNNY_MAX_FRAMES);
+    // The video standard and the GS's memory layout are samples/config/app.json's (config.h).
+    return runApp<BunnyApp>(sampleConfig(), BUNNY_MAX_FRAMES);
 }
