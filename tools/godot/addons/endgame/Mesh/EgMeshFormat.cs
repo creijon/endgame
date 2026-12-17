@@ -10,7 +10,7 @@ namespace Endgame.Vu;
 /// position is in every file; the others are chosen when the mesh is exported.
 /// </summary>
 [Flags]
-public enum VuMeshAttributes : ushort
+public enum EgMeshAttributes : ushort
 {
     Position = 1 << 0,
     Normal = 1 << 1,
@@ -23,7 +23,7 @@ public enum VuMeshAttributes : ushort
 /// The numbers of the .ems format, which endgame/graphics/include/graphics/mesh.h documents in full and
 /// reads on the PS2: the header, and how a group of four vertices lies in VU1 memory.
 /// </summary>
-public static class VuMeshFormat
+public static class EgMeshFormat
 {
     public const int HeaderSize = 80;
     public const ushort Version = 1;
@@ -82,31 +82,31 @@ public static class VuMeshFormat
     }
 
     /// <summary>Qwords of VU1 memory one group of four vertices takes with these attributes.</summary>
-    public static int GroupQwords(VuMeshAttributes attributes)
+    public static int GroupQwords(EgMeshAttributes attributes)
     {
         int qwords = 4; // x, y, z, kick
-        if (attributes.HasFlag(VuMeshAttributes.Normal))
+        if (attributes.HasFlag(EgMeshAttributes.Normal))
             qwords += 3; // nx, ny, nz
-        if (attributes.HasFlag(VuMeshAttributes.ST0))
+        if (attributes.HasFlag(EgMeshAttributes.ST0))
             qwords += 2; // s, t
-        if (attributes.HasFlag(VuMeshAttributes.ST1))
+        if (attributes.HasFlag(EgMeshAttributes.ST1))
             qwords += 2;
-        if (attributes.HasFlag(VuMeshAttributes.Color))
+        if (attributes.HasFlag(EgMeshAttributes.Color))
             qwords += 4; // (r g b a) per vertex
         return qwords;
     }
 
     /// <summary>The attributes as words, for messages: "position, normal".</summary>
-    public static string Describe(VuMeshAttributes attributes)
+    public static string Describe(EgMeshAttributes attributes)
     {
         string text = "position";
-        if (attributes.HasFlag(VuMeshAttributes.Normal))
+        if (attributes.HasFlag(EgMeshAttributes.Normal))
             text += ", normal";
-        if (attributes.HasFlag(VuMeshAttributes.ST0))
+        if (attributes.HasFlag(EgMeshAttributes.ST0))
             text += ", ST0";
-        if (attributes.HasFlag(VuMeshAttributes.ST1))
+        if (attributes.HasFlag(EgMeshAttributes.ST1))
             text += ", ST1";
-        if (attributes.HasFlag(VuMeshAttributes.Color))
+        if (attributes.HasFlag(EgMeshAttributes.Color))
             text += ", color";
         return text;
     }

@@ -31,7 +31,7 @@ ASSEMBLY = os.path.join(PROJECT, ".godot", "mono", "temp", "bin", "Debug", "endg
 GODOT = os.environ.get("GODOT") or shutil.which("godot")
 ESC_DUMP = os.environ.get("ESC_DUMP")
 
-# The meshes of the project that have a VuMeshExport resource, by the name that gives them.
+# The meshes of the project that have an EgMeshExport resource, by the name that gives them.
 MESHES = {"cow": "res://assets/models/cow.obj", "checkerboard": "res://assets/models/checkerboard.obj"}
 
 
@@ -523,7 +523,7 @@ class GodotScene(unittest.TestCase):
             out.write('[gd_resource type="BoxMesh" format=3]\n\n[resource]\n')
         MESHES["box"] = box
         try:
-            fails("box.tres has no VuMeshExport resource", "unexported", yard(N("Box", mesh="box")), "Yard/Herd/Box")
+            fails("box.tres has no EgMeshExport resource", "unexported", yard(N("Box", mesh="box")), "Yard/Herd/Box")
         finally:
             del MESHES["box"]
 

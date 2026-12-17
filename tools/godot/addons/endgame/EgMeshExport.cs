@@ -19,7 +19,7 @@ namespace Endgame;
 /// vertices, the layout endgame/graphics/include/graphics/mesh.h describes.
 /// </summary>
 [Tool, GlobalClass]
-public partial class VuMeshExport : Resource
+public partial class EgMeshExport : Resource
 {
     [Export]
     public Mesh? Mesh { get; set; }
@@ -58,16 +58,16 @@ public partial class VuMeshExport : Resource
     [Export]
     public bool Color { get; set; }
 
-    public VuMeshAttributes Attributes =>
-        VuMeshAttributes.Position
-        | (Normal ? VuMeshAttributes.Normal : 0)
-        | (ST0 ? VuMeshAttributes.ST0 : 0)
-        | (ST1 ? VuMeshAttributes.ST1 : 0)
-        | (Color ? VuMeshAttributes.Color : 0);
+    public EgMeshAttributes Attributes =>
+        EgMeshAttributes.Position
+        | (Normal ? EgMeshAttributes.Normal : 0)
+        | (ST0 ? EgMeshAttributes.ST0 : 0)
+        | (ST1 ? EgMeshAttributes.ST1 : 0)
+        | (Color ? EgMeshAttributes.Color : 0);
 
-    public VuMeshOptions ToOptions()
+    public EgMeshOptions ToOptions()
     {
-        return new VuMeshOptions
+        return new EgMeshOptions
         {
             Attributes = Attributes,
             PacketVertices = PacketVertices,

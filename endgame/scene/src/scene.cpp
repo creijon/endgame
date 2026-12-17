@@ -367,7 +367,7 @@ bool Scene::Loader::read(
                 "there is no prefab named \"%s\"%s", prefab->c_str(),
                 &nodes == &scene.m_prefabNodes ? " that ends before this node" : "");
         }
-        // TODO: the instance's content word is not designed yet (tickets/t005_scene.md). For now
+        // TODO: the instance's content word is not designed yet [t005]. For now
         // it is the prefab node's index, which only Scene::prefab() reads.
         node.content = *index;
     }

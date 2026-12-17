@@ -8,10 +8,10 @@ using System.IO;
 namespace Endgame.Vu;
 
 /// <summary>What to make of a mesh: the attributes to keep and the size of a VU1 packet.</summary>
-public sealed class VuMeshOptions
+public sealed class EgMeshOptions
 {
     /// <summary>The attributes to export. Position is always exported, whether set here or not.</summary>
-    public VuMeshAttributes Attributes { get; init; } = VuMeshAttributes.Position;
+    public EgMeshAttributes Attributes { get; init; } = EgMeshAttributes.Position;
 
     /// <summary>
     /// The most vertices in one packet, a multiple of four. The renderer's VU1 memory layout
@@ -22,9 +22,9 @@ public sealed class VuMeshOptions
 }
 
 /// <summary>What was made, for the one line the export prints.</summary>
-public sealed class VuMeshInfo
+public sealed class EgMeshInfo
 {
-    public VuMeshAttributes Attributes { get; init; }
+    public EgMeshAttributes Attributes { get; init; }
     public int SourceVertices { get; init; }
     public int Vertices { get; init; }
     public int Triangles { get; init; }
@@ -51,15 +51,15 @@ public sealed class VuMeshInfo
 
         double perTriangle = Triangles > 0 ? (double)StripVertices / Triangles : 0;
         string dropped = DegenerateTriangles > 0 ? $" ({DegenerateTriangles} degenerate dropped)" : "";
-        return $"{source}: {Count(Triangles, "triangle", "triangles")}{dropped}, {Count(Vertices, "vertex", "vertices")} ({VuMeshFormat.Describe(Attributes)}) "
+        return $"{source}: {Count(Triangles, "triangle", "triangles")}{dropped}, {Count(Vertices, "vertex", "vertices")} ({EgMeshFormat.Describe(Attributes)}) "
              + $"as {Count(Strips, "strip", "strips")}, {StripVertices} strip vertices ({perTriangle.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} a triangle) "
              + $"in {Count(Packets, "packet", "packets")} of up to {PacketVertices} -> {destination} ({Bytes} bytes)";
     }
 }
 
-public sealed class VuMeshException : Exception
+public sealed class EgMeshException : Exception
 {
-    public VuMeshException(string message)
+    public EgMeshException(string message)
         : base(message)
     {
     }
@@ -77,28 +77,28 @@ public sealed class VuMeshException : Exception
 /// written as whole groups of four vertices, positions, normals and texture coordinates
 /// swizzled, the last group padded with copies of the last vertex.
 /// </summary>
-public static class VuMeshEncoder
+public static class EgMeshEncoder
 {
     private const int Qword = 16;
 
     public static byte[] Encode(
-        VuMeshSource source,
-        VuMeshOptions options,
-        out VuMeshInfo info)
+        EgMeshSource source,
+        EgMeshOptions options,
+        out EgMeshInfo info)
     {
-        VuMeshAttributes attributes = options.Attributes | VuMeshAttributes.Position;
-        int groupQwords = VuMeshFormat.GroupQwords(attributes);
+        EgMeshAttributes attributes = options.Attributes | EgMeshAttributes.Position;
+        int groupQwords = EgMeshFormat.GroupQwords(attributes);
         int packetVertices = options.PacketVertices;
-        if (packetVertices < 4 || packetVertices > VuMeshFormat.MaxPacketVertices || packetVertices % 4 != 0)
-            throw new VuMeshException($"a packet holds a multiple of four vertices from 4 to {VuMeshFormat.MaxPacketVertices}, not {packetVertices}");
+        if (packetVertices < 4 || packetVertices > EgMeshFormat.MaxPacketVertices || packetVertices % 4 != 0)
+            throw new EgMeshException($"a packet holds a multiple of four vertices from 4 to {EgMeshFormat.MaxPacketVertices}, not {packetVertices}");
         int packetQwords = packetVertices / 4 * groupQwords;
-        if (packetQwords > VuMeshFormat.VuMemQwords)
-            throw new VuMeshException($"a packet of {packetVertices} vertices with {VuMeshFormat.Describe(attributes)} takes {packetQwords} qwords, and VU1 memory holds {VuMeshFormat.VuMemQwords}");
+        if (packetQwords > EgMeshFormat.VuMemQwords)
+            throw new EgMeshException($"a packet of {packetVertices} vertices with {EgMeshFormat.Describe(attributes)} takes {packetQwords} qwords, and VU1 memory holds {EgMeshFormat.VuMemQwords}");
 
         uint[] words = VertexWords(source, attributes, out int stride);
         int[] triangles = Weld(source, words, stride, out int[] vertexOf, out int degenerate);
         if (triangles.Length == 0)
-            throw new VuMeshException("the mesh has no triangles to draw");
+            throw new EgMeshException("the mesh has no triangles to draw");
 
         var stripper = new TriangleStripper(triangles);
         List<TrianglePath> paths = stripper.BuildPaths();
@@ -122,8 +122,8 @@ public static class VuMeshEncoder
             header.Write((byte)'U');
             header.Write((byte)'M');
             header.Write((byte)'S');
-            header.Write(VuMeshFormat.Version);
-            header.Write((ushort)VuMeshFormat.HeaderSize);
+            header.Write(EgMeshFormat.Version);
+            header.Write((ushort)EgMeshFormat.HeaderSize);
             header.Write((uint)chainQwords);
             header.Write((ushort)attributes);
             header.Write((ushort)groupQwords);
@@ -139,11 +139,11 @@ public static class VuMeshEncoder
             foreach (float value in sphere)
                 header.Write(value);
         }
-        if (file.Length != VuMeshFormat.HeaderSize)
+        if (file.Length != EgMeshFormat.HeaderSize)
             throw new InvalidOperationException("header is not 80 bytes");
         chain.WriteTo(file);
 
-        info = new VuMeshInfo
+        info = new EgMeshInfo
         {
             Attributes = attributes,
             SourceVertices = source.VertexCount,
@@ -175,7 +175,7 @@ public static class VuMeshEncoder
         int vertex)
     {
         if (!float.IsFinite(value))
-            throw new VuMeshException($"vertex {vertex} has a {what} that is not a finite number");
+            throw new EgMeshException($"vertex {vertex} has a {what} that is not a finite number");
         uint bits = BitConverter.SingleToUInt32Bits(value);
         return bits == 0x80000000u ? 0 : bits; // -0 and +0 are the same vertex
     }
@@ -187,9 +187,9 @@ public static class VuMeshEncoder
         string name)
     {
         if (values == null)
-            throw new VuMeshException($"{name} is to be exported, but the mesh has none");
+            throw new EgMeshException($"{name} is to be exported, but the mesh has none");
         if (values.Length != vertices * perVertex)
-            throw new VuMeshException($"the mesh has {vertices} vertices but {values.Length} numbers of {name}, not {vertices * perVertex}");
+            throw new EgMeshException($"the mesh has {vertices} vertices but {values.Length} numbers of {name}, not {vertices * perVertex}");
         return values;
     }
 
@@ -199,17 +199,17 @@ public static class VuMeshEncoder
     /// one word. Two vertices are the same vertex exactly when their words are.
     /// </summary>
     private static uint[] VertexWords(
-        VuMeshSource source,
-        VuMeshAttributes attributes,
+        EgMeshSource source,
+        EgMeshAttributes attributes,
         out int stride)
     {
         if (source.Positions.Length == 0 || source.Positions.Length % 3 != 0)
-            throw new VuMeshException("the mesh has no vertices");
+            throw new EgMeshException("the mesh has no vertices");
         int count = source.VertexCount;
-        float[]? normals = attributes.HasFlag(VuMeshAttributes.Normal) ? Required(source.Normals, 3, count, "normal") : null;
-        float[]? st0 = attributes.HasFlag(VuMeshAttributes.ST0) ? Required(source.ST0, 2, count, "ST0") : null;
-        float[]? st1 = attributes.HasFlag(VuMeshAttributes.ST1) ? Required(source.ST1, 2, count, "ST1") : null;
-        float[]? colors = attributes.HasFlag(VuMeshAttributes.Color) ? Required(source.Colors, 4, count, "color") : null;
+        float[]? normals = attributes.HasFlag(EgMeshAttributes.Normal) ? Required(source.Normals, 3, count, "normal") : null;
+        float[]? st0 = attributes.HasFlag(EgMeshAttributes.ST0) ? Required(source.ST0, 2, count, "ST0") : null;
+        float[]? st1 = attributes.HasFlag(EgMeshAttributes.ST1) ? Required(source.ST1, 2, count, "ST1") : null;
+        float[]? colors = attributes.HasFlag(EgMeshAttributes.Color) ? Required(source.Colors, 4, count, "color") : null;
 
         stride = 3 + (normals != null ? 3 : 0) + (st0 != null ? 2 : 0) + (st1 != null ? 2 : 0) + (colors != null ? 1 : 0);
         var words = new uint[count * stride];
@@ -223,7 +223,7 @@ public static class VuMeshEncoder
                 double x = normals[v * 3], y = normals[v * 3 + 1], z = normals[v * 3 + 2];
                 double length = Math.Sqrt(x * x + y * y + z * z);
                 if (!double.IsFinite(length))
-                    throw new VuMeshException($"vertex {v} has a normal that is not a finite number");
+                    throw new EgMeshException($"vertex {v} has a normal that is not a finite number");
                 double scale = length > 0 ? 1.0 / length : 0.0;
                 words[at++] = Bits((float)(x * scale), "normal", v);
                 words[at++] = Bits((float)(y * scale), "normal", v);
@@ -244,7 +244,7 @@ public static class VuMeshEncoder
                 for (int i = 0; i < 4; ++i)
                 {
                     if (!float.IsFinite(colors[v * 4 + i]))
-                        throw new VuMeshException($"vertex {v} has a color that is not a finite number");
+                        throw new EgMeshException($"vertex {v} has a color that is not a finite number");
                 }
                 words[at++] = (uint)GsColor(colors[v * 4])
                             | (uint)GsColor(colors[v * 4 + 1]) << 8
@@ -292,14 +292,14 @@ public static class VuMeshEncoder
     /// vertices that a remaining triangle uses are numbered.
     /// </summary>
     private static int[] Weld(
-        VuMeshSource source,
+        EgMeshSource source,
         uint[] words,
         int stride,
         out int[] vertexOf,
         out int degenerate)
     {
         if (source.Triangles.Length % 3 != 0)
-            throw new VuMeshException($"{source.Triangles.Length} indices do not make whole triangles");
+            throw new EgMeshException($"{source.Triangles.Length} indices do not make whole triangles");
         int count = source.VertexCount;
         // First every vertex to the first source vertex that exports the same...
         var first = new Dictionary<int, int>(new SameWords(words, stride));
@@ -315,7 +315,7 @@ public static class VuMeshEncoder
             {
                 int vertex = source.Triangles[t + i];
                 if (vertex < 0 || vertex >= count)
-                    throw new VuMeshException($"triangle {t / 3} uses vertex {vertex}, and the mesh has {count}");
+                    throw new EgMeshException($"triangle {t / 3} uses vertex {vertex}, and the mesh has {count}");
                 if (!first.TryGetValue(vertex, out same[i]))
                 {
                     same[i] = vertex;
@@ -473,7 +473,7 @@ public static class VuMeshEncoder
         uint[] words,
         int stride,
         int[] vertexOf,
-        VuMeshAttributes attributes,
+        EgMeshAttributes attributes,
         int groupQwords)
     {
         int groups = (packet.Count + 3) / 4;
@@ -489,10 +489,10 @@ public static class VuMeshEncoder
             image[(qword + 0) * 4 + lane] = words[from];
             image[(qword + 1) * 4 + lane] = words[from + 1];
             image[(qword + 2) * 4 + lane] = words[from + 2];
-            image[(qword + 3) * 4 + lane] = vertex.Kick && !padding ? VuMeshFormat.Kick : VuMeshFormat.NoKick;
+            image[(qword + 3) * 4 + lane] = vertex.Kick && !padding ? EgMeshFormat.Kick : EgMeshFormat.NoKick;
             from += 3;
             qword += 4;
-            if (attributes.HasFlag(VuMeshAttributes.Normal))
+            if (attributes.HasFlag(EgMeshAttributes.Normal))
             {
                 image[(qword + 0) * 4 + lane] = words[from];
                 image[(qword + 1) * 4 + lane] = words[from + 1];
@@ -500,21 +500,21 @@ public static class VuMeshEncoder
                 from += 3;
                 qword += 3;
             }
-            if (attributes.HasFlag(VuMeshAttributes.ST0))
+            if (attributes.HasFlag(EgMeshAttributes.ST0))
             {
                 image[(qword + 0) * 4 + lane] = words[from];
                 image[(qword + 1) * 4 + lane] = words[from + 1];
                 from += 2;
                 qword += 2;
             }
-            if (attributes.HasFlag(VuMeshAttributes.ST1))
+            if (attributes.HasFlag(EgMeshAttributes.ST1))
             {
                 image[(qword + 0) * 4 + lane] = words[from];
                 image[(qword + 1) * 4 + lane] = words[from + 1];
                 from += 2;
                 qword += 2;
             }
-            if (attributes.HasFlag(VuMeshAttributes.Color))
+            if (attributes.HasFlag(EgMeshAttributes.Color))
             {
                 uint rgba = words[from];
                 image[(qword + lane) * 4 + 0] = rgba & 0xFF;
@@ -541,15 +541,15 @@ public static class VuMeshEncoder
         uint[] words,
         int stride,
         int[] vertexOf,
-        VuMeshAttributes attributes,
+        EgMeshAttributes attributes,
         int groupQwords)
     {
         var piece = new MemoryStream();
 
         void EndPiece(bool last)
         {
-            ulong tag = VuMeshFormat.DmaTag((int)(piece.Length / Qword), last ? VuMeshFormat.DmaRet : VuMeshFormat.DmaCnt);
-            WriteQword(chain, (uint)tag, (uint)(tag >> 32), VuMeshFormat.VifNop, VuMeshFormat.VifNop);
+            ulong tag = EgMeshFormat.DmaTag((int)(piece.Length / Qword), last ? EgMeshFormat.DmaRet : EgMeshFormat.DmaCnt);
+            WriteQword(chain, (uint)tag, (uint)(tag >> 32), EgMeshFormat.VifNop, EgMeshFormat.VifNop);
             piece.WriteTo(chain);
             piece.SetLength(0);
         }
@@ -558,25 +558,25 @@ public static class VuMeshEncoder
         {
             uint[] image = PacketImage(packets[p], words, stride, vertexOf, attributes, groupQwords);
             int imageQwords = image.Length / 4;
-            int unpacks = (imageQwords + VuMeshFormat.MaxUnpackQwords - 1) / VuMeshFormat.MaxUnpackQwords;
+            int unpacks = (imageQwords + EgMeshFormat.MaxUnpackQwords - 1) / EgMeshFormat.MaxUnpackQwords;
             // The last MSCNT has to fit behind the last packet as well.
             int room = p + 1 == packets.Count ? 1 : 0;
-            if (piece.Length / Qword + imageQwords + unpacks + room > VuMeshFormat.MaxTagQwords)
+            if (piece.Length / Qword + imageQwords + unpacks + room > EgMeshFormat.MaxTagQwords)
                 EndPiece(false);
 
-            for (int start = 0; start < imageQwords; start += VuMeshFormat.MaxUnpackQwords)
+            for (int start = 0; start < imageQwords; start += EgMeshFormat.MaxUnpackQwords)
             {
-                int count = Math.Min(VuMeshFormat.MaxUnpackQwords, imageQwords - start);
-                uint unpack = VuMeshFormat.VifUnpackV4_32(start, count);
+                int count = Math.Min(EgMeshFormat.MaxUnpackQwords, imageQwords - start);
+                uint unpack = EgMeshFormat.VifUnpackV4_32(start, count);
                 if (start > 0)
-                    WriteQword(piece, VuMeshFormat.VifNop, VuMeshFormat.VifNop, VuMeshFormat.VifNop, unpack);
+                    WriteQword(piece, EgMeshFormat.VifNop, EgMeshFormat.VifNop, EgMeshFormat.VifNop, unpack);
                 else
-                    WriteQword(piece, p == 0 ? VuMeshFormat.VifStcycl11 : VuMeshFormat.VifMscnt, VuMeshFormat.VifItop(packets[p].Count), VuMeshFormat.VifNop, unpack);
+                    WriteQword(piece, p == 0 ? EgMeshFormat.VifStcycl11 : EgMeshFormat.VifMscnt, EgMeshFormat.VifItop(packets[p].Count), EgMeshFormat.VifNop, unpack);
                 for (int i = start * 4; i < (start + count) * 4; ++i)
                     WriteWord(piece, image[i]);
             }
         }
-        WriteQword(piece, VuMeshFormat.VifMscnt, VuMeshFormat.VifNop, VuMeshFormat.VifNop, VuMeshFormat.VifNop);
+        WriteQword(piece, EgMeshFormat.VifMscnt, EgMeshFormat.VifNop, EgMeshFormat.VifNop, EgMeshFormat.VifNop);
         EndPiece(true);
     }
 

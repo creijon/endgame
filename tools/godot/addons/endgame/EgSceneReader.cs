@@ -12,7 +12,7 @@ namespace Endgame;
 
 /// <summary>
 /// The names the exported meshes go by, which is what a drawable's "msh" holds: a mesh's name is
-/// the name of the VuMeshExport resource that exports it, less the .tres, as its .ems file is.
+/// the name of the EgMeshExport resource that exports it, less the .tres, as its .ems file is.
 /// </summary>
 public sealed class EgMeshNames
 {
@@ -57,20 +57,20 @@ public sealed class EgMeshNames
         if (exports.Count > 1)
             throw new EgSceneException($"{where}: {path} is exported by {string.Join(" and ", exports)}, and a scene cannot say which it means; keep one");
         if (string.IsNullOrEmpty(path) || path.Contains("::"))
-            throw new EgSceneException($"{where}: the mesh is kept inside the scene, where no VuMeshExport resource can name it; save it as a file of its own and make a VuMeshExport for it under {AssetExporter.AssetRoot}");
-        throw new EgSceneException($"{where}: {path} has no VuMeshExport resource under {AssetExporter.AssetRoot}, which is what exports the mesh and names it; make one");
+            throw new EgSceneException($"{where}: the mesh is kept inside the scene, where no EgMeshExport resource can name it; save it as a file of its own and make a EgMeshExport for it under {AssetExporter.AssetRoot}");
+        throw new EgSceneException($"{where}: {path} has no EgMeshExport resource under {AssetExporter.AssetRoot}, which is what exports the mesh and names it; make one");
     }
 }
 
 /// <summary>
-/// Reads a Godot scene into the three trees of a .esc file (tickets/t005_scene.md):
+/// Reads a Godot scene into the three trees of a .esc file [t005]:
 ///
 /// - A node is static unless it is in the Godot group "dynamic". Such a node goes to the dynamic
 ///   tree with all under it, as a child of that tree's root, at the place it has in the scene.
 /// - A scene instanced in the scene is a prefab: it is exported once into the prefab tree, named
 ///   after its file, and the node that instances it becomes an instance of that. With Editable
 ///   Children ticked on it, its nodes are exported in place as if they were the scene's own.
-/// - A MeshInstance3D is a drawable: its mesh must be one a VuMeshExport resource exports, its
+/// - A MeshInstance3D is a drawable: its mesh must be one an EgMeshExport resource exports, its
 ///   render layers are the dispatch mask. An instanced scene is an instance. Every other node is
 ///   empty, and one of those that is neither a plain Node3D nor has anything under it is left out
 ///   (a camera or a light, say).

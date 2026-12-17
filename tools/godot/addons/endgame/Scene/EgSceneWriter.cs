@@ -9,7 +9,7 @@ using System.Text;
 namespace Endgame.Eg;
 
 /// <summary>
-/// Writes a scene as the JSON text of a .esc file, to the schema in tickets/t005_scene.md, which
+/// Writes a scene as the JSON text of a .esc file, to the schema in [t005], which
 /// eg::scene::Scene::load() reads. A key at its default is left out, a node is one line, and its
 /// children follow one space further in:
 ///

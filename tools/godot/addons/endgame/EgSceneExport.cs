@@ -9,7 +9,7 @@ namespace Endgame;
 /// Marks one scene of this project as a PS2 scene. Saved as a .tres beside the scene
 /// (assets/scenes/paddock.tres is one); the export walks the assets folder for these and writes a
 /// .esc for each, named after the resource file: the JSON text eg::scene::Scene loads, to the
-/// schema in tickets/t005_scene.md. EgSceneReader says how a Godot scene becomes one.
+/// schema in [t005]. EgSceneReader says how a Godot scene becomes one.
 /// </summary>
 [Tool, GlobalClass]
 public partial class EgSceneExport : Resource

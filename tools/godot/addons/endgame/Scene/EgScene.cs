@@ -25,7 +25,7 @@ public enum EgSceneNodeType
 
 /// <summary>
 /// A node of a .esc file as plain values, with its children: what eg::scene::Scene loads into an
-/// eg::scene::Node (tickets/t005_scene.md has the schema). Nothing here knows about Godot:
+/// eg::scene::Node ([t005] has the schema). Nothing here knows about Godot:
 /// EgSceneReader fills these in from a Godot scene, and EgSceneWriter writes them out.
 /// </summary>
 public sealed class EgSceneNode

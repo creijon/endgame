@@ -154,7 +154,7 @@ protected:
     }
 
 private:
-    VuMesh m_mesh;
+    Mesh m_mesh;
     Mat4 m_viewport;
     Camera m_camera;
     Mat4 m_projection; // the camera's, which does not change

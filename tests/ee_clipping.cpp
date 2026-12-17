@@ -238,7 +238,7 @@ uint32_t compareBuffer(
 }
 
 clipping_vu1::Constants constantsFor(
-    const VuMesh &mesh,
+    const Mesh &mesh,
     Extent extent,
     const Transform &transform)
 {
@@ -253,7 +253,7 @@ clipping_vu1::Constants constantsFor(
 // The first so many vertices of a packet through the microprogram by itself.
 void sendPacket(
     Packet &p,
-    const VuMesh &mesh,
+    const Mesh &mesh,
     const MeshPacket &packet,
     uint32_t vertices,
     const clipping_vu1::Constants &constants)
@@ -279,7 +279,7 @@ void sendPacket(
 }
 
 Tally testPackets(
-    const VuMesh &mesh,
+    const Mesh &mesh,
     const MeshPacket *packets,
     uint32_t packetCount,
     const clipping_vu1::Constants &constants,
@@ -385,7 +385,7 @@ int main()
     Foundry foundry(display.standard);
     Presenter presenter(foundry, display);
 
-    const VuMesh mesh(checkerboard_ems);
+    const Mesh mesh(checkerboard_ems);
     EG_ASSERT(clipping_vu1::draws(mesh));
     foundry.uploadVU1Program(clipping_vu1_CodeStart, clipping_vu1_CodeEnd, clipping_vu1::PROGRAM_START);
     foundry.writeBackDataCache();

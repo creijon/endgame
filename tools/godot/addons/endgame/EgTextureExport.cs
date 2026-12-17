@@ -14,7 +14,7 @@ namespace Endgame;
 /// Where the texture goes in GS memory is not among them: that is decided when it is loaded.
 /// </summary>
 [Tool, GlobalClass]
-public partial class GsTextureExport : Resource
+public partial class EgTextureExport : Resource
 {
     public enum TextureFormat
     {
@@ -49,18 +49,18 @@ public partial class GsTextureExport : Resource
     [Export]
     public bool Dither { get; set; }
 
-    public GsTextureFormat GsFormat => Format switch
+    public EgTextureFormat GsFormat => Format switch
     {
-        TextureFormat.Ct32 => GsTextureFormat.Ct32,
-        TextureFormat.Ct24 => GsTextureFormat.Ct24,
-        TextureFormat.Ct16 => GsTextureFormat.Ct16,
-        TextureFormat.T8 => GsTextureFormat.T8,
-        _ => GsTextureFormat.T4,
+        TextureFormat.Ct32 => EgTextureFormat.Ct32,
+        TextureFormat.Ct24 => EgTextureFormat.Ct24,
+        TextureFormat.Ct16 => EgTextureFormat.Ct16,
+        TextureFormat.T8 => EgTextureFormat.T8,
+        _ => EgTextureFormat.T4,
     };
 
-    public GsTextureOptions ToOptions()
+    public EgTextureOptions ToOptions()
     {
-        return new GsTextureOptions
+        return new EgTextureOptions
         {
             Format = GsFormat,
             Colours = Colours > 0 ? Colours : null,

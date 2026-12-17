@@ -2,10 +2,10 @@
 ; SPDX-License-Identifier: AFL-3.0
 ;
 ; s01_cube_vu1_hand: the cube transform as a hand-scheduled software pipeline, after the
-; "Optimised transform" loop on p.16 of docs/papers/final-gdc2002-clippingps2.pdf. The VCL version
-; in s01_cube_vu1.vcl does the same job in 58 words per group of four vertices; this one does it in
-; 28, one DIV every seven words, which is the FDIV unit's throughput and so the bound for any loop
-; that divides per vertex.
+; "Optimised transform" loop on p.16 of Colin Hughes' "PlayStation 2 Clipping" (GDC 2002). The
+; VCL version in s01_cube_vu1.vcl does the same job in 58 words per group of four vertices; this
+; one does it in 28, one DIV every seven words, which is the FDIV unit's throughput and so the
+; bound for any loop that divides per vertex.
 ;
 ; Data, shared with s01_cube.cpp (the resident groups and the output packet are the ones the VCL
 ; program uses; the colour qwords of the groups are not read here):

@@ -315,9 +315,9 @@ void writeImage(
 }
 
 // [t103] A .etx file says what a texture is and not where it goes: the MemoryManager says that when
-// the file is loaded, and GsTexture writes what depends on it, the chain that uploads the texture
+// the file is loaded, and Texture writes what depends on it, the chain that uploads the texture
 // and its TEX0.
-void testGsTexture()
+void testTexture()
 {
     // uvmapping.etx as the export makes it, the header spelled out byte by byte: 512x512 PSMT4 is
     // 16 pages of 128x128 texels; the texels are 8192 qwords behind one GIFtag and the 16-colour
@@ -344,9 +344,9 @@ void testGsTexture()
     writeImage(uvFile + 2, 8192, 0x1000000);
     writeImage(uvFile + 2 + UV_TEXELS, 4, 0x2000000);
 
-    GsTextureHeader read;
+    TextureHeader read;
     std::memcpy(&read, uvFile, sizeof read);
-    CHECK_EQ(read.version, GS_TEXTURE_VERSION);
+    CHECK_EQ(read.version, TEXTURE_VERSION);
     CHECK_EQ(read.width, 512);
     CHECK_EQ(read.height, 512);
     CHECK_EQ(read.psm, gs::PSMT4);
@@ -366,7 +366,7 @@ void testGsTexture()
         const uint32_t clutPage = display.depth->page() - 1;
         CHECK_EQ(clutPage, 111);
 
-        const GsTexture texture(uvFile, memory);
+        const Texture texture(uvFile, memory);
         CHECK_EQ(texture.width(), 512);
         CHECK_EQ(texture.height(), 512);
         CHECK_EQ(texture.psm(), gs::PSMT4);
@@ -434,7 +434,7 @@ void testGsTexture()
         {
             // The same file again is another texture: the pages after the first, and the next
             // place in the CLUT page.
-            const GsTexture second(uvFile, memory);
+            const Texture second(uvFile, memory);
             CHECK_EQ(second.memory().page(), 16);
             CHECK_EQ(second.memory().cbp(), clutPage * 32 + 4);
             CHECK_EQ(second.tex0(), ref::tex0(16 * 32, 8, 0x14, 9, 9, 1, 0, clutPage * 32 + 4, 0, 0, 0, 1));
@@ -456,13 +456,13 @@ void testGsTexture()
         // 1024 qwords, here as 512 and 512. No CLUT, so one transfer, and TEX0 has no CBP or CLD.
         constexpr uint32_t QWORDS = 2 + 513 + 513;
         static Qword file[QWORDS];
-        writeTextureHeader(file, 64, 64, gs::PSMCT32, GS_TEXTURE_NO_CLUT, 1, 2, 1026, 0);
+        writeTextureHeader(file, 64, 64, gs::PSMCT32, TEXTURE_NO_CLUT, 1, 2, 1026, 0);
         writeImage(file + 2, 512, 0x3000000);
         writeImage(file + 2 + 513, 512, 0x4000000);
 
         MemoryManager memory;
         TextureMemory below = memory.allocateTexture(7, false);
-        const GsTexture texture(file, memory);
+        const Texture texture(file, memory);
         CHECK(!texture.hasClut());
         CHECK_EQ(texture.memory().page(), 7);
         CHECK_EQ(texture.memory().pages(), 2);
@@ -496,7 +496,7 @@ void testGsTexture()
         writeImage(file + 2 + 513, 64, 0x6000000);
 
         MemoryManager memory;
-        const GsTexture texture(file, memory);
+        const Texture texture(file, memory);
         CHECK_EQ(texture.memory().page(), 0);
         CHECK_EQ(texture.memory().cbp(), 511 * 32); // nothing else has the top page
         CHECK_EQ(texture.tex0(), ref::tex0(0, 2, 0x13, 7, 6, 1, 0, 511 * 32, 0, 0, 0, 1));
@@ -517,7 +517,7 @@ void testGsTexture()
 // (tests/test_godot_mesh.py checks the exporter against the same numbers). The header is spelled
 // out byte by byte; the chain is built with the framework's own encoders, which must come to the
 // words the format gives.
-void testVuMeshHeader()
+void testMeshHeader()
 {
     alignas(16) uint8_t file[80 + 16 * 7]{};
     // clang-format off
@@ -545,15 +545,15 @@ void testVuMeshHeader()
         qword(floatBits(0), floatBits(1), floatBits(0), floatBits(0)), // x, the fourth a copy of the third
         qword(floatBits(0), floatBits(0), floatBits(1), floatBits(1)), // y
         qword(floatBits(0), floatBits(0), floatBits(0), floatBits(0)), // z
-        qword(VuMesh::NO_KICK, VuMesh::NO_KICK, VuMesh::KICK, VuMesh::NO_KICK),
+        qword(Mesh::NO_KICK, Mesh::NO_KICK, Mesh::KICK, Mesh::NO_KICK),
         qword(vif::mscnt(), vif::nop(), vif::nop(), vif::nop()),
     };
     std::memcpy(file + 80, chain, sizeof chain);
 
-    const VuMesh mesh(file);
-    CHECK_EQ(mesh.attributes(), VuMesh::position);
-    CHECK(mesh.has(VuMesh::position));
-    CHECK(!mesh.has(VuMesh::normal) && !mesh.has(VuMesh::st0) && !mesh.has(VuMesh::st1) && !mesh.has(VuMesh::color));
+    const Mesh mesh(file);
+    CHECK_EQ(mesh.attributes(), Mesh::position);
+    CHECK(mesh.has(Mesh::position));
+    CHECK(!mesh.has(Mesh::normal) && !mesh.has(Mesh::st0) && !mesh.has(Mesh::st1) && !mesh.has(Mesh::color));
     CHECK_EQ(mesh.groupQwords(), 4);
     CHECK_EQ(mesh.packetVertices(), 64);
     CHECK_EQ(mesh.packetQwords(), 64);
@@ -582,15 +582,15 @@ void testVuMeshHeader()
 
     // NO_KICK carries ADC, bit 15 of an XYZ2's last word, both as it stands and through FTOI0.
     CHECK_EQ(gif::packedXyz2(0, 0, 0, true).hi >> 32, 0x8000);
-    CHECK((VuMesh::NO_KICK & 0x8000) != 0 && (VuMesh::NO_KICK & 0xFFFF) == 0x8000);
-    CHECK_EQ((uint32_t)std::bit_cast<float>(VuMesh::NO_KICK), 0x8080);
-    CHECK((VuMesh::KICK & 0x8000) == 0 && (uint32_t)std::bit_cast<float>(VuMesh::KICK) == 0);
+    CHECK((Mesh::NO_KICK & 0x8000) != 0 && (Mesh::NO_KICK & 0xFFFF) == 0x8000);
+    CHECK_EQ((uint32_t)std::bit_cast<float>(Mesh::NO_KICK), 0x8080);
+    CHECK((Mesh::KICK & 0x8000) == 0 && (uint32_t)std::bit_cast<float>(Mesh::KICK) == 0);
 
-    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position), 4);
-    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position | VuMesh::normal), 7);
-    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position | VuMesh::st0), 6);
-    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position | VuMesh::st1 | VuMesh::color), 10);
-    CHECK_EQ(VuMesh::groupQwordsFor(VuMesh::position | VuMesh::normal | VuMesh::st0 | VuMesh::st1 | VuMesh::color), 15);
+    CHECK_EQ(Mesh::groupQwordsFor(Mesh::position), 4);
+    CHECK_EQ(Mesh::groupQwordsFor(Mesh::position | Mesh::normal), 7);
+    CHECK_EQ(Mesh::groupQwordsFor(Mesh::position | Mesh::st0), 6);
+    CHECK_EQ(Mesh::groupQwordsFor(Mesh::position | Mesh::st1 | Mesh::color), 10);
+    CHECK_EQ(Mesh::groupQwordsFor(Mesh::position | Mesh::normal | Mesh::st0 | Mesh::st1 | Mesh::color), 15);
 }
 
 void testPrivilegedEncoders()
@@ -1453,19 +1453,19 @@ void testCubeProjection()
 // otherwise: positions and normals, in packets of up to 128 vertices.
 struct MeshFile
 {
-    alignas(16) uint8_t bytes[sizeof(VuMeshHeader) + 2 * sizeof(Qword)]{};
+    alignas(16) uint8_t bytes[sizeof(MeshHeader) + 2 * sizeof(Qword)]{};
 
     explicit MeshFile(
-        uint16_t attributes = VuMesh::position | VuMesh::normal,
+        uint16_t attributes = Mesh::position | Mesh::normal,
         uint16_t packetVertices = 128)
     {
-        VuMeshHeader header{};
+        MeshHeader header{};
         std::memcpy(header.magic, "VUMS", 4);
         header.version = 1;
         header.chainOffset = sizeof header;
         header.chainQwords = 2;
         header.attributes = attributes;
-        header.groupQwords = (uint16_t)VuMesh::groupQwordsFor(attributes);
+        header.groupQwords = (uint16_t)Mesh::groupQwordsFor(attributes);
         header.packetVertices = packetVertices;
         header.packetQwords = (uint16_t)(packetVertices / 4 * header.groupQwords);
         header.packetCount = 1;
@@ -1520,7 +1520,7 @@ void testBunnyConstants()
 
     // VU memory: the constants, then two buffers of a packet and the GS packet made of it.
     const MeshFile file;
-    const VuMesh mesh(file.bytes);
+    const Mesh mesh(file.bytes);
     CHECK(bunny_vu1::draws(mesh));
     CHECK_EQ(mesh.packetQwords(), 224);
     CHECK_EQ(bunny_vu1::bufferQwords(mesh), 224 + 1 + 2 * 128);
@@ -1529,14 +1529,14 @@ void testBunnyConstants()
 
     // It does not draw a mesh with other attributes, or one whose packets leave no room: at 132
     // vertices the buffers end at qword 1008, at 136 they would end at 1038.
-    const MeshFile positionsOnly(VuMesh::position);
-    const MeshFile textured(VuMesh::position | VuMesh::normal | VuMesh::st0);
-    const MeshFile largest(VuMesh::position | VuMesh::normal, 132);
-    const MeshFile tooLarge(VuMesh::position | VuMesh::normal, 136);
-    CHECK(!bunny_vu1::draws(VuMesh(positionsOnly.bytes)));
-    CHECK(!bunny_vu1::draws(VuMesh(textured.bytes)));
-    CHECK(bunny_vu1::draws(VuMesh(largest.bytes)));
-    CHECK(!bunny_vu1::draws(VuMesh(tooLarge.bytes)));
+    const MeshFile positionsOnly(Mesh::position);
+    const MeshFile textured(Mesh::position | Mesh::normal | Mesh::st0);
+    const MeshFile largest(Mesh::position | Mesh::normal, 132);
+    const MeshFile tooLarge(Mesh::position | Mesh::normal, 136);
+    CHECK(!bunny_vu1::draws(Mesh(positionsOnly.bytes)));
+    CHECK(!bunny_vu1::draws(Mesh(textured.bytes)));
+    CHECK(bunny_vu1::draws(Mesh(largest.bytes)));
+    CHECK(!bunny_vu1::draws(Mesh(tooLarge.bytes)));
 
     // The GIFtag: a Gouraud-shaded triangle strip, RGBAQ and XYZ2 for each vertex, EOP.
     const Qword tag = bunny_vu1::gifTag(128);
@@ -1591,7 +1591,7 @@ void testBunnyConstants()
 void testBunnyFrame()
 {
     const MeshFile file;
-    const VuMesh mesh(file.bytes);
+    const Mesh mesh(file.bytes);
     const bunny_vu1::Constants constants =
         bunny_vu1::makeConstants(Mat4::identity(), testLighting(Vec3{0, 1, 0}, Vec3{0, 1, 0}), mesh);
 
@@ -1651,7 +1651,7 @@ void testBunnyFrame()
 void testBunnyModel()
 {
     const MeshFile file;
-    const VuMesh mesh(file.bytes);
+    const Mesh mesh(file.bytes);
     const Vec3 up{0.0f, 1.0f, 0.0f};
 
     // The light and the viewer both straight up.
@@ -1705,7 +1705,7 @@ void testBunnyModel()
         {0.0f, 0.5f, 0.0f, 0.0f},                                       // x
         {0.0f, 0.0f, 0.5f, 0.0f},                                       // y
         {0.0f, 0.0f, 0.0f, 1.0f},                                       // z
-        {VuMesh::NO_KICK, VuMesh::NO_KICK, VuMesh::KICK, VuMesh::KICK}, // kick words
+        {Mesh::NO_KICK, Mesh::NO_KICK, Mesh::KICK, Mesh::KICK}, // kick words
         {0.0f, 1.0f, 0.6f, 0.0f},                                       // nx
         {1.0f, 0.0f, 0.8f, -1.0f},                                      // ny
         {0.0f, 0.0f, 0.0f, 0.0f},                                       // nz
@@ -1848,7 +1848,7 @@ clipping_model::Group clipGroup(
         group.x[lane] = v[lane].x;
         group.y[lane] = v[lane].y;
         group.z[lane] = v[lane].z;
-        group.kick[lane] = VuMesh::KICK;
+        group.kick[lane] = Mesh::KICK;
         group.rgba[lane][0] = 240, group.rgba[lane][1] = 200, group.rgba[lane][2] = 40, group.rgba[lane][3] = 128;
     }
     return group;
@@ -1866,8 +1866,8 @@ void testClippingConstants()
 
     // VU memory for the checkerboard's packets of 96: the constants, then two buffers of 192
     // qwords of vertices and the GS packet made of them, with room above for the clipper to come.
-    const MeshFile file(VuMesh::position | VuMesh::color, 96);
-    const VuMesh mesh(file.bytes);
+    const MeshFile file(Mesh::position | Mesh::color, 96);
+    const Mesh mesh(file.bytes);
     CHECK(clipping_vu1::draws(mesh));
     CHECK_EQ(mesh.groupQwords(), 8);
     CHECK_EQ(mesh.packetQwords(), 192);
@@ -1877,14 +1877,14 @@ void testClippingConstants()
 
     // It does not draw a mesh with other attributes, or one whose packets leave no room: at 120
     // vertices the fan buffers end at qword 996, at 124 they would end at 1028.
-    const MeshFile withNormals(VuMesh::position | VuMesh::normal | VuMesh::color, 64);
-    const MeshFile positionsOnly(VuMesh::position, 96);
-    const MeshFile largest(VuMesh::position | VuMesh::color, 120);
-    const MeshFile tooLarge(VuMesh::position | VuMesh::color, 124);
-    CHECK(!clipping_vu1::draws(VuMesh(withNormals.bytes)));
-    CHECK(!clipping_vu1::draws(VuMesh(positionsOnly.bytes)));
-    CHECK(clipping_vu1::draws(VuMesh(largest.bytes)));
-    CHECK(!clipping_vu1::draws(VuMesh(tooLarge.bytes)));
+    const MeshFile withNormals(Mesh::position | Mesh::normal | Mesh::color, 64);
+    const MeshFile positionsOnly(Mesh::position, 96);
+    const MeshFile largest(Mesh::position | Mesh::color, 120);
+    const MeshFile tooLarge(Mesh::position | Mesh::color, 124);
+    CHECK(!clipping_vu1::draws(Mesh(withNormals.bytes)));
+    CHECK(!clipping_vu1::draws(Mesh(positionsOnly.bytes)));
+    CHECK(clipping_vu1::draws(Mesh(largest.bytes)));
+    CHECK(!clipping_vu1::draws(Mesh(tooLarge.bytes)));
 
     const Qword tag = clipping_vu1::gifTag(96);
     CHECK_EQ(tag.lo, ref::gifTag(96, 1, 1, 0xC, 0, 2));
@@ -1941,8 +1941,8 @@ void testClippingConstants()
 void testClippingModel()
 {
     using namespace clipping_model;
-    const MeshFile file(VuMesh::position | VuMesh::color, 96);
-    const VuMesh mesh(file.bytes);
+    const MeshFile file(Mesh::position | Mesh::color, 96);
+    const Mesh mesh(file.bytes);
     const clipping_vu1::Constants c =
         clipping_vu1::makeConstants(clipTestProjection(), Mat4::identity(), CLIP_EXTENT, DEPTH_MAX_32, mesh);
 
@@ -2011,7 +2011,7 @@ void testClippingModel()
     // The kick word alone stops a vertex.
     {
         Group group = clipGroup({0, 0, -2}, {0.5f, 0, -2}, {0, 0.5f, -2}, {0.5f, 0.5f, -2});
-        group.kick[2] = VuMesh::NO_KICK;
+        group.kick[2] = Mesh::NO_KICK;
         strip(group, adc);
         CHECK(adc[2] && !adc[3]);
     }
@@ -2060,8 +2060,8 @@ void testClippingModel()
 void testClippingFan()
 {
     using namespace clipping_model;
-    const MeshFile file(VuMesh::position | VuMesh::color, 96);
-    const VuMesh mesh(file.bytes);
+    const MeshFile file(Mesh::position | Mesh::color, 96);
+    const Mesh mesh(file.bytes);
     const clipping_vu1::Constants c =
         clipping_vu1::makeConstants(clipTestProjection(), Mat4::identity(), CLIP_EXTENT, DEPTH_MAX_32, mesh);
     const auto vertices = [&c](const Group &group, Vertex v[4]) {
@@ -2137,7 +2137,7 @@ void testClippingFan()
     CHECK(!cuts(v[0], v[1], v[2]) && cuts(v[1], v[2], v[3]));
     {
         Group group = clipGroup({0, 0, -2.5f}, {0.5f, 0, -2}, {0, 0, 0}, {0, 0, -2});
-        group.kick[2] = VuMesh::NO_KICK;
+        group.kick[2] = Mesh::NO_KICK;
         vertices(group, v);
         CHECK(!cuts(v[0], v[1], v[2]) && cuts(v[1], v[2], v[3]));
     }
@@ -2167,8 +2167,8 @@ void testClippingGuardBand()
     CHECK(!clipping_vu1::guardBandHolds(LONGEST_EDGE, 1.0f, clipTestProjection(1.0f, 160.0f), Extent{640, 512}));
     CHECK(!clipping_vu1::guardBandHolds(1.1f * LONGEST_EDGE, NEAR, projection, Extent{640, 512}));
 
-    const MeshFile file(VuMesh::position | VuMesh::color, 96);
-    const VuMesh mesh(file.bytes);
+    const MeshFile file(Mesh::position | Mesh::color, 96);
+    const Mesh mesh(file.bytes);
     uint32_t seed = 12345;
     const auto random = [&seed](float low, float high) {
         seed = seed * 1664525u + 1013904223u;
@@ -2543,8 +2543,8 @@ int main()
 {
     testGSEncoders();
     testTextureEncoders();
-    testGsTexture();
-    testVuMeshHeader();
+    testTexture();
+    testMeshHeader();
     testPrivilegedEncoders();
     testGIF();
     testVIF();

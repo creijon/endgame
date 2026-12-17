@@ -8,9 +8,9 @@ using System.IO;
 namespace Endgame.Gs;
 
 /// <summary>What to make of an image: the same choices as png2gs.py's encode flags.</summary>
-public sealed class GsTextureOptions
+public sealed class EgTextureOptions
 {
-    public GsTextureFormat Format { get; init; } = GsTextureFormat.T4;
+    public EgTextureFormat Format { get; init; } = EgTextureFormat.T4;
 
     /// <summary>CLUT entries to use; null means the format's full CLUT.</summary>
     public int? Colours { get; init; }
@@ -21,11 +21,11 @@ public sealed class GsTextureOptions
 }
 
 /// <summary>What was made: the numbers png2gs.py prints after an encode.</summary>
-public sealed class GsTextureInfo
+public sealed class EgTextureInfo
 {
     public int Width { get; init; }
     public int Height { get; init; }
-    public GsTextureFormat Format { get; init; } = GsTextureFormat.Ct32;
+    public EgTextureFormat Format { get; init; } = EgTextureFormat.Ct32;
     public int Pages { get; init; }
     public int Tbw { get; init; }
     public bool PowerOfTwo { get; init; }
@@ -44,9 +44,9 @@ public sealed class GsTextureInfo
     }
 }
 
-public sealed class GsTextureException : Exception
+public sealed class EgTextureException : Exception
 {
-    public GsTextureException(string message)
+    public EgTextureException(string message)
         : base(message)
     {
     }
@@ -61,7 +61,7 @@ public sealed class GsTextureException : Exception
 /// tool for every direct-colour image and every indexed image whose colours fit the CLUT, and
 /// tests/test_godot_export.py checks that.
 /// </summary>
-public static class GsTextureEncoder
+public static class EgTextureEncoder
 {
     public const int HeaderSize = 32;
     public const ushort Version = 2;
@@ -81,23 +81,23 @@ public static class GsTextureEncoder
         int width,
         int height,
         ReadOnlySpan<byte> rgba,
-        GsTextureOptions options,
-        out GsTextureInfo info)
+        EgTextureOptions options,
+        out EgTextureInfo info)
     {
-        GsTextureFormat fmt = options.Format;
+        EgTextureFormat fmt = options.Format;
         if (width < 1 || width > 1024 || height < 1 || height > 1024)
-            throw new GsTextureException($"{width}x{height}: GS textures are 1 to 1024 texels a side");
+            throw new EgTextureException($"{width}x{height}: GS textures are 1 to 1024 texels a side");
         if (width % fmt.WidthMultiple != 0)
-            throw new GsTextureException($"{fmt.Name} transfers need a width that is a multiple of {fmt.WidthMultiple} texels, not {width}");
+            throw new EgTextureException($"{fmt.Name} transfers need a width that is a multiple of {fmt.WidthMultiple} texels, not {width}");
         if (rgba.Length != width * height * 4)
-            throw new GsTextureException("the image data does not hold width x height RGBA pixels");
+            throw new EgTextureException("the image data does not hold width x height RGBA pixels");
 
         int tbw = Math.Max(1, (width + 63) / 64);
         if (fmt.Bits <= 8 && tbw % 2 == 1)
             ++tbw; // 8- and 4-bit buffers are a multiple of 128 texels wide (GS p.27)
         int footprint = PageFootprint(fmt, height, tbw);
         if (footprint >= VramPages)
-            throw new GsTextureException($"{footprint} pages: local memory is {VramPages} pages, and the display's buffers are in it");
+            throw new EgTextureException($"{footprint} pages: local memory is {VramPages} pages, and the display's buffers are in it");
 
         byte[] texels;
         byte[]? clut = null;
@@ -109,7 +109,7 @@ public static class GsTextureEncoder
         {
             int wanted = options.Colours ?? fmt.Colours;
             if (wanted < 2 || wanted > fmt.Colours)
-                throw new GsTextureException($"{fmt.Name} holds 2 to {fmt.Colours} colours, not {wanted}");
+                throw new EgTextureException($"{fmt.Name} holds 2 to {fmt.Colours} colours, not {wanted}");
             PaletteResult reduced = Quantizer.Reduce(width, height, rgba, wanted, options.Quantizer, options.Dither);
             texels = fmt.Bits == 8 ? reduced.Indices : PackNibbles(reduced.Indices);
             clut = BuildClut(reduced.Palette, fmt.Colours);
@@ -120,7 +120,7 @@ public static class GsTextureEncoder
         else
         {
             if (options.Colours != null || options.Quantizer != QuantizerKind.Auto)
-                throw new GsTextureException($"{fmt.Name} is direct colour; colours and quantizer apply to t8 and t4");
+                throw new EgTextureException($"{fmt.Name} is direct colour; colours and quantizer apply to t8 and t4");
             texels = fmt.Bits switch
             {
                 32 => TexelsCt32(rgba),
@@ -160,7 +160,7 @@ public static class GsTextureEncoder
         texelData.WriteTo(file);
         clutData.WriteTo(file);
 
-        info = new GsTextureInfo
+        info = new EgTextureInfo
         {
             Width = width,
             Height = height,
@@ -178,7 +178,7 @@ public static class GsTextureEncoder
 
     /// <summary>Pages a texture occupies from its base: whole page rows, tbw wide.</summary>
     public static int PageFootprint(
-        GsTextureFormat fmt,
+        EgTextureFormat fmt,
         int height,
         int tbw)
     {

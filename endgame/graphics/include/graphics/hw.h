@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: AFL-3.0
 
 // Register addresses and bit encoders for the parts of the EE and GS this framework drives.
-// Every layout was checked against the Sony manuals (docs/notes/*.md cites the pages) and
-// against ps2sdk's own macros; tests/test_encoders.cpp compares the two. Nothing here touches
-// hardware except the small accessors at the end, so the encoders can be compiled on the host.
+// Every layout was checked against the Sony manuals and against ps2sdk's own macros;
+// tests/test_encoders.cpp compares the two. Nothing here touches hardware except the small
+// accessors at the end, so the encoders can be compiled on the host.
 // Quadwords, the memory windows and the register accessors are core/hw.h's.
 
 #pragma once
@@ -16,7 +16,7 @@
 namespace eg::graphics {
 
 // ---------------------------------------------------------------------------------------------
-// GS general registers (GS manual ch. 4; docs/notes/gs.md section 8)
+// GS general registers (GS manual ch. 4)
 // ---------------------------------------------------------------------------------------------
 namespace gs {
 
@@ -459,7 +459,7 @@ inline uint64_t read(uintptr_t reg)
 } // namespace gs
 
 // ---------------------------------------------------------------------------------------------
-// GIF tags and PACKED-mode qwords (EE manual ch. 7; docs/notes/ee-dmac-vif-gif.md section 4)
+// GIF tags and PACKED-mode qwords (EE manual ch. 7)
 // ---------------------------------------------------------------------------------------------
 namespace gif {
 
@@ -555,7 +555,7 @@ constexpr Qword packedXyz2(
 } // namespace gif
 
 // ---------------------------------------------------------------------------------------------
-// VIFcodes (EE manual ch. 6; docs/notes/ee-dmac-vif-gif.md section 3)
+// VIFcodes (EE manual ch. 6)
 // ---------------------------------------------------------------------------------------------
 namespace vif {
 
@@ -626,7 +626,7 @@ constexpr uint32_t unpackV4_32(
 } // namespace vif
 
 // ---------------------------------------------------------------------------------------------
-// DMAC (EE manual ch. 5; docs/notes/ee-dmac-vif-gif.md section 2)
+// DMAC (EE manual ch. 5)
 // ---------------------------------------------------------------------------------------------
 namespace dma {
 

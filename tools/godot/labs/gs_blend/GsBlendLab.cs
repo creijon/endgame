@@ -9,7 +9,7 @@ using Godot;
 namespace Endgame.Labs;
 
 /// <summary>
-/// The GS blend lab (tickets/t008_lightmaps.md): a base texture and a lightmap put together the
+/// The GS blend lab [t008]: a base texture and a lightmap put together the
 /// way the GS would, a layer at a time, to try blend states as one tries layer modes in a paint
 /// program. Open labs/gs_blend/gs_blend_lab.tscn in the editor and run it (F6), or
 ///

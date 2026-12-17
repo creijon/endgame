@@ -30,7 +30,7 @@ public static class AssetExporter
     /// <summary>Whether an exception is one whose message says it all, to be shown without a stack trace.</summary>
     public static bool IsReport(Exception error)
     {
-        return error is AssetExportException or GsTextureException or VuMeshException or EgSceneException;
+        return error is AssetExportException or EgTextureException or EgMeshException or EgSceneException;
     }
 
     /// <summary>Where the export resources live.</summary>
@@ -82,10 +82,10 @@ public static class AssetExporter
     {
         string absolute = path.StartsWith("res://") || path.StartsWith("user://") ? ProjectSettings.GlobalizePath(path) : path;
         if (!File.Exists(absolute))
-            throw new GsTextureException($"{path}: no such file");
+            throw new EgTextureException($"{path}: no such file");
         Image? image = Image.LoadFromFile(absolute);
         if (image == null)
-            throw new GsTextureException($"{path}: not an image Godot can load");
+            throw new EgTextureException($"{path}: not an image Godot can load");
         if (image.IsCompressed())
             image.Decompress();
         image.Convert(Image.Format.Rgba8);
@@ -95,13 +95,13 @@ public static class AssetExporter
     }
 
     /// <summary>Encodes one image file with the given options and writes the .etx.</summary>
-    public static GsTextureInfo EncodeFile(
+    public static EgTextureInfo EncodeFile(
         string source,
         string destination,
-        GsTextureOptions options)
+        EgTextureOptions options)
     {
         byte[] rgba = LoadRgba(source, out int width, out int height);
-        byte[] data = GsTextureEncoder.Encode(width, height, rgba, options, out GsTextureInfo info);
+        byte[] data = EgTextureEncoder.Encode(width, height, rgba, options, out EgTextureInfo info);
         WriteFile(destination, data);
         return info;
     }
@@ -115,26 +115,26 @@ public static class AssetExporter
     /// go through as Godot holds them: its coordinates (y up, right-handed), its winding
     /// (clockwise seen from the front) and its UVs (0, 0 at the top left of the picture).
     /// </summary>
-    public static VuMeshSource ReadMesh(
+    public static EgMeshSource ReadMesh(
         Mesh mesh,
-        VuMeshAttributes attributes,
+        EgMeshAttributes attributes,
         string name)
     {
         var positions = new List<float>();
-        var normals = attributes.HasFlag(VuMeshAttributes.Normal) ? new List<float>() : null;
-        var st0 = attributes.HasFlag(VuMeshAttributes.ST0) ? new List<float>() : null;
-        var st1 = attributes.HasFlag(VuMeshAttributes.ST1) ? new List<float>() : null;
-        var colors = attributes.HasFlag(VuMeshAttributes.Color) ? new List<float>() : null;
+        var normals = attributes.HasFlag(EgMeshAttributes.Normal) ? new List<float>() : null;
+        var st0 = attributes.HasFlag(EgMeshAttributes.ST0) ? new List<float>() : null;
+        var st1 = attributes.HasFlag(EgMeshAttributes.ST1) ? new List<float>() : null;
+        var colors = attributes.HasFlag(EgMeshAttributes.Color) ? new List<float>() : null;
         var triangles = new List<int>();
 
         int surfaces = mesh.GetSurfaceCount();
         if (surfaces == 0)
-            throw new VuMeshException($"{name}: the mesh has no surfaces");
+            throw new EgMeshException($"{name}: the mesh has no surfaces");
         for (int surface = 0; surface < surfaces; ++surface)
         {
             string where = surfaces == 1 ? name : $"{name}: surface {surface}";
             if (mesh is ArrayMesh arrayMesh && arrayMesh.SurfaceGetPrimitiveType(surface) != Mesh.PrimitiveType.Triangles)
-                throw new VuMeshException($"{where} is not a triangle list");
+                throw new EgMeshException($"{where} is not a triangle list");
             Godot.Collections.Array arrays = mesh.SurfaceGetArrays(surface);
 
             Variant Attribute(
@@ -143,7 +143,7 @@ public static class AssetExporter
             {
                 Variant array = arrays[(int)type];
                 if (array.VariantType == Variant.Type.Nil)
-                    throw new VuMeshException($"{where} has no {what}; untick it, or give the mesh one");
+                    throw new EgMeshException($"{where} has no {what}; untick it, or give the mesh one");
                 return array;
             }
 
@@ -204,7 +204,7 @@ public static class AssetExporter
             }
         }
 
-        return new VuMeshSource
+        return new EgMeshSource
         {
             Positions = positions.ToArray(),
             Normals = normals?.ToArray(),
@@ -216,12 +216,12 @@ public static class AssetExporter
     }
 
     /// <summary>Encodes a mesh with the given options and writes the .ems.</summary>
-    public static VuMeshInfo EncodeMesh(
-        VuMeshSource source,
+    public static EgMeshInfo EncodeMesh(
+        EgMeshSource source,
         string destination,
-        VuMeshOptions options)
+        EgMeshOptions options)
     {
-        byte[] data = VuMeshEncoder.Encode(source, options, out VuMeshInfo info);
+        byte[] data = EgMeshEncoder.Encode(source, options, out EgMeshInfo info);
         WriteFile(destination, data);
         return info;
     }
@@ -235,17 +235,17 @@ public static class AssetExporter
     public static Mesh LoadMesh(string path)
     {
         if (!ResourceLoader.Exists(path))
-            throw new VuMeshException($"{path}: no such resource, or not imported yet; a model has to be in the project, where godot --headless --import (which make runs) imports it");
+            throw new EgMeshException($"{path}: no such resource, or not imported yet; a model has to be in the project, where godot --headless --import (which make runs) imports it");
         Mesh? mesh = ResourceLoader.Load(path) as Mesh;
         if (mesh == null)
-            throw new VuMeshException($"{path}: not a mesh; an .obj must be imported as a Mesh in the Import dock");
+            throw new EgMeshException($"{path}: not a mesh; an .obj must be imported as a Mesh in the Import dock");
         return mesh;
     }
 
     // --- scenes ---
 
     /// <summary>
-    /// The names of the meshes the VuMeshExport resources under root export, for a scene's
+    /// The names of the meshes the EgMeshExport resources under root export, for a scene's
     /// drawables to name their meshes by.
     /// </summary>
     public static EgMeshNames FindMeshNames(string root)
@@ -253,7 +253,7 @@ public static class AssetExporter
         var names = new EgMeshNames();
         foreach (string path in FindResources(root))
         {
-            if (ResourceLoader.Load(path) is VuMeshExport { Mesh: not null } export)
+            if (ResourceLoader.Load(path) is EgMeshExport { Mesh: not null } export)
                 names.Add(export.Mesh, path);
         }
         return names;
@@ -350,11 +350,11 @@ public static class AssetExporter
                 throw new AssetExportException($"{path}: could not be loaded; if it uses a model, import the project first (godot --headless --import, which make runs)");
             switch (resource)
             {
-                case GsTextureExport texture:
+                case EgTextureExport texture:
                     ExportTexture(path, texture, Destination(path, ".etx"), log);
                     ++textures;
                     break;
-                case VuMeshExport mesh:
+                case EgMeshExport mesh:
                     ExportMesh(path, mesh, Destination(path, ".ems"), log);
                     meshNames.Add(mesh.Mesh!, path);
                     ++meshes;
@@ -377,13 +377,13 @@ public static class AssetExporter
 
     private static void ExportTexture(
         string path,
-        GsTextureExport export,
+        EgTextureExport export,
         string destination,
         Action<string> log)
     {
         if (string.IsNullOrEmpty(export.Source))
-            throw new GsTextureException($"{path}: no source image set");
-        GsTextureInfo info = EncodeFile(export.Source, destination, export.ToOptions());
+            throw new EgTextureException($"{path}: no source image set");
+        EgTextureInfo info = EncodeFile(export.Source, destination, export.ToOptions());
         if (!info.PowerOfTwo)
             log($"warning: {export.Source} is {info.Width}x{info.Height}, not a power of two; TEX0 rounds TW/TH up");
         log(info.Describe(export.Source, destination));
@@ -391,17 +391,17 @@ public static class AssetExporter
 
     private static void ExportMesh(
         string path,
-        VuMeshExport export,
+        EgMeshExport export,
         string destination,
         Action<string> log)
     {
         if (export.Mesh == null)
-            throw new VuMeshException($"{path}: no mesh set");
+            throw new EgMeshException($"{path}: no mesh set");
         string source = string.IsNullOrEmpty(export.Mesh.ResourcePath) ? path : export.Mesh.ResourcePath;
         int surfaces = export.Mesh.GetSurfaceCount();
         if (surfaces > 1)
             log($"warning: {source} has {surfaces} surfaces, exported as one mesh; their materials are not exported");
-        VuMeshInfo info = EncodeMesh(ReadMesh(export.Mesh, export.Attributes, source), destination, export.ToOptions());
+        EgMeshInfo info = EncodeMesh(ReadMesh(export.Mesh, export.Attributes, source), destination, export.ToOptions());
         log(info.Describe(source, destination));
     }
 }

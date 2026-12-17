@@ -1,6 +1,6 @@
-[gd_resource type="Resource" script_class="VuMeshExport" load_steps=3 format=3]
+[gd_resource type="Resource" script_class="EgMeshExport" load_steps=3 format=3]
 
-[ext_resource type="Script" path="res://addons/endgame/VuMeshExport.cs" id="1_vumesh"]
+[ext_resource type="Script" path="res://addons/endgame/EgMeshExport.cs" id="1_vumesh"]
 [ext_resource type="ArrayMesh" path="res://assets/models/checkerboard.obj" id="2_board"]
 
 [resource]

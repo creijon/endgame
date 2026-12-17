@@ -1,7 +1,7 @@
 # Builds endgame's libraries for the EE, one folder each: libegcore.a and the rest, in
 # $(BUILD_ROOT)/endgame/lib. Run from the top-level Makefile, which puts the toolchain on PATH, or
 # with PS2SDK and PATH set in the environment. common.mk has the rules, libs.mk what a program
-# needs to link against them, and tickets/t100_library_split.md what goes where.
+# needs to link against them, and [t100] what goes where.
 
 include libs.mk
 

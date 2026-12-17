@@ -1,6 +1,6 @@
 # The rules every library of endgame is built with. A library's Makefile sets
 #   LIBRARY   its folder's name, graphics: the library egGraphics of the table
-#   DEPENDS   the libraries whose headers it may include, as tickets/t100_library_split.md lists
+#   DEPENDS   the libraries whose headers it may include, as [t100] lists
 #             them: nothing else is on its include path, so the table is the compiler's too
 #   INCLUDES  optional: more include flags, for third-party headers
 # and includes this file. The result is libeg<LIBRARY>.a, libeggraphics.a, in

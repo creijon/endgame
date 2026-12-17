@@ -155,7 +155,7 @@ protected:
     }
 
 private:
-    VuMesh m_mesh;
+    Mesh m_mesh;
     Camera m_camera;
     Mat4 m_projection; // the camera's, which does not change
     clipping_vu1::Constants m_constants;

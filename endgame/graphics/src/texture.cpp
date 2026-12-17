@@ -10,10 +10,10 @@ namespace eg::graphics {
 
 namespace {
 
-GsTextureHeader readHeader(const void *file)
+TextureHeader readHeader(const void *file)
 {
     EG_ASSERT((reinterpret_cast<uintptr_t>(file) & 15) == 0);
-    GsTextureHeader header;
+    TextureHeader header;
     std::memcpy(&header, file, sizeof header);
     checkHeader(header);
     return header;
@@ -21,7 +21,7 @@ GsTextureHeader readHeader(const void *file)
 
 const Qword *texelsOf(const void *file)
 {
-    return static_cast<const Qword *>(file) + sizeof(GsTextureHeader) / sizeof(Qword);
+    return static_cast<const Qword *>(file) + sizeof(TextureHeader) / sizeof(Qword);
 }
 
 // One IMAGE packet of the file: its qwords, GIFtag included.
@@ -79,20 +79,20 @@ void writeImages(
 
 } // namespace
 
-void checkHeader(const GsTextureHeader &header)
+void checkHeader(const TextureHeader &header)
 {
     EG_ASSERT(std::memcmp(header.magic, "GSTX", 4) == 0);
-    EG_ASSERT(header.version == GS_TEXTURE_VERSION); // version 1 files carried their addresses: export again
+    EG_ASSERT(header.version == TEXTURE_VERSION); // version 1 files carried their addresses: export again
     EG_ASSERT(header.width >= 1 && header.width <= 1024 && header.height >= 1 && header.height <= 1024);
     EG_ASSERT(header.tbw >= 1 && header.tbw * 64u >= header.width);
     EG_ASSERT(header.pages > 0 && header.pages < GS_PAGES && header.texelQwords > 1);
     const bool indexed = header.psm == gs::PSMT8 || header.psm == gs::PSMT4;
     EG_ASSERT(indexed == (header.clutQwords != 0));
-    EG_ASSERT(header.cpsm == (indexed ? (uint8_t)gs::PSMCT32 : GS_TEXTURE_NO_CLUT));
+    EG_ASSERT(header.cpsm == (indexed ? (uint8_t)gs::PSMCT32 : TEXTURE_NO_CLUT));
 }
 
 uint32_t uploadChainQwords(
-    const GsTextureHeader &header,
+    const TextureHeader &header,
     const void *file)
 {
     const Qword *texels = texelsOf(file);
@@ -105,7 +105,7 @@ uint32_t uploadChainQwords(
 
 void writeUploadChain(
     Packet &chain,
-    const GsTextureHeader &header,
+    const TextureHeader &header,
     const void *file,
     uint32_t tbp,
     uint32_t cbp)
@@ -127,13 +127,13 @@ void writeUploadChain(
     chain.ad(gs::TEXFLUSH, gs::texflush());
 }
 
-GsTexture::GsTexture(
+Texture::Texture(
     const void *file,
     MemoryManager &memory)
     : m_header(readHeader(file))
     , m_memory(memory.allocateTexture(
           m_header.pages,
-          m_header.cpsm != GS_TEXTURE_NO_CLUT))
+          m_header.cpsm != TEXTURE_NO_CLUT))
     , m_chain(uploadChainQwords(
           m_header,
           file))

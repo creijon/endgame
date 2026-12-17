@@ -8,7 +8,7 @@
 // This allows for moving or copying subtrees without needing to update the offsets.
 // Customisation is possible by using the custom node types, and by setting the flags and dispatchMask.
 
-// See tickets/t005_scene.md for more details.
+// See [t005] for more details.
 
 #pragma once
 

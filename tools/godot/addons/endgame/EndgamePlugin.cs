@@ -17,12 +17,12 @@ public partial class EndgamePlugin : EditorPlugin
 {
     private const string MenuItem = "Export PS2 assets";
 
-    private VuMeshExportInspector? m_meshInspector;
+    private EgMeshExportInspector? m_meshInspector;
 
     public override void _EnterTree()
     {
         AddToolMenuItem(MenuItem, Callable.From(ExportAll));
-        m_meshInspector = new VuMeshExportInspector();
+        m_meshInspector = new EgMeshExportInspector();
         AddInspectorPlugin(m_meshInspector);
     }
 
@@ -54,17 +54,17 @@ public partial class EndgamePlugin : EditorPlugin
 }
 
 /// <summary>
-/// Labels the texture coordinate check boxes of a VuMeshExport "ST0" and "ST1". Left to itself the
+/// Labels the texture coordinate check boxes of an EgMeshExport "ST0" and "ST1". Left to itself the
 /// inspector makes a label out of the property's name, and writes these as words.
 /// </summary>
 [Tool]
-public partial class VuMeshExportInspector : EditorInspectorPlugin
+public partial class EgMeshExportInspector : EditorInspectorPlugin
 {
     private bool m_instantiating;
 
     public override bool _CanHandle(GodotObject @object)
     {
-        return @object is VuMeshExport;
+        return @object is EgMeshExport;
     }
 
     public override bool _ParseProperty(
@@ -78,7 +78,7 @@ public partial class VuMeshExportInspector : EditorInspectorPlugin
     {
         // InstantiatePropertyEditor() asks the inspector plugins first, this one among them, so
         // the call from inside it is declined and gets the ordinary check box.
-        if (m_instantiating || (name != nameof(VuMeshExport.ST0) && name != nameof(VuMeshExport.ST1)))
+        if (m_instantiating || (name != nameof(EgMeshExport.ST0) && name != nameof(EgMeshExport.ST1)))
             return false;
         m_instantiating = true;
         EditorProperty editor = EditorInspector.InstantiatePropertyEditor(@object, type, name, hintType, hintString, (uint)usageFlags, wide);

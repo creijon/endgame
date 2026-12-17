@@ -36,19 +36,19 @@ constexpr uint32_t BUFFERS = 16;
 constexpr uint32_t OUTPUT_QWORDS_PER_VERTEX = 2;
 
 // What the microprogram does to a mesh's vertices needs positions and normals and nothing else.
-constexpr uint32_t ATTRIBUTES = eg::graphics::VuMesh::position | eg::graphics::VuMesh::normal;
+constexpr uint32_t ATTRIBUTES = eg::graphics::Mesh::position | eg::graphics::Mesh::normal;
 
 // The highlight's exponent is the microprogram's four squarings.
 constexpr int SHININESS = 16;
 
 // One of the two buffers for a mesh: its largest packet, and the GS packet made of it.
-inline uint32_t bufferQwords(const eg::graphics::VuMesh &mesh)
+inline uint32_t bufferQwords(const eg::graphics::Mesh &mesh)
 {
     return mesh.packetQwords() + 1 + OUTPUT_QWORDS_PER_VERTEX * mesh.packetVertices();
 }
 
 // Whether the microprogram can draw the mesh: the attributes it reads, and room for both buffers.
-inline bool draws(const eg::graphics::VuMesh &mesh)
+inline bool draws(const eg::graphics::Mesh &mesh)
 {
     return mesh.attributes() == ATTRIBUTES && BUFFERS + 2 * bufferQwords(mesh) <= VU_MEMORY_QWORDS;
 }
@@ -103,7 +103,7 @@ constexpr eg::Qword gifTag(uint32_t vertices)
 inline Constants makeConstants(
     const eg::Mat4 &objectToGs,
     const Lighting &lighting,
-    const eg::graphics::VuMesh &mesh)
+    const eg::graphics::Mesh &mesh)
 {
     Constants c{};
     c.objectToGs = objectToGs;
@@ -142,7 +142,7 @@ inline Constants makeConstants(
 // being transformed and sent when the chain returns.
 inline void draw(
     eg::graphics::FrameState &frame,
-    const eg::graphics::VuMesh &mesh,
+    const eg::graphics::Mesh &mesh,
     const Constants &constants)
 {
     using namespace eg;

@@ -1,14 +1,18 @@
 # Endgame
 
-__Playstation 2 Development Environment__
+__Playstation 2™ Development Environment__
+
+This is a ground-up implementation of a game engine for the PlayStation 2.
 
 Based on the architecture of Spock: https://github.com/creijon/spock
 
-Godot is used as an editor and asset toolchain (hence the name "Endgame" - another famous Beckett play)
+Godot is used as an editor and asset toolchain (hence the name "Endgame", another famous Beckett play).
+
 
 <img src="images/t004_bunny.png" style="zoom:50%;" />
 
 Original Stanford Bunny model: 83,955 strip-verts, 69,451 triangles. Phong lighting. No culling or clipping.
+
 
 ## Project Goal
 
@@ -16,10 +20,18 @@ The initial idea for this was an experiment: point Claude at the official PS2 te
 
 It did an excellent job and I think the code structure is well suited to the PS2.  I had a suspicion it might be, since while I was writing Spock I was frequently reminded of the complex architecture of the PS2 with its multiple DMA paths and VU processors.
 
+I worked on a number of PS2 games back in the early 2000's and I'm trying to build on what I remember from that time but update it with the intervening twenty years of software engineering practices.  It isn't intended to be a cross-platform engine at all; the idiosyncrasies of the PS2 mean that it is better to have a design solely focused on getting the most out of it.
+
 The current goal of this framework is to help make the PS2 more understandable without hiding the implementation details.  To that end it uses the hardware registers directly, without any third-party library dependencies.  You can use it as a learning tool or as a starting point to build your PS2 games.
 
 The development process will follow a similar strategy to Spock; build functionality through individual self-contained sample apps.  Each sample is used to bring up a particular feature set and evolve the code architecture to be more powerful and flexible.
 
+I will use this to develop a full game, but that will come after the first dozen or so sample apps have been finished.
+
+
+## Features
+
+TBD
 
 ## Samples
 
@@ -49,7 +61,7 @@ Once more of the fundamentals are in place I will add clean APIs mesh representa
 
 ## Architecture
 
-From my experience, this codebase will very quickly grow to be quite large.  So I have broken it up into libraries now, some of these will just be placeholder until the functionality is ready.  All the libraries start with the prefix eg for "Endgame":
+From my experience, this codebase will very quickly grow to be quite large.  So from the start I have broken it up into libraries, some of these will just be placeholder until the functionality is ready.  All the libraries start with the prefix eg for "Endgame":
 
 | Library    | Namespace      | Contains                                                     | Depends on        |
 | ---------- | -------------- | ------------------------------------------------------------ | ----------------- |
@@ -120,11 +132,11 @@ classDiagram
         +packet() Packet
         +call(chain)
     }
-    class GsTexture {
+    class Texture {
         +tex0()
         +upload(foundry, path)
     }
-    class VuMesh {
+    class Mesh {
         +chain()
     }
 
@@ -143,9 +155,9 @@ classDiagram
     FrameStatePool *-- "2" FrameState
     Renderer --> Foundry
     Renderer ..> FrameState : records into
-    GsTexture *-- TextureMemory
-    GsTexture ..> Foundry : uploads through
-    FrameState ..> VuMesh : calls its chain
+    Texture *-- TextureMemory
+    Texture ..> Foundry : uploads through
+    FrameState ..> Mesh : calls its chain
 ```
 
 - Filled diamond: owns.  Open diamond: holds what another class allocated.
@@ -265,20 +277,20 @@ Currently I just support textures, meshes and scenes:
 
 #### Textures
 
-Textures have a `GsTextureExport` a metadata resource beside them that defines:
+Textures have an `EgTextureExport` a metadata resource beside them that defines:
 
 - source file
 - GS storage mode (PSMCT32, PSMCT24, PSMCT16, PSMT8 or PSMT4)
 - color reduction
 - dithering
 
-![The GsTextureExport resource in Godot's inspector](images/t003_godot_inspector.png)
+![The EgTextureExport resource in Godot's inspector](images/t003_godot_inspector.png)
 
 The export writes one `.etx` file per resource: a small header, then the texels and the CLUT (if it has one) as GS image data.  The file does not say where in GS memory the texture goes: that is decided when it is loaded.  The upload works over PATH3 or PATH2.
 
 #### Meshes
 
-Meshes have a `VuMeshExport` metadata resource next to them.  The inspector shows the mesh, the most vertices a VU1 packet may hold and under **Vertex Attributes** a set of check boxes to select which attributes to export:
+Meshes have an `EgMeshExport` metadata resource next to them.  The inspector shows the mesh, the most vertices a VU1 packet may hold and under **Vertex Attributes** a set of check boxes to select which attributes to export:
 
 - position (always exported)
 - normal
@@ -286,7 +298,7 @@ Meshes have a `VuMeshExport` metadata resource next to them.  The inspector show
 - ST1
 - color
 
-![The VuMeshExport resource in Godot's inspector](images/t004_godot_inspector.png)
+![The EgMeshExport resource in Godot's inspector](images/t004_godot_inspector.png)
 
 The export writes one `.ems` file per resource: a header, then a DMA chain for VIF1 that unpacks the mesh into VU1 memory a packet at a time and runs the microprogram on each.  This allows the whole mesh to be rendered with one `call` tag.
 
@@ -300,10 +312,10 @@ Scenes have an `EgSceneExport` metadata resource next to them: the scene, and wh
 
 - A node is static unless it is in the Godot group `dynamic`.  A dynamic node moves to the dynamic tree with everything under it, and keeps its place in the world.
 - A scene instanced in the scene is a prefab: exported once, named after its file, and each node that instances it is an `instance`.  With **Editable Children** ticked its nodes are exported in place instead.
-- A `MeshInstance3D` is a `drawable`.  Its mesh is named by the `VuMeshExport` resource that exports it (`cow.tres` gives `cow`), and its render layers 1 to 16 are the dispatch mask.
+- A `MeshInstance3D` is a `drawable`.  Its mesh is named by the `EgMeshExport` resource that exports it (`cow.tres` gives `cow`), and its render layers 1 to 16 are the dispatch mask.
 - Any other node is `empty`.  One that is not a plain `Node3D` and has nothing under it (a camera, a light) is left out.
 - A node that is not visible is `hidden`.
-- The export stops, naming the node, for what the engine cannot hold: a scale that differs between axes, a skew, a mirror image, a tree over 32 levels deep, a mesh with no `VuMeshExport`.
+- The export stops, naming the node, for what the engine cannot hold: a scale that differs between axes, a skew, a mirror image, a tree over 32 levels deep, a mesh with no `EgMeshExport`.
 
 `tools/godot/assets/scenes/paddock.tscn` is the example: four instances of `cow.tscn` on the checkerboard, and a dynamic bunny.
 

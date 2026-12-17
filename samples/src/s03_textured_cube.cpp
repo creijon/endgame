@@ -297,7 +297,7 @@ private:
     }
 #endif
 
-    GsTexture m_texture;
+    Texture m_texture;
     Mat4 m_viewProjection;
     Mat4 m_mvp;
 };

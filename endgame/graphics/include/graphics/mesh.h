@@ -13,11 +13,11 @@
 namespace eg::graphics {
 
 // The .ems format: a mesh as the Godot project exports it (tools/godot, the addons/endgame plugin,
-// one VuMeshExport resource per mesh), ready for VIF1 and a VU1 microprogram with nothing left to
-// do on the EE. This comment is the format's reference. The exporter is Vu/VuMeshEncoder.cs, and
+// one EgMeshExport resource per mesh), ready for VIF1 and a VU1 microprogram with nothing left to
+// do on the EE. This comment is the format's reference. The exporter is Mesh/EgMeshEncoder.cs, and
 // tests/vum.py reads the files back on the host by walking them as the hardware would.
 //
-// A file is a header (VuMeshHeader below, 80 bytes, little endian) and then, at chainOffset, a DMA
+// A file is a header (MeshHeader below, 80 bytes, little endian) and then, at chainOffset, a DMA
 // chain for VIF1.
 //
 // THE VERTICES. The mesh is triangle strips, cut into packets of at most packetVertices vertices.
@@ -75,13 +75,13 @@ namespace eg::graphics {
 // count in XITOP and the packet's address in XTOP, and must stop again when it has drawn it. It
 // has to alternate its output between two buffers of its own as well: an MSCNT waits for the
 // microprogram, not for the GIF to finish with what the last XGKICK sent (EE p.115).
-struct VuMeshHeader
+struct MeshHeader
 {
     char magic[4];           // "VUMS"
     uint16_t version;        // 1
     uint16_t chainOffset;    // from the start of the file, in bytes; a multiple of 16
     uint32_t chainQwords;    // length of the chain, tags included
-    uint16_t attributes;     // VuMesh::Attribute bits
+    uint16_t attributes;     // Mesh::Attribute bits
     uint16_t groupQwords;    // VU memory a group of four vertices takes
     uint16_t packetVertices; // the most vertices in a packet, a multiple of four
     uint16_t packetQwords;   // the most VU memory a packet takes: packetVertices / 4 * groupQwords
@@ -93,19 +93,19 @@ struct VuMeshHeader
     float sphere[4];         // x y z radius: a sphere round the mesh, centred on the box
 };
 static_assert(
-    sizeof(VuMeshHeader) == 80,
+    sizeof(MeshHeader) == 80,
     "the .ems header is 80 bytes");
-constexpr bool vumHeaderLayoutIsTheExporters =
-    offsetof(VuMeshHeader, chainQwords) == 8 && offsetof(VuMeshHeader, attributes) == 12 &&
-    offsetof(VuMeshHeader, packetCount) == 20 && offsetof(VuMeshHeader, boundsMin) == 32 &&
-    offsetof(VuMeshHeader, sphere) == 64;
+constexpr bool meshHeaderLayoutIsTheExporters =
+    offsetof(MeshHeader, chainQwords) == 8 && offsetof(MeshHeader, attributes) == 12 &&
+    offsetof(MeshHeader, packetCount) == 20 && offsetof(MeshHeader, boundsMin) == 32 &&
+    offsetof(MeshHeader, sphere) == 64;
 static_assert(
-    vumHeaderLayoutIsTheExporters,
+    meshHeaderLayoutIsTheExporters,
     "the .ems header layout is the exporter's <4sHHIHHHHIII4f4f4f");
 
 // A .ems file in memory, qword aligned (embedded with .incbin behind an aligned label, like the
 // textures). Checks the header and hands out its fields and the chain.
-class VuMesh
+class Mesh
 {
 public:
     enum Attribute : uint16_t
@@ -128,7 +128,7 @@ public:
                (attributes & color ? 4 : 0);
     }
 
-    explicit VuMesh(const void *file)
+    explicit Mesh(const void *file)
         : m_file(static_cast<const uint8_t *>(file))
     {
         EG_ASSERT((reinterpret_cast<uintptr_t>(file) & 15) == 0);
@@ -142,7 +142,7 @@ public:
         EG_ASSERT(m_header.packetQwords == m_header.packetVertices / 4u * m_header.groupQwords);
     }
 
-    const VuMeshHeader &header() const { return m_header; }
+    const MeshHeader &header() const { return m_header; }
     uint32_t attributes() const { return m_header.attributes; }
     bool has(Attribute attribute) const { return (m_header.attributes & attribute) != 0; }
     uint32_t groupQwords() const { return m_header.groupQwords; }
@@ -158,7 +158,7 @@ public:
 
 private:
     const uint8_t *m_file;
-    VuMeshHeader m_header;
+    MeshHeader m_header;
 };
 
 } // namespace eg::graphics

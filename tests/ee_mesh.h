@@ -116,7 +116,7 @@ struct MeshPacket
 // Follows the mesh's chain as the DMAC and VIF1 do, from mesh.h's description of it, and lists the
 // packets. Returns how many there are.
 inline uint32_t walk(
-    const VuMesh &mesh,
+    const Mesh &mesh,
     MeshPacket *packets,
     uint32_t capacity)
 {

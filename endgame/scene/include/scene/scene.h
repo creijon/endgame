@@ -9,7 +9,7 @@
 //  - prefab:  the subtrees that instance nodes of all three trees draw. Local, and never changed.
 // Each tree is an array of nodes with its root at index 0, a parent always before its children.
 
-// See tickets/t005_scene.md for more details.
+// See [t005] for more details.
 
 #pragma once
 

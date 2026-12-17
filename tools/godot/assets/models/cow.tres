@@ -1,6 +1,6 @@
-[gd_resource type="Resource" script_class="VuMeshExport" format=3 uid="uid://c54uj8nsihvgq"]
+[gd_resource type="Resource" script_class="EgMeshExport" format=3 uid="uid://c54uj8nsihvgq"]
 
-[ext_resource type="Script" uid="uid://dqfmn1rp0pl7w" path="res://addons/endgame/VuMeshExport.cs" id="1_vumesh"]
+[ext_resource type="Script" uid="uid://dqfmn1rp0pl7w" path="res://addons/endgame/EgMeshExport.cs" id="1_vumesh"]
 [ext_resource type="ArrayMesh" uid="uid://drwsl0nu1cdol" path="res://assets/models/cow.obj" id="2_cow"]
 
 [resource]

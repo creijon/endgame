@@ -121,7 +121,7 @@ uint32_t compareBuffer(
 
 // The sample's numbers for the view, with the camera wherever the test wants it.
 bunny_vu1::Constants constantsFor(
-    const VuMesh &mesh,
+    const Mesh &mesh,
     Extent extent,
     float depthMax,
     float azimuth,
@@ -160,7 +160,7 @@ public:
     BunnyTestRenderer(
         Foundry &foundry,
         const Presenter &presenter,
-        const VuMesh &mesh,
+        const Mesh &mesh,
         const bunny_vu1::Constants &constants)
         : Renderer(
               foundry,
@@ -183,7 +183,7 @@ protected:
     }
 
 private:
-    const VuMesh &m_mesh;
+    const Mesh &m_mesh;
     const bunny_vu1::Constants &m_constants;
 };
 
@@ -191,7 +191,7 @@ private:
 void testFrames(
     Foundry &foundry,
     Presenter &presenter,
-    const VuMesh &mesh,
+    const Mesh &mesh,
     const MeshPacket *packets,
     uint32_t packetCount,
     const bunny_vu1::Constants &constants)
@@ -250,7 +250,7 @@ void testFrames(
 // and a FLUSH. That is the chain's own sequence for one packet, so the packet lands in the buffer
 // at BASE + OFFSET.
 void testPackets(
-    const VuMesh &mesh,
+    const Mesh &mesh,
     const MeshPacket *packets,
     uint32_t packetCount,
     const bunny_vu1::Constants &constants,
@@ -312,7 +312,7 @@ int main()
     Foundry foundry(display.standard);
     Presenter presenter(foundry, display);
 
-    const VuMesh mesh(stanford_bunny_ems);
+    const Mesh mesh(stanford_bunny_ems);
     EG_ASSERT(bunny_vu1::draws(mesh));
     foundry.uploadVU1Program(bunny_vu1_CodeStart, bunny_vu1_CodeEnd, bunny_vu1::PROGRAM_START);
     foundry.writeBackDataCache();

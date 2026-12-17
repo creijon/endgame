@@ -1,6 +1,6 @@
-[gd_resource type="Resource" script_class="GsTextureExport" load_steps=2 format=3]
+[gd_resource type="Resource" script_class="EgTextureExport" load_steps=2 format=3]
 
-[ext_resource type="Script" path="res://addons/endgame/GsTextureExport.cs" id="1_gstex"]
+[ext_resource type="Script" path="res://addons/endgame/EgTextureExport.cs" id="1_gstex"]
 
 [resource]
 script = ExtResource("1_gstex")

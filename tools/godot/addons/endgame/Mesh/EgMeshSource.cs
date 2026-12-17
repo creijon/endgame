@@ -13,7 +13,7 @@ namespace Endgame.Vu;
 /// exported must be present. Nothing here knows about Godot: AssetExporter fills one in from a
 /// Godot Mesh, and FromJson reads one from a file, which is how the tests feed the encoder.
 /// </summary>
-public sealed class VuMeshSource
+public sealed class EgMeshSource
 {
     /// <summary>x, y, z per vertex.</summary>
     public float[] Positions { get; init; } = Array.Empty<float>();
@@ -41,7 +41,7 @@ public sealed class VuMeshSource
     /// "triangles" (3 indices a triangle), and optionally "normals" (3), "st0" (2),
     /// "st1" (2) and "colors" (4, each 0 to 1).
     /// </summary>
-    public static VuMeshSource FromJson(string text)
+    public static EgMeshSource FromJson(string text)
     {
         JsonDocument document;
         try
@@ -50,21 +50,21 @@ public sealed class VuMeshSource
         }
         catch (JsonException error)
         {
-            throw new VuMeshException($"not a JSON mesh: {error.Message}");
+            throw new EgMeshException($"not a JSON mesh: {error.Message}");
         }
         using (document)
         {
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
-                throw new VuMeshException("a JSON mesh is an object with positions and triangles");
-            return new VuMeshSource
+                throw new EgMeshException("a JSON mesh is an object with positions and triangles");
+            return new EgMeshSource
             {
-                Positions = Floats(root, "positions") ?? throw new VuMeshException("the JSON mesh has no positions"),
+                Positions = Floats(root, "positions") ?? throw new EgMeshException("the JSON mesh has no positions"),
                 Normals = Floats(root, "normals"),
                 ST0 = Floats(root, "st0"),
                 ST1 = Floats(root, "st1"),
                 Colors = Floats(root, "colors"),
-                Triangles = Indices(root, "triangles") ?? throw new VuMeshException("the JSON mesh has no triangles"),
+                Triangles = Indices(root, "triangles") ?? throw new EgMeshException("the JSON mesh has no triangles"),
             };
         }
     }
@@ -76,12 +76,12 @@ public sealed class VuMeshSource
         if (!root.TryGetProperty(name, out JsonElement array))
             return null;
         if (array.ValueKind != JsonValueKind.Array)
-            throw new VuMeshException($"{name} is not an array");
+            throw new EgMeshException($"{name} is not an array");
         var values = new List<float>(array.GetArrayLength());
         foreach (JsonElement element in array.EnumerateArray())
         {
             if (element.ValueKind != JsonValueKind.Number)
-                throw new VuMeshException($"{name} holds something that is not a number");
+                throw new EgMeshException($"{name} holds something that is not a number");
             values.Add((float)element.GetDouble());
         }
         return values.ToArray();
@@ -94,12 +94,12 @@ public sealed class VuMeshSource
         if (!root.TryGetProperty(name, out JsonElement array))
             return null;
         if (array.ValueKind != JsonValueKind.Array)
-            throw new VuMeshException($"{name} is not an array");
+            throw new EgMeshException($"{name} is not an array");
         var values = new List<int>(array.GetArrayLength());
         foreach (JsonElement element in array.EnumerateArray())
         {
             if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out int value))
-                throw new VuMeshException($"{name} holds something that is not a whole number");
+                throw new EgMeshException($"{name} holds something that is not a whole number");
             values.Add(value);
         }
         return values.ToArray();

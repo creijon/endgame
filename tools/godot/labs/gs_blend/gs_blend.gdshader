@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-// The GS blend lab's arithmetic (tickets/t008_lightmaps.md): up to four layers drawn one over the
+// The GS blend lab's arithmetic [t008]: up to four layers drawn one over the
 // other into a simulated GS frame buffer, each with the GS's texture function and its blend
 //
 //     Cv = ((A - B) * C >> 7) + D        A, B, D: Cs, Cd or 0; C: As, Ad or FIX

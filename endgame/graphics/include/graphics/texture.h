@@ -18,8 +18,8 @@ namespace eg::graphics {
 // addons/endgame plugin) and tools/png2gs.py writes, whose docstring is the reference. 32 bytes,
 // little endian, then the texels as GS IMAGE packets and, for an indexed texture, the CLUT as one
 // more. Nothing in the file says where in GS memory the texture goes ([t103]): the MemoryManager
-// decides that when the file is loaded, and GsTexture writes the registers that depend on it.
-struct GsTextureHeader final
+// decides that when the file is loaded, and Texture writes the registers that depend on it.
+struct TextureHeader final
 {
     char magic[4];    // "GSTX"
     uint16_t version; // 2
@@ -34,28 +34,27 @@ struct GsTextureHeader final
     uint64_t reserved;    // 0
 };
 static_assert(
-    sizeof(GsTextureHeader) == 32,
+    sizeof(TextureHeader) == 32,
     "the .etx header is 32 bytes");
-constexpr bool gstHeaderLayoutIsPng2gs = offsetof(GsTextureHeader, psm) == 10 && offsetof(GsTextureHeader, tbw) == 12 &&
-                                         offsetof(GsTextureHeader, pages) == 14 &&
-                                         offsetof(GsTextureHeader, texelQwords) == 16 &&
-                                         offsetof(GsTextureHeader, clutQwords) == 20;
+constexpr bool textureHeaderLayoutIsPng2gs =
+    offsetof(TextureHeader, psm) == 10 && offsetof(TextureHeader, tbw) == 12 && offsetof(TextureHeader, pages) == 14 &&
+    offsetof(TextureHeader, texelQwords) == 16 && offsetof(TextureHeader, clutQwords) == 20;
 static_assert(
-    gstHeaderLayoutIsPng2gs,
+    textureHeaderLayoutIsPng2gs,
     "the .etx header layout is png2gs.py's <4sHHHBBHHIIQ");
 
-constexpr uint16_t GS_TEXTURE_VERSION = 2;
-constexpr uint8_t GS_TEXTURE_NO_CLUT = 0xFF;
+constexpr uint16_t TEXTURE_VERSION = 2;
+constexpr uint8_t TEXTURE_NO_CLUT = 0xFF;
 
 // Checks a header: stops on one this code does not read.
-void checkHeader(const GsTextureHeader &header);
+void checkHeader(const TextureHeader &header);
 
 // The qwords of the chain writeUploadChain() writes for a file: a transfer's registers behind a
 // tag (6) for the texels and again for the CLUT, a tag for every IMAGE packet of the file, and
 // TEXFLUSH behind the last tag (3). Walks the file's GIFtags and stops on anything but IMAGE
 // packets that fill the lengths the header gives.
 uint32_t uploadChainQwords(
-    const GsTextureHeader &header,
+    const TextureHeader &header,
     const void *file);
 
 // Writes the DMA chain that uploads a texture to where it has been put: tbp for the texels, cbp
@@ -72,7 +71,7 @@ uint32_t uploadChainQwords(
 // (Foundry::sendChain()). file is the whole .etx file, qword aligned.
 void writeUploadChain(
     Packet &chain,
-    const GsTextureHeader &header,
+    const TextureHeader &header,
     const void *file,
     uint32_t tbp,
     uint32_t cbp);
@@ -81,18 +80,18 @@ void writeUploadChain(
 // label), and its place in GS memory, which it takes from the MemoryManager and hands back when it
 // is destroyed. Checks the header, and builds the chain that uploads it there and its TEX0. The
 // file has to stay where it is for as long as the texture may be uploaded: the chain points at it.
-class GsTexture
+class Texture
 {
 public:
-    GsTexture(
+    Texture(
         const void *file,
         MemoryManager &memory);
 
-    const GsTextureHeader &header() const { return m_header; }
+    const TextureHeader &header() const { return m_header; }
     uint32_t width() const { return m_header.width; }
     uint32_t height() const { return m_header.height; }
     uint32_t psm() const { return m_header.psm; }
-    bool hasClut() const { return m_header.cpsm != GS_TEXTURE_NO_CLUT; }
+    bool hasClut() const { return m_header.cpsm != TEXTURE_NO_CLUT; }
 
     // Where it is in GS memory.
     const TextureMemory &memory() const { return m_memory; }
@@ -124,7 +123,7 @@ public:
     }
 
 private:
-    GsTextureHeader m_header;
+    TextureHeader m_header;
     TextureMemory m_memory;
     PacketBuffer m_chain;
 };

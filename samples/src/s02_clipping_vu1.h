@@ -43,7 +43,7 @@ constexpr uint32_t FAN_QWORDS = 1 + OUTPUT_QWORDS_PER_VERTEX * FAN_VERTICES;
 constexpr uint32_t FAN_BUFFERS = 2;
 
 // The microprogram reads positions and colours and nothing else.
-constexpr uint32_t ATTRIBUTES = eg::graphics::VuMesh::position | eg::graphics::VuMesh::color;
+constexpr uint32_t ATTRIBUTES = eg::graphics::Mesh::position | eg::graphics::Mesh::color;
 
 // THE GUARD BAND. The clip volume's sides are not the screen's edges but a rectangle this many
 // times the screen's width and height, about the same centre. A triangle that is wholly outside
@@ -95,21 +95,21 @@ constexpr bool guardBandHolds(
 }
 
 // One of the two buffers for a mesh: its largest packet, and the GS packet made of it.
-inline uint32_t bufferQwords(const eg::graphics::VuMesh &mesh)
+inline uint32_t bufferQwords(const eg::graphics::Mesh &mesh)
 {
     return mesh.packetQwords() + 1 + OUTPUT_QWORDS_PER_VERTEX * mesh.packetVertices();
 }
 
 // Where fan buffer 0 or 1 is: above the VIF's two buffers.
 inline uint32_t fanBuffer(
-    const eg::graphics::VuMesh &mesh,
+    const eg::graphics::Mesh &mesh,
     uint32_t index)
 {
     return BUFFERS + 2 * bufferQwords(mesh) + index * FAN_QWORDS;
 }
 
 // Whether the microprogram can draw the mesh: the attributes it reads, and room for the buffers.
-inline bool draws(const eg::graphics::VuMesh &mesh)
+inline bool draws(const eg::graphics::Mesh &mesh)
 {
     return mesh.attributes() == ATTRIBUTES && fanBuffer(mesh, FAN_BUFFERS) <= VU_MEMORY_QWORDS;
 }
@@ -168,7 +168,7 @@ inline Constants makeConstants(
     const eg::Mat4 &objectToView,
     eg::graphics::Extent extent,
     float depthMax,
-    const eg::graphics::VuMesh &mesh)
+    const eg::graphics::Mesh &mesh)
 {
     Constants c{};
     eg::Mat4 guard = eg::Mat4::identity();
@@ -198,7 +198,7 @@ inline Constants makeConstants(
 // that should come after the mesh.
 inline void draw(
     eg::graphics::FrameState &frame,
-    const eg::graphics::VuMesh &mesh,
+    const eg::graphics::Mesh &mesh,
     const Constants &constants)
 {
     using namespace eg;
