@@ -154,7 +154,7 @@ inline void draw(
     p.vif(vif::offset(bufferQwords(mesh)));
     p.vif(vif::stcycl(1, 1));
     p.vif(vif::unpackV4_32(CONSTANTS, CONSTANT_QWORDS, false));
-    p.words(reinterpret_cast<const uint32_t *>(&constants), CONSTANT_QWORDS * 4);
+    p.bytes(&constants, sizeof constants);
     p.vif(vif::mscal(PROGRAM_START));
     frame.call(mesh.chain());
 }

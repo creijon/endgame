@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AFL-3.0
 
 // What the EE-side checks of a microprogram that draws .ems meshes share (ee_bunny.cpp,
-// ee_clipping.cpp): counting checks, reading VIF1's registers and VU1's memory once everything has
-// stopped, and walking a mesh's chain as the DMAC and VIF1 do to find its packets.
+// ee_clipping.cpp, ee_chessboard.cpp): counting checks, reading VIF1's registers and VU1's memory
+// once everything has stopped, and walking a mesh's chain as the DMAC and VIF1 do to find its
+// packets.
 
 #pragma once
 

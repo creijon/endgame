@@ -265,7 +265,7 @@ void sendPacket(
     p.vif(vif::offset(offset));
     p.vif(vif::stcycl(1, 1));
     p.vif(vif::unpackV4_32(clipping_vu1::CONSTANTS, clipping_vu1::CONSTANT_QWORDS, false));
-    p.words(reinterpret_cast<const uint32_t *>(&constants), clipping_vu1::CONSTANT_QWORDS * 4);
+    p.bytes(&constants, sizeof constants);
     p.vif(vif::mscal(clipping_vu1::PROGRAM_START));
     p.alignQword(vif::nop());
     p.setQword(setUp, dma::tag(p.qwords() - setUp - 1, dma::Id::cnt), dword(vif::nop(), vif::nop()));

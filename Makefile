@@ -37,9 +37,9 @@ samples: endgame assets
 test:
 	$(MAKE) -C tests
 
-# The EE-side checks, for PCSX2 or a console: tests/ee_math.elf, and tests/ee_bunny.elf and
-# tests/ee_clipping.elf, which run s04_bunny's and s02_clipping's microprograms on their meshes and
-# so want the samples built first.
+# The EE-side checks, for PCSX2 or a console: tests/ee_math.elf, and tests/ee_bunny.elf,
+# tests/ee_clipping.elf and tests/ee_chessboard.elf, which run s04_bunny's, s02_clipping's and
+# s05_chessboard's microprograms on their meshes and so want the samples built first.
 test-ee: samples
 	$(MAKE) -C tests ee
 

@@ -32,7 +32,7 @@ GODOT = os.environ.get("GODOT") or shutil.which("godot")
 ESC_DUMP = os.environ.get("ESC_DUMP")
 
 # The meshes of the project that have an EgMeshExport resource, by the name that gives them.
-MESHES = {"cow": "res://assets/models/cow.obj", "checkerboard": "res://assets/models/checkerboard.obj"}
+MESHES = {"pawn": "res://assets/models/pawn.obj", "chessboard": "res://assets/models/chessboard.obj"}
 
 
 def godot(*args):
@@ -251,34 +251,34 @@ class GodotScene(unittest.TestCase):
     # --- the file ---
 
     def test_a_small_scene_is_this_text(self):
-        root = N("Yard",
-                 N("Floor", mesh="checkerboard"),
-                 N("Stack", N("Cow", mesh="cow", at=place((1, 1, 0), scale=0.5), visible="false"),
+        root = N("Table",
+                 N("Board", mesh="chessboard"),
+                 N("Stack", N("Pawn", mesh="pawn", at=place((1, 1, 0), scale=0.5), visible="false"),
                    at=place((4, 0, -2.5), degrees=90, scale=2)))
         _, text, _ = self.export("small", root)
         self.assertEqual(text, """{
-"static": {"nme": "Yard", "chl": [
- {"nme": "Floor", "typ": "drawable", "msh": "checkerboard", "dsp": 1},
+"static": {"nme": "Table", "chl": [
+ {"nme": "Board", "typ": "drawable", "msh": "chessboard", "dsp": 1},
  {"nme": "Stack", "pos": [4, 0, -2.5], "rot": [0, 0.707107, 0, 0.707107], "scl": 2, "chl": [
-  {"nme": "Cow", "typ": "drawable", "msh": "cow", "dsp": 1, "pos": [1, 1, 0], "scl": 0.5, "flg": ["hidden"]}
+  {"nme": "Pawn", "typ": "drawable", "msh": "pawn", "dsp": 1, "pos": [1, 1, 0], "scl": 0.5, "flg": ["hidden"]}
  ]}
 ]}
 }
 """)
 
     def test_the_same_scene_gives_the_same_file(self):
-        root = N("Yard", N("Cow", mesh="cow", at=place((1, 2, 3), (1, 2, 3), 77, 1.5)))
+        root = N("Table", N("Pawn", mesh="pawn", at=place((1, 2, 3), (1, 2, 3), 77, 1.5)))
         _, first, _ = self.export("same", root)
         _, second, _ = self.export("same", root)
         self.assertEqual(first, second)
 
     def test_names_can_be_left_out(self):
-        self.write("named_cow", N("Cow", mesh="cow"))
-        root = N("Yard", N("Floor", mesh="checkerboard"), N("A", instance=os.path.join(self.tmp, "named_cow.tscn")))
+        self.write("named_pawn", N("Pawn", mesh="pawn"))
+        root = N("Table", N("Board", mesh="chessboard"), N("A", instance=os.path.join(self.tmp, "named_pawn.tscn")))
         scene, text, _ = self.export("nameless", root, "--no-names")
         self.assertEqual(text.count('"nme"'), 1)
-        self.assertEqual(scene["prefab"]["chl"][0]["nme"], "named_cow")
-        self.assertEqual(scene["static"]["chl"][1], {"typ": "instance", "ref": "named_cow"})
+        self.assertEqual(scene["prefab"]["chl"][0]["nme"], "named_pawn")
+        self.assertEqual(scene["static"]["chl"][1], {"typ": "instance", "ref": "named_pawn"})
         self.load("nameless")
 
     # --- where things are ---
@@ -296,7 +296,7 @@ class GodotScene(unittest.TestCase):
             world = compose(parent, at)
             expected[path] = world
             children = [grow(f"n{depth}_{i}", depth + 1, world, path) for i in range(3 if depth < 3 else 0)]
-            return N(name, *children, at=at, mesh=rnd.choice(["cow", "checkerboard", None]))
+            return N(name, *children, at=at, mesh=rnd.choice(["pawn", "chessboard", None]))
 
         root = grow("root", 0, IDENTITY, "")
         scene, _, _ = self.export("placed", root)
@@ -318,7 +318,7 @@ class GodotScene(unittest.TestCase):
             self.assertLess(furthest(from_trs(baked["pos"], baked["scl"], baked["rot"]), expected[path]), SAME, path)
 
     def test_quarter_turns_are_written_cleanly(self):
-        root = N("Yard", *[N(f"q{i}", at=place((i, 0, 0), axis, degrees))
+        root = N("Table", *[N(f"q{i}", at=place((i, 0, 0), axis, degrees))
                            for i, (axis, degrees) in enumerate([((0, 1, 0), 90), ((1, 0, 0), 180), ((0, 0, 1), -90),
                                                                 ((0, 1, 0), 360), ((1, 0, 0), -180)])])
         scene, _, _ = self.export("quarters", root)
@@ -331,38 +331,38 @@ class GodotScene(unittest.TestCase):
     def test_dynamic_nodes_keep_their_place(self):
         """A node in the "dynamic" group leaves its parents for the dynamic tree, with what is
         under it, and is still where it was."""
-        herd = place((10, 0, 5), degrees=90, scale=2)
-        pen = place((0, 1, 0), (1, 0, 0), 30)
-        loose = place((1, 0, 0), (0, 0, 1), 45, 0.5)
-        bell = place((0, -1, 0), scale=3)
-        root = N("Yard",
-                 N("Herd",
-                   N("Pen",
-                     N("Loose", N("Bell", N("Clapper", mesh="cow", groups=["dynamic"]), mesh="cow", at=bell),
-                       mesh="cow", at=loose, groups=["dynamic"]),
-                     N("Tied", mesh="cow"),
-                     at=pen),
-                   at=herd),
-                 N("Free", mesh="checkerboard", groups=["dynamic"]))
+        side = place((10, 0, 5), degrees=90, scale=2)
+        rank = place((0, 1, 0), (1, 0, 0), 30)
+        lifted = place((1, 0, 0), (0, 0, 1), 45, 0.5)
+        stacked = place((0, -1, 0), scale=3)
+        root = N("Table",
+                 N("Side",
+                   N("Rank",
+                     N("Lifted", N("Stacked", N("Top", mesh="pawn", groups=["dynamic"]), mesh="pawn", at=stacked),
+                       mesh="pawn", at=lifted, groups=["dynamic"]),
+                     N("Standing", mesh="pawn"),
+                     at=rank),
+                   at=side),
+                 N("Free", mesh="chessboard", groups=["dynamic"]))
         scene, _, _ = self.export("dynamic", root)
 
-        self.assertEqual([path for path, _, _ in nodes_of(scene["static"])], ["Yard", "Yard/Herd", "Yard/Herd/Pen", "Yard/Herd/Pen/Tied"])
+        self.assertEqual([path for path, _, _ in nodes_of(scene["static"])], ["Table", "Table/Side", "Table/Side/Rank", "Table/Side/Rank/Standing"])
         moved = {path: (node, world) for path, node, world in nodes_of(scene["dynamic"])}
-        self.assertEqual(sorted(moved), ["?", "?/Free", "?/Loose", "?/Loose/Bell", "?/Loose/Bell/Clapper"])
-        self.assertEqual(scene["dynamic"]["chl"][0]["nme"], "Loose")  # in the scene's order
-        world = compose(compose(herd, pen), loose)
-        self.assertLess(furthest(moved["?/Loose"][1], world), SAME)
-        self.assertLess(furthest(moved["?/Loose/Bell"][1], compose(world, bell)), SAME)
-        self.assertEqual(moved["?/Loose/Bell"][0]["scl"], 3)  # below the moved node, transforms are as they were
+        self.assertEqual(sorted(moved), ["?", "?/Free", "?/Lifted", "?/Lifted/Stacked", "?/Lifted/Stacked/Top"])
+        self.assertEqual(scene["dynamic"]["chl"][0]["nme"], "Lifted")  # in the scene's order
+        world = compose(compose(side, rank), lifted)
+        self.assertLess(furthest(moved["?/Lifted"][1], world), SAME)
+        self.assertLess(furthest(moved["?/Lifted/Stacked"][1], compose(world, stacked)), SAME)
+        self.assertEqual(moved["?/Lifted/Stacked"][0]["scl"], 3)  # below the moved node, transforms are as they were
         self.assertNotIn("pos", moved["?/Free"][0])
 
         loaded = self.load("dynamic")
         self.assertEqual((len(loaded["static"]), len(loaded["dynamic"]), len(loaded["prefab"])), (4, 5, 1))
-        self.assert_same_draws(loaded, [("cow", world), ("cow", compose(world, bell)), ("cow", compose(world, bell)),
-                                        ("cow", compose(herd, pen)), ("checkerboard", IDENTITY)])
+        self.assert_same_draws(loaded, [("pawn", world), ("pawn", compose(world, stacked)), ("pawn", compose(world, stacked)),
+                                        ("pawn", compose(side, rank)), ("chessboard", IDENTITY)])
 
     def test_a_dynamic_root_takes_the_whole_scene(self):
-        root = N("Yard", N("Cow", mesh="cow"), at=place((1, 2, 3)), groups=["dynamic"])
+        root = N("Table", N("Pawn", mesh="pawn"), at=place((1, 2, 3)), groups=["dynamic"])
         scene, text, _ = self.export("all_dynamic", root)
         self.assertEqual(scene["static"], {})
         self.assertEqual(scene["dynamic"]["chl"][0]["pos"], [1, 2, 3])
@@ -371,78 +371,78 @@ class GodotScene(unittest.TestCase):
     def test_instanced_scenes_are_prefabs(self):
         """An instanced scene is exported once, as a prefab, and each node that instances it is an
         instance: with the prefab's nodes under it, everything is drawn where Godot draws it."""
-        horn = place((0.5, 2, 0), (0, 0, 1), 20, 0.25)
-        calf_at = place((3, 0, 1), degrees=180, scale=0.5)
+        stand = place((0.5, 2, 0), (0, 0, 1), 20, 0.25)
+        right_at = place((3, 0, 1), degrees=180, scale=0.5)
         own = place((100, 0, 0), degrees=45)  # the root's transform in its own file
-        self.write("pre/cow", N("Cow", N("Horn", mesh="checkerboard", at=horn), mesh="cow", at=own, layers="6"))
-        cow = os.path.join(self.tmp, "pre", "cow.tscn")
-        self.write("pre/pair", N("Pair", N("Mother", instance=cow, at=IDENTITY), N("Calf", instance=cow, at=calf_at)))
+        self.write("pre/pawn", N("Pawn", N("Stand", mesh="chessboard", at=stand), mesh="pawn", at=own, layers="6"))
+        pawn = os.path.join(self.tmp, "pre", "pawn.tscn")
+        self.write("pre/pair", N("Pair", N("Left", instance=pawn, at=IDENTITY), N("Right", instance=pawn, at=right_at)))
         pair = os.path.join(self.tmp, "pre", "pair.tscn")
 
-        field = place((0, 0, -10), degrees=-30, scale=2)
+        half = place((0, 0, -10), degrees=-30, scale=2)
         a = place((5, 0, 0), (1, 1, 0), 60)
         b = place((-5, 0, 0), scale=3)
         rider = place((0, 4, 0))
-        root = N("Yard",
-                 N("Field",
+        root = N("Table",
+                 N("Half",
                    N("A", instance=pair, at=a),
-                   N("B", N("Rider", mesh="cow", at=rider), instance=cow, at=b),
-                   N("AsFiled", instance=cow),  # no transform of its own: where the file's root is
+                   N("B", N("Rider", mesh="pawn", at=rider), instance=pawn, at=b),
+                   N("AsFiled", instance=pawn),  # no transform of its own: where the file's root is
                    N("Jumper", instance=pair, at=place((0, 9, 0)), groups=["dynamic"]),
-                   N("Shy", instance=cow, at=place((0, 0, 30)), visible="false"),
-                   at=field))
+                   N("Shy", instance=pawn, at=place((0, 0, 30)), visible="false"),
+                   at=half))
         scene, _, printed = self.export("prefabs", root)
 
         # The prefabs: the one that is instanced by the other first, each once, the roots at home.
         self.assertEqual(scene["prefab"], {"chl": [
-            {"nme": "cow", "typ": "drawable", "msh": "cow", "dsp": 6, "chl": [
-                {"typ": "drawable", "msh": "checkerboard", "dsp": 1, "pos": [0.5, 2, 0], "rot": [0, 0, 0.173648, 0.984808], "scl": 0.25}]},
+            {"nme": "pawn", "typ": "drawable", "msh": "pawn", "dsp": 6, "chl": [
+                {"typ": "drawable", "msh": "chessboard", "dsp": 1, "pos": [0.5, 2, 0], "rot": [0, 0, 0.173648, 0.984808], "scl": 0.25}]},
             {"nme": "pair", "chl": [
-                {"typ": "instance", "ref": "cow"},
-                {"typ": "instance", "ref": "cow", "pos": [3, 0, 1], "rot": [0, 1, 0, 0], "scl": 0.5}]}]})
-        self.assertIn("prefabs cow x5, pair x2", printed)
+                {"typ": "instance", "ref": "pawn"},
+                {"typ": "instance", "ref": "pawn", "pos": [3, 0, 1], "rot": [0, 1, 0, 0], "scl": 0.5}]}]})
+        self.assertIn("prefabs pawn x5, pair x2", printed)
 
         by_path = {path: node for path, node, _ in nodes_of(scene["static"])}
-        self.assertEqual(sorted(by_path), ["Yard", "Yard/Field", "Yard/Field/A", "Yard/Field/AsFiled", "Yard/Field/B",
-                                           "Yard/Field/B/Rider", "Yard/Field/Shy"])
-        self.assertEqual({k: by_path["Yard/Field/A"][k] for k in ("typ", "ref")}, {"typ": "instance", "ref": "pair"})
-        self.assertEqual(by_path["Yard/Field/Shy"]["flg"], ["hidden"])
-        self.assertEqual(by_path["Yard/Field/AsFiled"]["pos"], [100, 0, 0])
+        self.assertEqual(sorted(by_path), ["Table", "Table/Half", "Table/Half/A", "Table/Half/AsFiled", "Table/Half/B",
+                                           "Table/Half/B/Rider", "Table/Half/Shy"])
+        self.assertEqual({k: by_path["Table/Half/A"][k] for k in ("typ", "ref")}, {"typ": "instance", "ref": "pair"})
+        self.assertEqual(by_path["Table/Half/Shy"]["flg"], ["hidden"])
+        self.assertEqual(by_path["Table/Half/AsFiled"]["pos"], [100, 0, 0])
         self.assertEqual(scene["dynamic"]["chl"][0]["ref"], "pair")
 
-        def cow_at(world):
-            return [("cow", world), ("checkerboard", compose(world, horn))]
+        def pawn_at(world):
+            return [("pawn", world), ("chessboard", compose(world, stand))]
 
         def pair_at(world):
-            return cow_at(world) + cow_at(compose(world, calf_at))
+            return pawn_at(world) + pawn_at(compose(world, right_at))
 
-        in_field = lambda t: compose(field, t)  # noqa: E731
-        expected = (pair_at(in_field(a)) + cow_at(in_field(b)) + [("cow", compose(in_field(b), rider))]
-                    + cow_at(in_field(own)) + pair_at(in_field(place((0, 9, 0)))) + cow_at(in_field(place((0, 0, 30)))))
+        in_half = lambda t: compose(half, t)  # noqa: E731
+        expected = (pair_at(in_half(a)) + pawn_at(in_half(b)) + [("pawn", compose(in_half(b), rider))]
+                    + pawn_at(in_half(own)) + pair_at(in_half(place((0, 9, 0)))) + pawn_at(in_half(place((0, 0, 30)))))
         loaded = self.load("prefabs")
         self.assertEqual((len(loaded["static"]), len(loaded["dynamic"]), len(loaded["prefab"])), (7, 2, 6))
         self.assert_same_draws(loaded, expected)
 
     def test_editable_children_are_exported_in_place(self):
-        horn = place((0.5, 2, 0), scale=0.25)
-        self.write("edit/cow", N("Cow", N("Horn", mesh="checkerboard", at=horn), mesh="cow"))
-        cow = os.path.join(self.tmp, "edit", "cow.tscn")
+        stand = place((0.5, 2, 0), scale=0.25)
+        self.write("edit/pawn", N("Pawn", N("Stand", mesh="chessboard", at=stand), mesh="pawn"))
+        pawn = os.path.join(self.tmp, "edit", "pawn.tscn")
         a = place((5, 0, 0), degrees=90)
         b = place((-5, 0, 0))
-        root = N("Yard", N("Opened", instance=cow, at=a), N("Shut", instance=cow, at=b))
+        root = N("Table", N("Opened", instance=pawn, at=a), N("Shut", instance=pawn, at=b))
         scene, _, printed = self.export("editable", root, editable=["Opened"])
-        self.assertIn("prefabs cow x1", printed)
-        self.assertEqual([path for path, _, _ in nodes_of(scene["static"])], ["Yard", "Yard/Opened", "Yard/Opened/Horn", "Yard/Shut"])
+        self.assertIn("prefabs pawn x1", printed)
+        self.assertEqual([path for path, _, _ in nodes_of(scene["static"])], ["Table", "Table/Opened", "Table/Opened/Stand", "Table/Shut"])
         self.assertEqual(scene["static"]["chl"][0]["typ"], "drawable")
         self.assertEqual(scene["static"]["chl"][1]["typ"], "instance")
-        self.assert_same_draws(self.load("editable"), [("cow", a), ("checkerboard", compose(a, horn)),
-                                                       ("cow", b), ("checkerboard", compose(b, horn))])
+        self.assert_same_draws(self.load("editable"), [("pawn", a), ("chessboard", compose(a, stand)),
+                                                       ("pawn", b), ("chessboard", compose(b, stand))])
 
     def test_a_dynamic_group_inside_a_prefab_is_only_warned_of(self):
-        self.write("warn/cow", N("Cow", N("Tail", mesh="cow", groups=["dynamic"]), mesh="cow"))
-        root = N("Yard", N("A", instance=os.path.join(self.tmp, "warn", "cow.tscn")))
+        self.write("warn/pawn", N("Pawn", N("Felt", mesh="pawn", groups=["dynamic"]), mesh="pawn"))
+        root = N("Table", N("A", instance=os.path.join(self.tmp, "warn", "pawn.tscn")))
         scene, _, printed = self.export("warned", root)
-        self.assertIn('Cow/Tail is in the group "dynamic" inside a prefab', printed)
+        self.assertIn('Pawn/Felt is in the group "dynamic" inside a prefab', printed)
         self.assertNotIn("dynamic", scene)
         self.assertEqual(len(scene["prefab"]["chl"][0]["chl"]), 1)
 
@@ -455,13 +455,13 @@ class GodotScene(unittest.TestCase):
                  N("Camera", N("Target", at=place((0, 0, -5))), kind="Camera3D", at=place((0, 2, 0))),
                  N("Timer", kind="Timer"),
                  N("NoMesh", kind="MeshInstance3D"),
-                 N("Layered", mesh="cow", layers="32769"),
+                 N("Layered", mesh="pawn", layers="32769"),
                  kind="Node")
         scene, _, printed = self.export("kinds", root)
         self.assertEqual(scene["static"], {"nme": "Level", "chl": [
             {"nme": "Marker"},
             {"nme": "Camera", "pos": [0, 2, 0], "chl": [{"nme": "Target", "pos": [0, 0, -5]}]},
-            {"nme": "Layered", "typ": "drawable", "msh": "cow", "dsp": 32769}]})
+            {"nme": "Layered", "typ": "drawable", "msh": "pawn", "dsp": 32769}]})
         self.assertIn("exported as empty nodes: 1 Camera3D", printed)
         self.assertIn("left out, with nothing in them to export: 1 DirectionalLight3D, 1 MeshInstance3D, 1 Timer", printed)
         self.assertIn("warning: ", printed)
@@ -470,7 +470,7 @@ class GodotScene(unittest.TestCase):
 
     def test_the_deepest_tree_the_loader_takes(self):
         def chain(levels):
-            node = N(f"n{levels}", mesh="cow")
+            node = N(f"n{levels}", mesh="pawn")
             for level in range(levels - 1, 0, -1):
                 node = N(f"n{level}", node, at=place((1, 0, 0)))
             return node
@@ -499,39 +499,39 @@ class GodotScene(unittest.TestCase):
                 self.assertIn(where + ":", result.stderr)
             self.assertFalse(os.path.exists(output))
 
-        def yard(node):
-            return N("Yard", N("Herd", node))
+        def table(node):
+            return N("Table", N("Side", node))
 
-        fails("the scale is (1, 2, 1)", "wide", yard(N("Cow", mesh="cow", at=place(scales=(1, 2, 1)))), "Yard/Herd/Cow")
-        fails("the scale is (1, 1, 1.001)", "nearly", yard(N("Cow", at=place(scales=(1, 1, 1.001)))), "Yard/Herd/Cow")
-        fails("a mirror image", "mirror", yard(N("Cow", at=place(scales=(-1, 1, 1)))), "Yard/Herd/Cow")
-        fails("a scale of zero", "flat", yard(N("Cow", at=place(scales=(1, 0, 1)))), "Yard/Herd/Cow")
+        fails("the scale is (1, 2, 1)", "wide", table(N("Pawn", mesh="pawn", at=place(scales=(1, 2, 1)))), "Table/Side/Pawn")
+        fails("the scale is (1, 1, 1.001)", "nearly", table(N("Pawn", at=place(scales=(1, 1, 1.001)))), "Table/Side/Pawn")
+        fails("a mirror image", "mirror", table(N("Pawn", at=place(scales=(-1, 1, 1)))), "Table/Side/Pawn")
+        fails("a scale of zero", "flat", table(N("Pawn", at=place(scales=(1, 0, 1)))), "Table/Side/Pawn")
         skewed = (((1.0, 0.5, 0.0), (0.0, single(math.sqrt(0.75)), 0.0), (0.0, 0.0, 1.0)), (0.0, 0.0, 0.0))
-        fails("not at right angles", "skew", yard(N("Cow", at=skewed)), "Yard/Herd/Cow")
+        fails("not at right angles", "skew", table(N("Pawn", at=skewed)), "Table/Side/Pawn")
         # A dynamic node's place is its parents' transforms and its own together.
-        fails("the scale is (1, 2, 1)", "wide_parent", N("Yard", N("Herd", N("Cow", mesh="cow", groups=["dynamic"]), at=place(scales=(1, 2, 1)))), "Yard/Herd")
+        fails("the scale is (1, 2, 1)", "wide_parent", N("Table", N("Side", N("Pawn", mesh="pawn", groups=["dynamic"]), at=place(scales=(1, 2, 1)))), "Table/Side")
 
-        fails("is on a render layer above 16", "layers", yard(N("Cow", mesh="cow", layers="65537")), "Yard/Herd/Cow")
-        fails("has Top Level set", "top", yard(N("Cow", mesh="cow", top_level="true")), "Yard/Herd/Cow")
-        fails('is a Node, not a Node3D, and has the Node3D "Cow" under it', "folder",
-              N("Yard", N("Folder", N("Cow", mesh="cow"), kind="Node")), "Yard/Folder")
+        fails("is on a render layer above 16", "layers", table(N("Pawn", mesh="pawn", layers="65537")), "Table/Side/Pawn")
+        fails("has Top Level set", "top", table(N("Pawn", mesh="pawn", top_level="true")), "Table/Side/Pawn")
+        fails('is a Node, not a Node3D, and has the Node3D "Pawn" under it', "folder",
+              N("Table", N("Folder", N("Pawn", mesh="pawn"), kind="Node")), "Table/Folder")
 
         fails("the mesh is kept inside the scene", "builtin",
-              N("Yard", N("Box", mesh="BoxMesh")), "Yard/Box")
+              N("Table", N("Box", mesh="BoxMesh")), "Table/Box")
         box = os.path.join(self.tmp, "box.tres")
         with open(box, "w") as out:
             out.write('[gd_resource type="BoxMesh" format=3]\n\n[resource]\n')
         MESHES["box"] = box
         try:
-            fails("box.tres has no EgMeshExport resource", "unexported", yard(N("Box", mesh="box")), "Yard/Herd/Box")
+            fails("box.tres has no EgMeshExport resource", "unexported", table(N("Box", mesh="box")), "Table/Side/Box")
         finally:
             del MESHES["box"]
 
-        self.write("one/cow", N("Cow", mesh="cow"))
-        self.write("two/cow", N("Cow", mesh="checkerboard"))
-        fails('would both be the prefab "cow"', "twins",
-              N("Yard", N("A", instance=os.path.join(self.tmp, "one", "cow.tscn")),
-                N("B", instance=os.path.join(self.tmp, "two", "cow.tscn"))), "Yard/B")
+        self.write("one/pawn", N("Pawn", mesh="pawn"))
+        self.write("two/pawn", N("Pawn", mesh="chessboard"))
+        fails('would both be the prefab "pawn"', "twins",
+              N("Table", N("A", instance=os.path.join(self.tmp, "one", "pawn.tscn")),
+                N("B", instance=os.path.join(self.tmp, "two", "pawn.tscn"))), "Table/B")
 
         result = godot("export-scene", os.path.join(self.tmp, "nowhere.tscn"), "-o", os.path.join(self.tmp, "nowhere.esc"))
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -543,23 +543,50 @@ class GodotScene(unittest.TestCase):
     # --- the project ---
 
     def test_project_export(self):
-        """The project's own scene: what make assets writes loads, and names meshes that were exported with it."""
+        """The project's chess scene: what make assets writes names meshes that were exported with
+        it, has every piece on the square its name says, and loads."""
         out = os.path.join(self.tmp, "export")
         result = godot("export", "--out", out)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("1 texture, 3 meshes and 1 scene exported", result.stdout)
-        with open(os.path.join(out, "paddock.esc")) as inp:
+        self.assertIn("1 texture, 10 meshes and 2 scenes exported", result.stdout)
+        with open(os.path.join(out, "chess.esc")) as inp:
             scene = json.load(inp)
-        named = {node["msh"] for key in scene for _, node, _ in nodes_of(scene[key]) if "msh" in node}
-        self.assertEqual(named, {"checkerboard", "cow", "stanford-bunny"})
+        self.assertEqual(list(scene), ["static"])  # nothing moves, and nothing is instanced
+        nodes = {path: (node, world) for path, node, world in nodes_of(scene["static"])}
+        named = {node["msh"] for node, _ in nodes.values() if "msh" in node}
+        self.assertEqual(named, {"chessboard", "pawn", "rook", "knight", "bishop", "queen", "king"})
         for mesh in named:
             self.assertTrue(os.path.exists(os.path.join(out, mesh + ".ems")), mesh)
 
-        shutil.copy(os.path.join(out, "paddock.esc"), os.path.join(self.tmp, "paddock.esc"))
-        loaded = self.load("paddock")
-        self.assertEqual((len(loaded["static"]), len(loaded["dynamic"]), len(loaded["prefab"])), (7, 2, 2))
+        # The board is on render layer 1, white's pieces on layer 2 and black's on layer 3: the
+        # dispatch masks 1, 2 and 4, which is all that tells s05_chessboard how to draw a node.
+        self.assertEqual(nodes.pop("Chess")[0], scene["static"])
+        board, world = nodes.pop("Chess/Board")
+        self.assertEqual((board["typ"], board["msh"], board["dsp"]), ("drawable", "chessboard", 1))
+        self.assertLess(furthest(world, IDENTITY), SAME)
+
+        # A piece is on the square in its name: files a to h along x, ranks 1 to 8 towards -z,
+        # squares of 6, the board's middle at the origin. White faces -z and black +z, and a
+        # knight, which the model has looking along +x, is turned a quarter more to face across.
+        back = ["rook", "knight", "bishop", "queen", "king", "bishop", "knight", "rook"]
+        for side, dispatch, ranks, facing in (("White", 2, (1, 2), 0.0), ("Black", 4, (8, 7), 180.0)):
+            self.assertEqual(nodes.pop("Chess/" + side)[0].get("typ", "empty"), "empty")
+            for rank, meshes in zip(ranks, (back, ["pawn"] * 8)):
+                for file, mesh in enumerate(meshes):
+                    path = "Chess/%s/%s%s%d" % (side, mesh.capitalize(), "ABCDEFGH"[file], rank)
+                    node, world = nodes.pop(path)
+                    self.assertEqual((node["typ"], node["msh"], node["dsp"]), ("drawable", mesh, dispatch), path)
+                    turned = facing + (90.0 if mesh == "knight" else 0.0)
+                    there = (turn((0.0, 1.0, 0.0), turned), ((file - 3.5) * 6.0, 0.0, (4.5 - rank) * 6.0))
+                    self.assertLess(furthest(world, there), SAME, path)
+        self.assertEqual(nodes, {})
+
+        shutil.copy(os.path.join(out, "chess.esc"), os.path.join(self.tmp, "chess.esc"))
+        loaded = self.load("chess")
+        self.assertEqual((len(loaded["static"]), len(loaded["dynamic"]), len(loaded["prefab"])), (36, 1, 1))
         draws = sorted(mesh for mesh, _ in drawn(loaded))
-        self.assertEqual(draws, ["checkerboard"] + ["cow"] * 4 + ["stanford-bunny"])
+        self.assertEqual(draws, ["bishop"] * 4 + ["chessboard"] + ["king"] * 2 + ["knight"] * 4 + ["pawn"] * 16 + ["queen"] * 2 + ["rook"] * 4)
+        self.assertEqual(sorted(node["dispatch"] for node in loaded["static"]), [0] * 3 + [1] + [2] * 16 + [4] * 16)
 
 
 if __name__ == "__main__":

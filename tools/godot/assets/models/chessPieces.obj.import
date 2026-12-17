@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://qtrnme0w6wte"
+path="res://.godot/imported/chessPieces.obj-52646e2712370f497f83ac0134b30358.mesh"
+
+[deps]
+
+files=["res://.godot/imported/chessPieces.obj-52646e2712370f497f83ac0134b30358.mesh"]
+
+source_file="res://assets/models/chessPieces.obj"
+dest_files=["res://.godot/imported/chessPieces.obj-52646e2712370f497f83ac0134b30358.mesh", "res://.godot/imported/chessPieces.obj-52646e2712370f497f83ac0134b30358.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

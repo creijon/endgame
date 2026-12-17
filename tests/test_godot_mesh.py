@@ -32,6 +32,9 @@ PROJECT = os.path.join(ROOT, "tools", "godot")
 BUNNY_OBJ = os.path.join(PROJECT, "assets", "models", "stanford-bunny.obj")
 CHECKERBOARD_OBJ = os.path.join(PROJECT, "assets", "models", "checkerboard.obj")
 CHECKERBOARD_PY = os.path.join(ROOT, "tools", "checkerboard.py")
+CHESSPIECES_PY = os.path.join(ROOT, "tools", "chesspieces.py")
+MODELS = os.path.join(PROJECT, "assets", "models")
+CHESS_PIECES = ("pawn", "rook", "knight", "bishop", "queen", "king")
 ASSEMBLY = os.path.join(PROJECT, ".godot", "mono", "temp", "bin", "Debug", "endgame_tools.dll")
 GODOT = os.environ.get("GODOT") or shutil.which("godot")
 
@@ -513,7 +516,7 @@ class GodotMesh(unittest.TestCase):
         out = os.path.join(self.tmp, "export")
         result = godot("export", "--out", out)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("1 texture, 3 meshes and 1 scene exported", result.stdout)
+        self.assertIn("1 texture, 10 meshes and 2 scenes exported", result.stdout)
         read = vum.load(os.path.join(out, "stanford-bunny.ems"))
         header = read.header
 
@@ -631,6 +634,108 @@ class GodotMesh(unittest.TestCase):
         for (x, z), colours in squares.items():
             self.assertEqual(colours, [yellow if (x + z) % 2 == 0 else green] * 2)
         # The sample's near plane is set by this: s02_clipping.cpp's LONGEST_EDGE.
+        self.assertAlmostEqual(longest, math.sqrt(2.0), places=6)
+
+    def test_project_export_of_the_chess_set(self):
+        # The OBJs in the project are what tools/chesspieces.py and tools/checkerboard.py write.
+        again = os.path.join(self.tmp, "chess_models")
+        os.makedirs(again)
+        made = subprocess.run([sys.executable, CHESSPIECES_PY, "-o", again], capture_output=True, text=True)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        board = ["--quads", "8", "--size", "6", "--divide", "6", "--colours", "fffff0", "5c4033",
+                 "-o", os.path.join(again, "chessboard.obj")]
+        made = subprocess.run([sys.executable, CHECKERBOARD_PY, *board], capture_output=True, text=True)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        # six pieces and the board: the set's unicorn is left out
+        self.assertEqual(sorted(os.listdir(again)), sorted(name + ".obj" for name in CHESS_PIECES + ("chessboard",)))
+        for name in CHESS_PIECES + ("chessboard",):
+            with open(os.path.join(again, name + ".obj")) as a, open(os.path.join(MODELS, name + ".obj")) as b:
+                self.assertEqual(a.read(), b.read(), "tools/godot/assets/models/%s.obj is stale" % name)
+
+        out = os.path.join(self.tmp, "chess")
+        result = godot("export", "--out", out)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        def micro(point):
+            """A position in whole millionths, which is what the OBJ gives and a float holds exactly enough of."""
+            return tuple(round(c * 1e6) for c in point)
+
+        for name in CHESS_PIECES:
+            # The OBJ: triangles counter-clockwise, every corner with a normal.
+            positions, normals, faces = [], [], []
+            with open(os.path.join(MODELS, name + ".obj")) as obj:
+                for line in obj:
+                    fields = line.split()
+                    if fields[:1] == ["v"]:
+                        positions.append(tuple(float(f) for f in fields[1:4]))
+                    elif fields[:1] == ["vn"]:
+                        normals.append(tuple(float(f) for f in fields[1:4]))
+                    elif fields[:1] == ["f"]:
+                        self.assertEqual(len(fields), 4, name)
+                        faces.append(tuple(tuple(int(i) - 1 for i in corner.split("//")) for corner in fields[1:]))
+
+            # The piece stands over the origin on y = 0, its base round the y axis.
+            self.assertEqual(min(p[1] for p in positions), 0.0, name)
+            base = [p for p in positions if p[1] == 0.0]
+            self.assertGreaterEqual(len(base), 15, name)
+            radii = [math.hypot(p[0], p[2]) for p in base]
+            self.assertLess(max(radii) - min(radii), 1e-5, name)
+
+            read = vum.load(os.path.join(out, name + ".ems"))
+            header = read.header
+            self.assertEqual(header.attributes, vum.POSITION | vum.NORMAL, name)
+            self.assertEqual((header.group_qwords, header.packet_vertices), (7, 128), name)
+            self.assertEqual(header.triangle_count, len(faces), name)
+            self.assertEqual(header.bounds_min[1], 0.0, name)
+
+            # Every triangle of the OBJ once, turned over: Godot's front faces are clockwise.
+            triangles = read.triangles()
+            drawn = sorted(vum.canonical(tuple(micro(vum.floats(v.position)) for v in t)) for t in triangles)
+            wanted = sorted(vum.canonical(tuple(micro(positions[v]) for v, _ in (a, c, b))) for a, b, c in faces)
+            self.assertEqual(drawn, wanted, name)
+
+            # Each vertex has a normal the script gave its position, not one Godot made: at an
+            # edge that the script kept, a position has several.
+            given = {}
+            for face in faces:
+                for v, n in face:
+                    given.setdefault(micro(positions[v]), set()).add(normals[n])
+            self.assertTrue(any(len(at) > 1 for at in given.values()), name)
+            for triangle in triangles:
+                for vertex in triangle:
+                    normal = vum.floats(vertex.normal)
+                    self.assertAlmostEqual(math.hypot(*normal), 1.0, places=4, msg=name)
+                    nearest = max(sum(normal[i] * g[i] for i in range(3)) for g in given[micro(vum.floats(vertex.position))])
+                    self.assertGreater(nearest, 0.9999, name)
+
+        # The board: 8 x 8 squares of 6, ivory and dark brown in turn, a1 dark (white's side is
+        # at greatest z, so a1 is the square of least x and greatest z). A square is 6 x 6 quads
+        # of 1, each two triangles of the square's colour, with its corners on whole numbers.
+        read = vum.load(os.path.join(out, "chessboard.ems"))
+        header = read.header
+        self.assertEqual(header.attributes, vum.POSITION | vum.COLOR)
+        self.assertEqual((header.group_qwords, header.packet_vertices), (8, 96))
+        self.assertEqual(header.triangle_count, 2 * 48 * 48)
+        self.assertEqual(tuple(header.bounds_min[:3]), (-24.0, 0.0, -24.0))
+        self.assertEqual(tuple(header.bounds_max[:3]), (24.0, 0.0, 24.0))
+        ivory, brown = (255, 255, 240, 128), (92, 64, 51, 128)
+        quads = {}
+        longest = 0.0
+        for triangle in read.triangles():
+            corners = [vum.floats(v.position) for v in triangle]
+            self.assertTrue(all(c[1] == 0.0 and c[0] == int(c[0]) and c[2] == int(c[2]) for c in corners))
+            colours = {v.color for v in triangle}
+            self.assertEqual(len(colours), 1)
+            quad = (int(min(c[0] for c in corners)) + 24, int(min(c[2] for c in corners)) + 24)
+            self.assertEqual(max(c[0] for c in corners) - min(c[0] for c in corners), 1.0)
+            self.assertEqual(max(c[2] for c in corners) - min(c[2] for c in corners), 1.0)
+            quads.setdefault(quad, []).append(next(iter(colours)))
+            longest = max(longest, max(math.dist(corners[i], corners[i - 1]) for i in range(3)))
+        self.assertEqual(len(quads), 48 * 48)
+        for (x, z), colours in quads.items():
+            self.assertEqual(colours, [ivory if (x // 6 + z // 6) % 2 == 0 else brown] * 2)
+        self.assertEqual(quads[(0, 47)], [brown] * 2)  # a corner of a1
+        # s05_chessboard's near plane is set by this: its LONGEST_EDGE.
         self.assertAlmostEqual(longest, math.sqrt(2.0), places=6)
 
 

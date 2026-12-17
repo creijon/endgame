@@ -7,12 +7,15 @@
 // constants, the chain a frame that draws a mesh becomes, the model the EE test compares VU1 with
 // (bunny_model.h, tests/ee_bunny.cpp), and the orbit. Then s02_clipping's: its constants, clip
 // space and the guard band's bound, the model of its microprogram (clipping_model.h,
-// tests/ee_clipping.cpp), and the camera and the controller's sticks. And GS memory: the surfaces
+// tests/ee_clipping.cpp), and the camera and the controller's sticks. Then s05_chessboard's own
+// microprogram: its constants, its clip volume and its model (chessboard_model.h,
+// tests/ee_chessboard.cpp). And GS memory: the surfaces
 // and texture pages the MemoryManager hands out, the buffers each DisplayConfig takes with the
 // display registers and GS packets that follow, and the chain that uploads a .etx texture to the
 // pages it is given (surface.h, memory_manager.h, display.h, texture.h).
 
 #include "bunny_model.h"
+#include "chessboard_model.h"
 #include "clipping_model.h"
 #include "core/math.h"
 #include "core/sphere.h"
@@ -31,6 +34,7 @@
 #include "ps2sdk_reference.h"
 #include "s02_clipping_vu1.h"
 #include "s04_bunny_vu1.h"
+#include "s05_chessboard_vu1.h"
 #include "scene/node.h"
 
 #include <bit>
@@ -716,6 +720,27 @@ void testPacket()
     p.ad(gs::FINISH, gs::finish());
     CHECK_EQ(p.qwords(), 2);
     CHECK_EQ(storage[1].hi, 0x61);
+
+    // bytes(): an object as it lies in memory, floats and integers alike, from wherever the
+    // cursor is.
+    struct Mixed
+    {
+        float f[2];
+        uint32_t u;
+        float g;
+    };
+    const Mixed mixed{{1.0f, -2.5f}, 0xDEADBEEF, 0.1f};
+    p.reset();
+    p.word(7);
+    p.bytes(&mixed, sizeof mixed);
+    CHECK_EQ(p.words(), 5);
+    uint32_t written[5];
+    std::memcpy(written, storage, sizeof written);
+    CHECK_EQ(written[0], 7);
+    CHECK_EQ(written[1], 0x3F800000); // 1.0f
+    CHECK_EQ(written[2], 0xC0200000); // -2.5f
+    CHECK_EQ(written[3], 0xDEADBEEF);
+    CHECK_EQ(written[4], std::bit_cast<uint32_t>(0.1f));
 }
 
 // [t102] A Surface: the pages a buffer takes, the formats, and the registers that follow from where
@@ -2221,6 +2246,321 @@ void testClippingGuardBand()
     CHECK(tooClose.beyondReach > 0);
 }
 
+// ---- s05_chessboard ----
+
+// testLighting()'s light and material for s05's microprogram.
+chessboard_vu1::Lighting chessLighting(
+    const Vec3 &toLight,
+    const Vec3 &toViewer)
+{
+    const bunny_vu1::Lighting from = testLighting(toLight, toViewer);
+    chessboard_vu1::Lighting lighting{};
+    lighting.toLight = from.toLight;
+    lighting.toViewer = from.toViewer;
+    for (int i = 0; i < 3; ++i)
+    {
+        lighting.ambient[i] = from.ambient[i];
+        lighting.diffuse[i] = from.diffuse[i];
+        lighting.specular[i] = from.specular[i];
+    }
+    return lighting;
+}
+
+// A group of four vertices that all draw, their normals straight up.
+chessboard_model::Group chessGroup(
+    const Vec3 &v0,
+    const Vec3 &v1,
+    const Vec3 &v2,
+    const Vec3 &v3)
+{
+    chessboard_model::Group group{};
+    const Vec3 v[4] = {v0, v1, v2, v3};
+    for (int lane = 0; lane < 4; ++lane)
+    {
+        group.x[lane] = v[lane].x;
+        group.y[lane] = v[lane].y;
+        group.z[lane] = v[lane].z;
+        group.kick[lane] = Mesh::KICK;
+        group.ny[lane] = 1.0f;
+    }
+    return group;
+}
+
+// What s05_chessboard_vu1.h tells its microprogram: s05_chessboard_vu1.vcl reads the constants by
+// qword number, 0 to 13, and is started wherever it was loaded.
+void testChessboardConstants()
+{
+    using chessboard_vu1::Constants;
+    CHECK_EQ(offsetof(Constants, objectToClip), 0 * 16);
+    CHECK_EQ(offsetof(Constants, gsScale), 4 * 16);
+    CHECK_EQ(offsetof(Constants, gsOffset), 5 * 16);
+    CHECK_EQ(offsetof(Constants, toLight), 6 * 16);
+    CHECK_EQ(offsetof(Constants, toViewer2), 7 * 16);
+    CHECK_EQ(offsetof(Constants, lightDotViewer), 8 * 16);
+    CHECK_EQ(offsetof(Constants, ambient), 9 * 16);
+    CHECK_EQ(offsetof(Constants, diffuse), 10 * 16);
+    CHECK_EQ(offsetof(Constants, specular), 11 * 16);
+    CHECK_EQ(offsetof(Constants, gifTag), 12 * 16);
+    CHECK_EQ(offsetof(Constants, outputOffset), 13 * 16);    // x of qword 13
+    CHECK_EQ(offsetof(Constants, endOfPacket), 13 * 16 + 4); // y
+
+    // VU memory as s04 has it, with two more qwords of constants under the same buffers.
+    const MeshFile file;
+    const Mesh mesh(file.bytes);
+    CHECK(chessboard_vu1::draws(mesh));
+    CHECK_EQ(chessboard_vu1::bufferQwords(mesh), 224 + 1 + 2 * 128);
+    CHECK(chessboard_vu1::BUFFERS >= chessboard_vu1::CONSTANTS + chessboard_vu1::CONSTANT_QWORDS);
+    CHECK_EQ(chessboard_vu1::BUFFERS + 2 * chessboard_vu1::bufferQwords(mesh), 978);
+
+    // It does not draw the board, which has colours and no normals, or a mesh whose packets leave
+    // no room: at 132 vertices the buffers end at qword 1008, at 136 they would end at 1038.
+    const MeshFile coloured(Mesh::position | Mesh::color, 96);
+    const MeshFile largest(Mesh::position | Mesh::normal, 132);
+    const MeshFile tooLarge(Mesh::position | Mesh::normal, 136);
+    CHECK(!chessboard_vu1::draws(Mesh(coloured.bytes)));
+    CHECK(chessboard_vu1::draws(Mesh(largest.bytes)));
+    CHECK(!chessboard_vu1::draws(Mesh(tooLarge.bytes)));
+
+    const Qword tag = chessboard_vu1::gifTag(128);
+    CHECK_EQ(tag.lo, ref::gifTag(128, 1, 1, 0xC, 0, 2));
+    CHECK_EQ(tag.hi, 0x51);
+
+    // Clip space is the projection's with x and y scaled down, so that its sides are REACH pixels
+    // from the screen's centre and not half the screen, and the way to the GS scales them back.
+    const Mat4 projection = clipTestProjection();
+    const Vec3 toLight{0.0f, 1.0f, 0.0f};
+    const Vec3 toViewer{0.6f, 0.8f, 0.0f};
+    const Constants c = chessboard_vu1::makeConstants(
+        projection, Mat4::identity(), CLIP_EXTENT, DEPTH_MAX_32, chessLighting(toLight, toViewer), mesh);
+    bool clipSpaceAsDescribed = true;
+    for (int column = 0; column < 4; ++column)
+        for (int row = 0; row < 4; ++row)
+        {
+            const float scale = row == 0 ? 320.0f / 2040.0f : row == 1 ? 256.0f / 2040.0f : 1.0f;
+            const float want = projection.m[column][row] * scale;
+            clipSpaceAsDescribed =
+                clipSpaceAsDescribed && std::fabs(c.objectToClip.m[column][row] - want) <= 1e-6f * std::fabs(want);
+        }
+    CHECK(clipSpaceAsDescribed);
+    CHECK(c.gsScale[0] == 2040.0f && c.gsScale[1] == -2040.0f && c.gsScale[2] == -524288.0f && c.gsScale[3] == 0.0f);
+    CHECK(c.gsOffset[0] == 2048.0f && c.gsOffset[1] == 2048.0f && c.gsOffset[2] == 524288.0f && c.gsOffset[3] == 0.0f);
+
+    // The light and the material, as s04's.
+    CHECK(c.toLight[0] == 0.0f && c.toLight[1] == 1.0f && c.toLight[2] == 0.0f);
+    CHECK(c.toLight[3] == 8.0f); // the gate, where nobody set another
+    CHECK(c.toViewer2[0] == 1.2f && c.toViewer2[1] == 1.6f && c.toViewer2[2] == 0.0f && c.toViewer2[3] == 0.0f);
+    CHECK(
+        c.lightDotViewer[0] == 0.8f && c.lightDotViewer[1] == 0.8f && c.lightDotViewer[2] == 0.8f &&
+        c.lightDotViewer[3] == 0.8f);
+    CHECK(c.ambient[0] == 10.25f && c.ambient[1] == 20.25f && c.ambient[2] == 30.25f);
+    CHECK(c.ambient[3] == 128.0f); // the alpha of every vertex: the GS's 1.0
+    CHECK(c.diffuse[0] == 100.5f && c.diffuse[1] == 50.5f && c.diffuse[2] == 25.5f && c.diffuse[3] == 0.0f);
+    CHECK(c.specular[0] == 64.0f && c.specular[1] == 32.0f && c.specular[2] == 16.0f && c.specular[3] == 0.0f);
+    CHECK_EQ(c.outputOffset, 224);
+    CHECK_EQ(c.endOfPacket, 0x8000);
+    CHECK(c.unused[0] == 0 && c.unused[1] == 0);
+    CHECK_EQ(c.gifTag.lo, chessboard_vu1::gifTag(0).lo);
+    CHECK_EQ(c.gifTag.hi, chessboard_vu1::gifTag(0).hi);
+    bool tagsAsBuilt = true;
+    for (uint32_t vertices = 1; vertices <= 132; ++vertices)
+    {
+        const Qword want = chessboard_vu1::gifTag(vertices);
+        tagsAsBuilt = tagsAsBuilt && (uint32_t)want.lo == (vertices | c.endOfPacket) &&
+                      want.lo >> 32 == c.gifTag.lo >> 32 && want.hi == c.gifTag.hi;
+    }
+    CHECK(tagsAsBuilt);
+
+    // The VIF codes of a frame that draws with it, in a frame as Conductor::beginChain() leaves
+    // one: the bunny's codes with these constants, and an MSCAL to where the microprogram was
+    // loaded, here behind another of 318 instructions. Sixteen qwords, then the call.
+    FrameState frame(64);
+    Packet &p = frame.packet();
+    frame.copyTag = p.reserveQwords(1);
+    frame.environmentTag = p.reserveQwords(1);
+    frame.clearTag = p.reserveQwords(1);
+    frame.contentTag = p.reserveQwords(1);
+    frame.contentStart = p.qwords();
+    chessboard_vu1::draw(frame, mesh, c, 318);
+    uint32_t words[16 * 4];
+    std::memcpy(words, p.data() + 4, sizeof words);
+    CHECK_EQ(words[0], 0x10000000); // FLUSHE
+    CHECK_EQ(words[1], 0x03000010); // BASE 16
+    CHECK_EQ(words[2], 0x020001E1); // OFFSET 481
+    CHECK_EQ(words[3], 0x01000101); // STCYCL CL 1, WL 1
+    CHECK_EQ(words[4], 0x6C0E0000); // UNPACK V4-32 of 14 qwords to address 0
+    CHECK(std::memcmp(words + 5, &c, sizeof c) == 0);
+    CHECK_EQ(words[61], 0x1400013E); // MSCAL 318
+    CHECK(words[62] == 0 && words[63] == 0);
+    CHECK_EQ(p.data()[3].lo, dma::tag(16, dma::Id::call, mem::physical(mesh.chain())));
+}
+
+// The model of the microprogram, chessboard_model.h, against cases worked out by hand. The EE test
+// compares what VU1 writes with this model, so what is checked here is that the model says what
+// the comment at the top of s05_chessboard_vu1.vcl says.
+void testChessboardModel()
+{
+    using namespace chessboard_model;
+    const MeshFile file;
+    const Mesh mesh(file.bytes);
+    const Vec3 up{0.0f, 1.0f, 0.0f};
+    const Vec3 aslant{0.6f, 0.8f, 0.0f};
+    const chessboard_vu1::Constants c = chessboard_vu1::makeConstants(
+        clipTestProjection(), Mat4::identity(), CLIP_EXTENT, DEPTH_MAX_32, chessLighting(up, aslant), mesh);
+
+    // The lighting is s04's: the same numbers as its model gives for the same light, viewer and
+    // normal, and the case worked out for it: r.v = 2 * 1 * 0.8 - 0.8, and 0.8^16 = 0.0281475.
+    const bunny_vu1::Constants bunny = bunny_vu1::makeConstants(Mat4::identity(), testLighting(up, aslant), mesh);
+    const float normals[5][3] = {{0, 1, 0}, {1, 0, 0}, {0, -1, 0}, {0.6f, 0.8f, 0}, {0.48f, 0.6f, 0.64f}};
+    bool lightAsTheBunnys = true;
+    for (const float *n : normals)
+    {
+        const Light mine = light(c, n[0], n[1], n[2]);
+        const bunny_model::Light theirs = bunny_model::light(bunny, n[0], n[1], n[2]);
+        lightAsTheBunnys = lightAsTheBunnys && mine.lit == theirs.lit && mine.shine == theirs.shine;
+    }
+    CHECK(lightAsTheBunnys);
+    const Light glancing = light(c, 0.0f, 1.0f, 0.0f);
+    CHECK(glancing.lit == 1.0f && std::fabs(glancing.shine - 0.0281475f) < 1e-6f);
+
+    // One vertex at a time: where it lands, and its flags. The eye is at the origin looking along
+    // -z with the near plane at 1 and the far plane at 3. Two units ahead w is 2, so the screen's
+    // right edge is at x = 1.10457 and its top edge at y = 0.82843, as for s02; the sides of the
+    // clip volume are 2040 pixels out, at x = 1.10457 * 2040 / 320 = 7.0416 and
+    // y = 0.82843 * 2040 / 256 = 6.6015. z in clip space is 1 there, which makes Z a quarter of its
+    // range.
+    {
+        const Group group = chessGroup({0, 0, -2}, {0.5f, 0, -2}, {1.10457f, 0, -2}, {0, 0.82843f, -2});
+        History history;
+        const Vertex centre = vertex(c, group, 0, history);
+        CHECK(centre.flags == 0 && centre.flagsCertain && centre.inside);
+        CHECK(centre.xyz[0] == 2048 * 16 && centre.xyz[1] == 2048 * 16 && centre.xyz[2] == 4194304);
+        // ambient + diffuse + 0.0281475 of the specular, cut off below the point
+        CHECK(centre.rgba[0] == 112 && centre.rgba[1] == 71 && centre.rgba[2] == 56 && centre.rgba[3] == 128);
+        const Vertex aside = vertex(c, group, 1, history);
+        CHECK(aside.flags == 0 && std::abs(aside.xyz[0] - (int32_t)((2048 + 144.853f) * 16)) <= 1);
+        CHECK(aside.xyz[1] == 2048 * 16);
+        const Vertex rightEdge = vertex(c, group, 2, history);
+        CHECK(rightEdge.flags == 0 && std::abs(rightEdge.xyz[0] - (2048 + 320) * 16) <= 2);
+        const Vertex topEdge = vertex(c, group, 3, history);
+        CHECK(topEdge.flags == 0 && std::abs(topEdge.xyz[1] - (2048 - 256) * 16) <= 2);
+    }
+    {
+        // Far off the screen and still inside the volume: within the GS's 0 to 4095.9375. Then
+        // outside each of its four sides.
+        const Group inside = chessGroup({7.0f, 0, -2}, {-7.0f, 0, -2}, {0, 6.5f, -2}, {0, -6.5f, -2});
+        History history;
+        const Vertex farRight = vertex(c, inside, 0, history);
+        CHECK(farRight.flags == 0 && farRight.inside);
+        CHECK(std::abs(farRight.xyz[0] - (int32_t)((2048 + 2027.94f) * 16)) <= 2);
+        const Vertex farLeft = vertex(c, inside, 1, history);
+        CHECK(farLeft.flags == 0 && std::abs(farLeft.xyz[0] - (int32_t)((2048 - 2027.94f) * 16)) <= 2);
+        const Vertex farUp = vertex(c, inside, 2, history);
+        CHECK(farUp.flags == 0 && std::abs(farUp.xyz[1] - (int32_t)((2048 - 2008.62f) * 16)) <= 2);
+        const Vertex farDown = vertex(c, inside, 3, history);
+        CHECK(farDown.flags == 0 && std::abs(farDown.xyz[1] - (int32_t)((2048 + 2008.62f) * 16)) <= 2);
+        const Group outside = chessGroup({7.1f, 0, -2}, {-7.1f, 0, -2}, {0, 6.7f, -2}, {0, -6.7f, -2});
+        const Vertex beyondRight = vertex(c, outside, 0, history);
+        CHECK(beyondRight.flags == right && !beyondRight.inside);
+        CHECK(vertex(c, outside, 1, history).flags == left);
+        CHECK(vertex(c, outside, 2, history).flags == above);
+        CHECK(vertex(c, outside, 3, history).flags == below);
+        // nearer than the near plane, beyond the far plane, and behind the eye, where w is negative
+        const Group more = chessGroup({0, 0, -0.5f}, {0, 0, -4}, {0, 0, 1}, {0, 0, -2});
+        const Vertex tooNear = vertex(c, more, 0, history);
+        CHECK(tooNear.flags == near && !tooNear.inside);
+        const Vertex tooFar = vertex(c, more, 1, history);
+        CHECK(tooFar.flags == far && !tooFar.inside);
+        const Vertex behind = vertex(c, more, 2, history);
+        CHECK((behind.flags & near) != 0 && !behind.inside);
+        // on the planes themselves the flags are not to be relied on, nor is the verdict on a
+        // triangle with such a vertex
+        const Group onPlanes = chessGroup({0, 0, -1}, {0, 0, -3}, {0, 0, -2}, {0, 0, -2});
+        CHECK(!vertex(c, onPlanes, 0, history).flagsCertain);
+        CHECK(!vertex(c, onPlanes, 1, history).flagsCertain);
+        const Vertex clear = vertex(c, onPlanes, 2, history);
+        CHECK(clear.flagsCertain && clear.inside && !clear.adcCertain);
+    }
+
+    // Triangles: the ADC word of a vertex is about it and the two before it. Each case is a strip
+    // of four, so two triangles, and starts with no history. The word is 0x7FFF for a triangle
+    // that is drawn and 0x8000 for one that is left out, with the mesh's own 0x8000 ORed in.
+    const auto strip = [&c](const Group &group, uint32_t word[4]) {
+        History history;
+        for (int lane = 0; lane < 4; ++lane)
+        {
+            const Vertex v = vertex(c, group, lane, history);
+            word[lane] = v.adcWord;
+            CHECK(v.adc == ((v.adcWord & 0x8000) != 0) && v.adcCertain);
+        }
+    };
+    uint32_t word[4];
+    // All inside: both drawn. (The first two vertices of a real strip have kick words that stop
+    // them; here they are judged with no vertices before them, which are inside everything.)
+    strip(chessGroup({0, 0, -2}, {0.5f, 0, -2}, {0, 0.5f, -2}, {0.5f, 0.5f, -2}), word);
+    CHECK(word[2] == 0x7FFF && word[3] == 0x7FFF);
+    // The kick word alone stops a vertex, drawn or not: the word has no bits above the sixteen.
+    {
+        Group group = chessGroup({0, 0, -2}, {0.5f, 0, -2}, {0, 0.5f, -2}, {7.1f, 0.5f, -2});
+        group.kick[0] = group.kick[1] = group.kick[2] = Mesh::NO_KICK;
+        strip(group, word);
+        CHECK(word[0] == 0xFFFF && word[1] == 0xFFFF && word[2] == 0xFFFF && word[3] == 0x8000);
+        group.kick[3] = Mesh::NO_KICK;
+        strip(group, word);
+        CHECK(word[3] == 0x8000);
+    }
+    // One vertex outside a side spoils every triangle it is part of, though the rest of the
+    // triangle is on the screen: nothing is cut. Here the last vertex, so the second triangle.
+    strip(chessGroup({0, 0, -2}, {0.5f, 0, -2}, {0, 0.5f, -2}, {7.1f, 0.5f, -2}), word);
+    CHECK(word[2] == 0x7FFF && word[3] == 0x8000);
+    strip(chessGroup({0, 0, -2}, {0.5f, 0, -2}, {0, 0.5f, -2}, {0.5f, -6.7f, -2}), word);
+    CHECK(word[2] == 0x7FFF && word[3] == 0x8000);
+    // One nearer than the near plane, in both triangles; one beyond the far plane, in the second.
+    strip(chessGroup({0, 0, -2}, {0.5f, 0, -2}, {0, 0, -0.5f}, {0.5f, 0.5f, -2}), word);
+    CHECK(word[2] == 0x8000 && word[3] == 0x8000);
+    strip(chessGroup({0, 0, -2}, {0.5f, 0, -2}, {0, 0.5f, -2}, {0, 0, -4}), word);
+    CHECK(word[2] == 0x7FFF && word[3] == 0x8000);
+    // A longer strip: the flags of a vertex are forgotten three vertices on.
+    {
+        const Group first = chessGroup({0, 0, -0.5f}, {0, 0, -2}, {0.5f, 0, -2}, {0, 0.5f, -2});
+        const Group second = chessGroup({0.5f, 0.5f, -2}, {0, 0, -2}, {0, 0, -2}, {0, 0, -2});
+        History history;
+        bool drawn[5];
+        for (int lane = 0; lane < 4; ++lane)
+            drawn[lane] = !vertex(c, first, lane, history).adc;
+        drawn[4] = !vertex(c, second, 0, history).adc;
+        CHECK(!drawn[0] && !drawn[1] && !drawn[2] && drawn[3] && drawn[4]);
+    }
+
+    // The clip volume's promise: a vertex inside it is within what the GS takes, 0 to 4095.9375 in
+    // X and Y and 0 to the Z buffer's most in Z, wherever it is. Points all over the view and well
+    // outside it, with the sample's near and far planes and both screen heights.
+    const Extent extents[2] = {{640, 448}, {640, 512}};
+    uint32_t inside = 0, outside = 0, beyond = 0;
+    for (const Extent &extent : extents)
+    {
+        const chessboard_vu1::Constants sample = chessboard_vu1::makeConstants(
+            clipTestProjection(1.25f, 160.0f), Mat4::identity(), extent, DEPTH_MAX_32, chessLighting(up, up), mesh);
+        for (float depth = 0.3f; depth < 200.0f; depth *= 1.37f)
+            for (float across = -9.0f; across <= 9.0f; across += 0.47f)
+                for (float upwards = -9.0f; upwards <= 9.0f; upwards += 0.53f)
+                {
+                    const Vec3 point{across * depth, upwards * depth, -depth};
+                    History history;
+                    const Vertex v = vertex(sample, chessGroup(point, point, point, point), 0, history);
+                    if (!v.inside)
+                    {
+                        ++outside;
+                        continue;
+                    }
+                    ++inside;
+                    beyond += v.xyz[0] < 0 || v.xyz[0] > 0xFFFF || v.xyz[1] < 0 || v.xyz[1] > 0xFFFF || v.xyz[2] < 0 ||
+                              (float)v.xyz[2] > DEPTH_MAX_32;
+                }
+    }
+    CHECK(inside > 5000 && outside > 5000);
+    CHECK_EQ(beyond, 0);
+}
+
 void testCamera()
 {
     const auto close = [](const Vec3 &a, const Vec3 &b) {
@@ -2564,6 +2904,8 @@ int main()
     testClippingModel();
     testClippingFan();
     testClippingGuardBand();
+    testChessboardConstants();
+    testChessboardModel();
     testCamera();
     testTransform();
     testSphere();

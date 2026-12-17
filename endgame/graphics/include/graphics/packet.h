@@ -62,6 +62,19 @@ public:
             word(floatBits(p[i]));
     }
 
+    // An object as it lies in memory, a whole number of words of it: a struct of floats and
+    // integers that an UNPACK carries, say. This is the way to write one. A pointer to it cast to
+    // uint32_t * and given to words() reads floats as integers, which the compiler may take never
+    // to happen, and then it need not have stored the floats by the time they are read.
+    void bytes(
+        const void *p,
+        uint32_t byteCount)
+    {
+        EG_ASSERT(byteCount % 4 == 0 && m_cursor + byteCount / 4 <= m_capacityWords);
+        std::memcpy(m_base + m_cursor, p, byteCount);
+        m_cursor += byteCount / 4;
+    }
+
     void vif(uint32_t vifcode) { word(vifcode); }
 
     // Pads with VIF NOPs (zero words) up to the next qword boundary.

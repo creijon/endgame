@@ -9,9 +9,9 @@ Based on the architecture of Spock: https://github.com/creijon/spock
 Godot is used as an editor and asset toolchain (hence the name "Endgame", another famous Beckett play).
 
 
-<img src="images/t004_bunny.png" style="zoom:50%;" />
+<img src="images/t005_chessboard.png" style="zoom:50%;" />
 
-Original Stanford Bunny model: 83,955 strip-verts, 69,451 triangles. Phong lighting. No culling or clipping.
+Chess scene laid out in Godot: 33 drawables of 7 meshes, 33,392 triangles. Phong lighting on the pieces. Culled per mesh on the EE, clipped on VU1.
 
 
 ## Project Goal
@@ -41,7 +41,7 @@ TBD
 | s02_clipping      | A large checkerboard plane made up of yellow and green quads.  Camera moves over it under player control.  No collisions. | Clipping of individual triangles in a model on the VU1. Controller input.  Separate controller and camera classes. | Done   |
 | s03_textured_cube | A spinning textured cube.                                    | Pre-processing a PNG file into memory-ready format.  Uploading textures to GS over PATH2 and PATH3. | Done   |
 | s04_bunny         | The Stanford Bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. | Done   |
-| s05_scene         | A simple scene with a collection of meshes duplicated in different colors. | JSON serialisation, scene graph, materials, scene exported from Godot into a custom format. |        |
+| s05_chessboard    | A chess set at the start of a game, laid out in Godot: the board and 32 pieces in two colors.  Camera moves round it under player control. | JSON serialisation, scene graph, materials, scene exported from Godot into a custom format. |        |
 
 ## AI Use
 
@@ -220,6 +220,7 @@ builds the libraries in `endgame/` (`libegcore.a`, `libeggraphics.a` and the res
 | s03_textured_cube.elf | `samples/src/s03_textured_cube.cpp` with the EE transforming, PATH3; the texture is uploaded over PATH3 |
 | s03_textured_cube_vu1.elf | the same file with VU1 transforming, running `samples/src/s03_textured_cube_vu1.vcl`; the texture is uploaded over PATH2 |
 | s04_bunny.elf        | `samples/src/s04_bunny.cpp`: VU1 transforms and lights the bunny over PATH1, running `samples/src/s04_bunny_vu1.vcl` on each packet of the mesh; the mesh is the Godot project's export, embedded in the ELF |
+| s05_chessboard.elf   | `samples/src/s05_chessboard.cpp`: the chess scene, loaded as an `eg::scene::Scene` and flown round with s02's camera; the board is drawn by s02's microprogram and the pieces by `samples/src/s05_chessboard_vu1.vcl`, which lights them as s04's does and leaves out every triangle that is not wholly inside the GS's coordinate range; the scene and its seven meshes are the Godot project's export, embedded in the ELF |
 
 `make MAX_FRAMES=600` builds samples that stop after 600 frames, for emulator runs that end by themselves (`CUBE_MAX_FRAMES=600` does it for the cubes alone). `make clean` removes the build directory.
 
@@ -319,6 +320,8 @@ Scenes have an `EgSceneExport` metadata resource next to them: the scene, and wh
 
 `tools/godot/assets/scenes/paddock.tscn` is the example: four instances of `cow.tscn` on the checkerboard, and a dynamic bunny.
 
+`tools/godot/assets/scenes/chess.tscn` is the scene s05_chessboard draws: the board and 32 pieces, all static, with the white pieces on render layer 2 and the black on layer 3.
+
 #### Exporting Assets
 
 The export can run either directly from the editor or as part of the endgame build process:
@@ -370,6 +373,7 @@ The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory'
 - `ee_scene.elf`: the scene test on the EE.
 - `ee_bunny.elf`: s04's microprogram against a C++ model, `tests/bunny_model.h`.
 - `ee_clipping.elf`: s02's microprogram against `tests/clipping_model.h`.
+- `ee_chessboard.elf`: s05's microprogram against `tests/chessboard_model.h`.
 
 ### Running
 
@@ -393,9 +397,10 @@ openvcl --cost --cost-loop group_loop=8 samples/src/s01_cube_vu1_hand.vsm
 openvcl --cost --cost-loop groupLoop=9 ../build/endgame/samples/s03_textured_cube_vu1_prog.vsm
 openvcl --cost --cost-loop groupLoop=32 ../build/endgame/samples/s04_bunny_vu1_prog.vsm
 openvcl --cost --cost-loop groupLoop=24 ../build/endgame/samples/s02_clipping_vu1_prog.vsm
+openvcl --cost --cost-loop groupLoop=32 ../build/endgame/samples/s05_chessboard_vu1_prog.vsm
 ```
 
-The report counts a block from its label to the next label, so a loop with no label after it is charged on every pass for the words that follow it: 3 cycles a pass too many for the two cube programs written in VCL, whose tickets give the figures with that taken off, and nothing for the other two.
+The report counts a block from its label to the next label, so a loop with no label after it is charged on every pass for the words that follow it: 3 cycles a pass too many for the two cube programs written in VCL, whose tickets give the figures with that taken off, and nothing for the other three.
 
 ## Formatting
 

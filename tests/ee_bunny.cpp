@@ -227,7 +227,8 @@ void testFrames(
 
     // VU1's memory: the constants, and the last two packets with their GS packets.
     uint32_t wrong = 0;
-    const uint32_t *words = reinterpret_cast<const uint32_t *>(&constants);
+    uint32_t words[bunny_vu1::CONSTANT_QWORDS * 4];
+    std::memcpy(words, &constants, sizeof words);
     for (uint32_t i = 0; i < bunny_vu1::CONSTANT_QWORDS * 4; ++i)
         wrong += vuWord(bunny_vu1::CONSTANTS, i) != words[i];
     checkEq(wrong, 0, "words of the constants that differ in VU memory");
@@ -273,7 +274,7 @@ void testPackets(
         p.vif(vif::offset(offset));
         p.vif(vif::stcycl(1, 1));
         p.vif(vif::unpackV4_32(bunny_vu1::CONSTANTS, bunny_vu1::CONSTANT_QWORDS, false));
-        p.words(reinterpret_cast<const uint32_t *>(&constants), bunny_vu1::CONSTANT_QWORDS * 4);
+        p.bytes(&constants, sizeof constants);
         p.vif(vif::mscal(bunny_vu1::PROGRAM_START));
         p.alignQword(vif::nop());
         p.setQword(setUp, dma::tag(p.qwords() - setUp - 1, dma::Id::cnt), dword(vif::nop(), vif::nop()));

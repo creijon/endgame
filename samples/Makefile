@@ -28,7 +28,8 @@ CUBE_MAX_FRAMES ?= $(MAX_FRAMES)
 ELFS := $(BUILD)/s01_cube.elf $(BUILD)/s01_cube_vu1.elf $(BUILD)/s01_cube_vu1_hand.elf \
 	$(BUILD)/s02_clipping.elf \
 	$(BUILD)/s03_textured_cube.elf $(BUILD)/s03_textured_cube_vu1.elf \
-	$(BUILD)/s04_bunny.elf
+	$(BUILD)/s04_bunny.elf \
+	$(BUILD)/s05_chessboard.elf
 
 # The configuration the samples start with is a JSON file (../endgame/app/include/app/config.h):
 # the video standard and the layout of the GS's memory. src/config.S embeds it in every ELF, and
@@ -49,9 +50,14 @@ UVMAPPING_ETX := $(ASSETS)/uvmapping.etx
 BUNNY_EMS := $(ASSETS)/stanford-bunny.ems
 CHECKERBOARD_EMS := $(ASSETS)/checkerboard.ems
 
+# Scenes are .esc files from the same export: JSON text that names its meshes, which
+# eg::scene::Scene loads. s05_assets.S embeds the chess scene's and the seven meshes it names.
+CHESS_ASSETS := $(ASSETS)/chess.esc \
+	$(foreach mesh,chessboard pawn rook knight bishop queen king,$(ASSETS)/$(mesh).ems)
+
 all: $(ELFS)
 
-$(ASSETS)/%.etx $(ASSETS)/%.ems:
+$(ASSETS)/%.etx $(ASSETS)/%.ems $(ASSETS)/%.esc:
 	$(MAKE) -C ../tools/godot
 
 $(BUILD)/config.path: FORCE
@@ -141,15 +147,29 @@ $(BUILD)/s04_assets.o: src/s04_assets.S $(BUNNY_EMS)
 $(BUILD)/s04_bunny.elf: $(BUILD)/s04_bunny.o $(BUILD)/s04_bunny_vu1_prog.o $(BUILD)/s04_assets.o $(CONFIG_OBJ) $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s04_bunny.o $(BUILD)/s04_bunny_vu1_prog.o $(BUILD)/s04_assets.o $(CONFIG_OBJ) $(EE_LIBS)
 
+# s05: the chess scene, VU1 (PATH1) only, with the scene and its meshes embedded. Two
+# microprograms: s02's draws the board, s05's own the pieces.
+$(BUILD)/s05_chessboard.o: src/s05_chessboard.cpp
+	@mkdir -p $(dir $@)
+	$(EE_CXX) $(EE_CXXFLAGS) -DCHESSBOARD_MAX_FRAMES=$(MAX_FRAMES) -MMD -MP -c $< -o $@
+
+$(BUILD)/s05_assets.o: src/s05_assets.S $(CHESS_ASSETS)
+	@mkdir -p $(dir $@)
+	$(EE_CXX) -DASSETS=$(ASSETS) -c $< -o $@
+
+$(BUILD)/s05_chessboard.elf: $(BUILD)/s05_chessboard.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s05_chessboard_vu1_prog.o $(BUILD)/s05_assets.o $(CONFIG_OBJ) $(LIB)
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s05_chessboard.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s05_chessboard_vu1_prog.o $(BUILD)/s05_assets.o $(CONFIG_OBJ) $(EE_LIBS)
+
 clean:
 	rm -rf $(BUILD)
 
 -include $(BUILD)/s01_cube.d $(BUILD)/s01_cube_vu1.d $(BUILD)/s01_cube_vu1_hand.d $(BUILD)/s02_clipping.d \
-	$(BUILD)/s03_textured_cube.d $(BUILD)/s03_textured_cube_vu1.d $(BUILD)/s04_bunny.d
+	$(BUILD)/s03_textured_cube.d $(BUILD)/s03_textured_cube_vu1.d $(BUILD)/s04_bunny.d \
+	$(BUILD)/s05_chessboard.d
 
 .SECONDARY: $(BUILD)/s01_cube_vu1_prog.vsm $(BUILD)/s02_clipping_vu1_prog.vsm \
 	$(BUILD)/s03_textured_cube_vu1_prog.vsm \
-	$(BUILD)/s04_bunny_vu1_prog.vsm
+	$(BUILD)/s04_bunny_vu1_prog.vsm $(BUILD)/s05_chessboard_vu1_prog.vsm
 
 FORCE:
 

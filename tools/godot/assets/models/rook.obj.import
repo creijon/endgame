@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://b7i5cejp5hx2r"
+path="res://.godot/imported/rook.obj-4ddae4684761681fa9c1516cde7da4b9.mesh"
+
+[deps]
+
+files=["res://.godot/imported/rook.obj-4ddae4684761681fa9c1516cde7da4b9.mesh"]
+
+source_file="res://assets/models/rook.obj"
+dest_files=["res://.godot/imported/rook.obj-4ddae4684761681fa9c1516cde7da4b9.mesh", "res://.godot/imported/rook.obj-4ddae4684761681fa9c1516cde7da4b9.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=true

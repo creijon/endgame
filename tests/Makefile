@@ -7,9 +7,9 @@
 # esc_dump, which is Scene's loader as a command (these need the Godot 4 mono binary, see
 # tools/godot/godot.mk, and are skipped without it). Needs only the host compiler and the ps2sdk
 # headers otherwise. The ee target builds the EE-side checks, ee_math.elf,
-# ee_json.elf, ee_scene.elf, ee_bunny.elf and ee_clipping.elf, which need the toolchain on PATH
-# and, for the last three, the libraries built, and for the last two the samples as well (the
-# top-level Makefile's test-ee target does both) and run on PCSX2 or a console.
+# ee_json.elf, ee_scene.elf, ee_bunny.elf, ee_clipping.elf and ee_chessboard.elf, which need the
+# toolchain on PATH and, for the last four, the libraries built, and for the last three the samples
+# as well (the top-level Makefile's test-ee target does both) and run on PCSX2 or a console.
 
 include ../tools/godot/godot.mk
 PS2SDK ?= /usr/local/ps2dev/ps2sdk
@@ -124,7 +124,8 @@ $(BUILD)/ps2sdk_reference.o: ps2sdk_reference.cpp ps2sdk_reference.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(REF_CXXFLAGS) -c $< -o $@
 
-ee: $(BUILD)/ee_math.elf $(BUILD)/ee_json.elf $(BUILD)/ee_scene.elf $(BUILD)/ee_bunny.elf $(BUILD)/ee_clipping.elf
+ee: $(BUILD)/ee_math.elf $(BUILD)/ee_json.elf $(BUILD)/ee_scene.elf $(BUILD)/ee_bunny.elf $(BUILD)/ee_clipping.elf \
+	$(BUILD)/ee_chessboard.elf
 
 $(BUILD)/ee_math.elf: ee_math.cpp ../endgame/core/include/core/math.h
 	@mkdir -p $(dir $@)
@@ -163,9 +164,19 @@ $(BUILD)/ee_clipping.o: ee_clipping.cpp
 $(BUILD)/ee_clipping.elf: $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) $(EG_LIB_FILES)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) $(EG_LIBS)
 
+# The chessboard check runs s05_chessboard's own microprogram on the chess pieces in the same way.
+CHESSBOARD_OBJS := $(SAMPLES_BUILD)/s05_chessboard_vu1_prog.o $(SAMPLES_BUILD)/s05_assets.o
+
+$(BUILD)/ee_chessboard.o: ee_chessboard.cpp
+	@mkdir -p $(dir $@)
+	$(EE_CXX) $(EE_CXXFLAGS) -I../samples/src -MMD -MP -c $< -o $@
+
+$(BUILD)/ee_chessboard.elf: $(BUILD)/ee_chessboard.o $(CHESSBOARD_OBJS) $(EG_LIB_FILES)
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/ee_chessboard.o $(CHESSBOARD_OBJS) $(EG_LIBS)
+
 clean:
 	rm -rf $(BUILD)
 
--include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_surface.d $(BUILD)/host_memory_manager.d $(BUILD)/host_display.d $(BUILD)/host_texture.d $(BUILD)/host_camera_controller.d $(BUILD)/host_sphere.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d $(BUILD)/esc_dump.d $(BUILD)/test_config.d $(BUILD)/host_config.d
+-include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_surface.d $(BUILD)/host_memory_manager.d $(BUILD)/host_display.d $(BUILD)/host_texture.d $(BUILD)/host_camera_controller.d $(BUILD)/host_sphere.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/ee_chessboard.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d $(BUILD)/esc_dump.d $(BUILD)/test_config.d $(BUILD)/host_config.d
 
 .PHONY: all run test-godot ee clean

@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="EgMeshExport" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://addons/endgame/EgMeshExport.cs" id="1_egmesh"]
+[ext_resource type="ArrayMesh" path="res://assets/models/bishop.obj" id="2_bishop"]
+
+[resource]
+script = ExtResource("1_egmesh")
+Mesh = ExtResource("2_bishop")
+PacketVertices = 128
+Normal = true
