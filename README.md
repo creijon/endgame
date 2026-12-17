@@ -6,7 +6,7 @@ Based on the architecture of Spock: https://github.com/creijon/spock
 
 Godot is used as an editor and asset toolchain (hence the name "Endgame" - another famous Beckett play)
 
-<img src="docs/images/t004_bunny.png" style="zoom:50%;" />
+<img src="images/t004_bunny.png" style="zoom:50%;" />
 
 Original Stanford Bunny model: 83,955 strip-verts, 69,451 triangles. Phong lighting. No culling or clipping.
 
@@ -151,7 +151,7 @@ Textures have a `GsTextureExport` a metadata resource beside them that defines:
 - color reduction
 - dithering
 
-![The GsTextureExport resource in Godot's inspector](docs/images/t003_godot_inspector.png)
+![The GsTextureExport resource in Godot's inspector](images/t003_godot_inspector.png)
 
 The export writes one `.etx` file per resource: a small header and a GS packet that uploads the texture and its CLUT (if it has one) to the pages chosen.  This is compatible with PATH3 or PATH2 uploads.
 
@@ -165,7 +165,7 @@ Meshes have a `VuMeshExport` metadata resource next to them.  The inspector show
 - ST1
 - color
 
-![The VuMeshExport resource in Godot's inspector](docs/images/t004_godot_inspector.png)
+![The VuMeshExport resource in Godot's inspector](images/t004_godot_inspector.png)
 
 The export writes one `.ems` file per resource: a header, then a DMA chain for VIF1 that unpacks the mesh into VU1 memory a packet at a time and runs the microprogram on each.  This allows the whole mesh to be rendered with one `call` tag.
 
