@@ -2,3 +2,4 @@
 # their sources: Python's cache and Godot's own cache and C# build directory.
 __pycache__/
 tools/godot/.godot/
+.DS_Store
