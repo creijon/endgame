@@ -1,7 +1,8 @@
 # The Godot project's export: builds the C# plugin with dotnet, has Godot import the assets, then
-# runs Godot headlessly to write every texture resource under assets/ as a .etx file and every
-# mesh resource as a .ems file into $(BUILD_ROOT)/assets. Run from the top-level Makefile (make
-# assets) or here. Needs the Godot 4.6 mono editor binary (GODOT, see godot.mk) and the .NET SDK.
+# runs Godot headlessly to write every texture resource under assets/ as a .etx file, every mesh
+# resource as a .ems file and every scene resource as a .esc file into $(BUILD_ROOT)/assets. Run
+# from the top-level Makefile (make assets) or here. Needs the Godot 4.6 mono editor binary
+# (GODOT, see godot.mk) and the .NET SDK.
 #
 # The import is what the editor does when it opens the project: models go through Godot's
 # importers into .godot/imported, which is not in the repository, and a mesh resource cannot be

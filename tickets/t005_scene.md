@@ -109,7 +109,7 @@ Initially the scene will be stored in raw JSON, this gives a lot of flexibility 
 
 ### Schema
 
-**File** (draft by Claude, 2026-12-16, awaiting review):
+**File**
 
 - One object with up to three keys, `static`, `dynamic` and `prefab`, each the root node of its tree. A missing key is a root alone.
 
@@ -134,7 +134,7 @@ Initially the scene will be stored in raw JSON, this gives a lot of flexibility 
 }
 ```
 
-**Node** (draft by Claude, 2026-12-16, awaiting review):
+**Node**
 
 - Every key is optional; a missing key takes the `Node` default.
 - Children are nested. The loader lays the tree out depth first and works out `firstChild` and `nextSibling`.
@@ -258,3 +258,24 @@ Open:
     - Reading the file from disc (egIO).
     - The scratchpad for `walk()`'s stack.
   - Schema: the example and the JSON Schema said `name`, `type`, `mesh` where the table has `nme`, `typ`, `msh`. Changed to the table's, which is what the loader reads.
+- **Godot scene exporter** (2026-12-16, Plan step 3; by Claude, awaiting review): `tools/godot/addons/endgame`.
+  - `EgSceneExport` resource beside a scene (`assets/scenes/paddock.tres`); `make assets` and **Tools > Export PS2 assets** write `paddock.esc`. One scene alone: `ExportCli.cs -- export-scene SCENE -o out.esc [--no-names]`.
+  - `EgSceneReader.cs` walks the Godot scene; `Eg/` holds the plain node, the matrix to `eg::Transform` step and the JSON writer.
+  - Guards, each stopping the export with the node's path: scale not uniform (over 1 part in 10,000), skew, mirror image, zero scale, more than 32 levels, a `Node3D` under a node that is not one, Top Level, a render layer above 16, a mesh with no `VuMeshExport` or with two, two prefab files of one name.
+  - The writer refuses what the loader would, so a written file loads.
+  - Example: `assets/scenes/paddock.tscn`, four instances of `cow.tscn` on the checkerboard and a dynamic bunny: 7 static, 2 dynamic and 2 prefab nodes, 857 bytes.
+  - Checks: `tests/test_godot_scene.py`, 14 tests. Exported files are loaded by `tests/esc_dump.cpp` (the real `Scene::load()`) and every mesh must be where Godot draws it, worked out from the `.tscn` numbers with matrices. Exported files also validate against the JSON Schema above (checked by hand, not in the tests).
+  - Mine, to review:
+    - Static unless in the Godot group `dynamic`. A dynamic node becomes a child of the dynamic root with its parents' transforms folded into its own.
+    - An instanced scene is a prefab named after its file; Editable Children exports its nodes in place. The prefab's root sits at the identity, the instance carries the transform.
+    - `msh` is the `VuMeshExport` resource's file name, as the `.ems` is.
+    - `dsp` is the `MeshInstance3D`'s render layers.
+    - `hidden` from Visible, on that node only: Godot hides what is under it too, which is for the cull to decide ([t007]).
+    - Nodes other than `Node3D` and `MeshInstance3D`: empty if something is under them, left out if not. The log lists both.
+    - In the prefab tree only the prefabs are named: the loader refuses two prefab nodes of one name.
+    - Numbers: positions as the shortest text that reads back the same, rotations to 6 decimal places, scale to 6 figures.
+    - Layout: a node a line, a space further in for each level.
+  - Not there yet:
+    - `drw`, `bnd` and the custom types: nothing in Godot says them yet ([t006]).
+    - A prefab the scene does not instance, for the game to add at run time.
+    - A sample that loads a `.esc` on the PS2.

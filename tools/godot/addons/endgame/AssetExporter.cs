@@ -4,6 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
+using Endgame.Eg;
 using Endgame.Gs;
 using Endgame.Vu;
 using Godot;
@@ -28,7 +30,7 @@ public static class AssetExporter
     /// <summary>Whether an exception is one whose message says it all, to be shown without a stack trace.</summary>
     public static bool IsReport(Exception error)
     {
-        return error is AssetExportException or GsTextureException or VuMeshException;
+        return error is AssetExportException or GsTextureException or VuMeshException or EgSceneException;
     }
 
     /// <summary>Where the export resources live.</summary>
@@ -40,11 +42,12 @@ public static class AssetExporter
     /// <summary>How many files an export wrote.</summary>
     public readonly record struct Counts(
         int Textures,
-        int Meshes)
+        int Meshes,
+        int Scenes)
     {
         public override string ToString()
         {
-            return $"{Textures} texture{(Textures == 1 ? "" : "s")} and {Meshes} mesh{(Meshes == 1 ? "" : "es")}";
+            return $"{Textures} texture{(Textures == 1 ? "" : "s")}, {Meshes} mesh{(Meshes == 1 ? "" : "es")} and {Scenes} scene{(Scenes == 1 ? "" : "s")}";
         }
     }
 
@@ -239,6 +242,47 @@ public static class AssetExporter
         return mesh;
     }
 
+    // --- scenes ---
+
+    /// <summary>
+    /// The names of the meshes the VuMeshExport resources under root export, for a scene's
+    /// drawables to name their meshes by.
+    /// </summary>
+    public static EgMeshNames FindMeshNames(string root)
+    {
+        var names = new EgMeshNames();
+        foreach (string path in FindResources(root))
+        {
+            if (ResourceLoader.Load(path) is VuMeshExport { Mesh: not null } export)
+                names.Add(export.Mesh, path);
+        }
+        return names;
+    }
+
+    /// <summary>Reads the scene at a path (res:// or absolute) and writes the .esc.</summary>
+    public static EgSceneInfo ExportScene(
+        string scene,
+        string destination,
+        EgMeshNames meshes,
+        bool names,
+        Action<string> log)
+    {
+        EgSceneFile file = EgSceneReader.Read(scene, meshes, names, log);
+        string text;
+        EgSceneInfo info;
+        try
+        {
+            text = EgSceneWriter.Write(file, out info);
+        }
+        catch (EgSceneException error)
+        {
+            // The writer names a node by its place in the file; say which scene's file.
+            throw new EgSceneException($"{scene}: {error.Message}");
+        }
+        WriteFile(destination, new UTF8Encoding(false).GetBytes(text));
+        return info;
+    }
+
     // --- the project ---
 
     /// <summary>Every .tres under root (res:// path), sorted.</summary>
@@ -272,8 +316,8 @@ public static class AssetExporter
     }
 
     /// <summary>
-    /// Exports every texture and mesh resource under root into outputDirectory, one line of log
-    /// per file. Returns the numbers written; throws on the first failure.
+    /// Exports every texture, mesh and scene resource under root into outputDirectory, one line of
+    /// log per file. Returns the numbers written; throws on the first failure.
     /// </summary>
     public static Counts ExportAll(
         string root,
@@ -283,6 +327,9 @@ public static class AssetExporter
         int textures = 0;
         int meshes = 0;
         var written = new Dictionary<string, string>(); // file name to the resource it came from
+        // The scenes go last: their drawables name their meshes by the resources that export them.
+        var meshNames = new EgMeshNames();
+        var scenes = new List<(string Path, EgSceneExport Export)>();
 
         string Destination(
             string path,
@@ -309,11 +356,23 @@ public static class AssetExporter
                     break;
                 case VuMeshExport mesh:
                     ExportMesh(path, mesh, Destination(path, ".ems"), log);
+                    meshNames.Add(mesh.Mesh!, path);
                     ++meshes;
+                    break;
+                case EgSceneExport scene:
+                    scenes.Add((path, scene));
                     break;
             }
         }
-        return new Counts(textures, meshes);
+        foreach ((string path, EgSceneExport export) in scenes)
+        {
+            if (export.Scene == null)
+                throw new EgSceneException($"{path}: no scene set");
+            string destination = Destination(path, ".esc");
+            EgSceneInfo info = ExportScene(export.Scene.ResourcePath, destination, meshNames, export.Names, log);
+            log(info.Describe(export.Scene.ResourcePath, destination));
+        }
+        return new Counts(textures, meshes, scenes.Count);
     }
 
     private static void ExportTexture(

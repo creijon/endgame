@@ -138,7 +138,7 @@ Exported files use `e**` extensions:
 | `.eau` | audio |
 | `.ean` | animation |
 
-Currently I just support textures and meshes:
+Currently I just support textures, meshes and scenes:
 
 #### Textures
 
@@ -173,6 +173,19 @@ The mesh is exported as triangle strips, with the vertices laid out in groups of
 
 `endgame/graphics/include/graphics/mesh.h` describes the file in full and reads its header.
 
+#### Scenes
+
+Scenes have an `EgSceneExport` metadata resource next to them: the scene, and whether the nodes' names go into the file.  The export writes one `.esc` file per resource: the JSON text of [t005](tickets/t005_scene.md), with its static, dynamic and prefab trees, which `eg::scene::Scene` loads.
+
+- A node is static unless it is in the Godot group `dynamic`.  A dynamic node moves to the dynamic tree with everything under it, and keeps its place in the world.
+- A scene instanced in the scene is a prefab: exported once, named after its file, and each node that instances it is an `instance`.  With **Editable Children** ticked its nodes are exported in place instead.
+- A `MeshInstance3D` is a `drawable`.  Its mesh is named by the `VuMeshExport` resource that exports it (`cow.tres` gives `cow`), and its render layers 1 to 16 are the dispatch mask.
+- Any other node is `empty`.  One that is not a plain `Node3D` and has nothing under it (a camera, a light) is left out.
+- A node that is not visible is `hidden`.
+- The export stops, naming the node, for what the engine cannot hold: a scale that differs between axes, a skew, a mirror image, a tree over 32 levels deep, a mesh with no `VuMeshExport`.
+
+`tools/godot/assets/scenes/paddock.tscn` is the example: four instances of `cow.tscn` on the checkerboard, and a dynamic bunny.
+
 #### Exporting Assets
 
 The export can run either directly from the editor or as part of the endgame build process:
@@ -184,6 +197,7 @@ The export can run either directly from the editor or as part of the endgame bui
 godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export --out ../build/endgame/assets
 godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode in.png -o out.etx --psm t4 --page 480 --quantize popular
 godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode-mesh res://assets/models/stanford-bunny.obj -o bunny.ems --normal --packet-vertices 128
+godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export-scene res://assets/scenes/paddock.tscn -o paddock.esc
 ```
 
 `tools/png2gs.py` is the reference for the `.etx` format (its docstring describes the file) and the tool for looking inside one. Its `encode` takes the same flags as the line above; for direct-colour textures, and for indexed ones whose colours already fit the CLUT, the two write the same bytes.
@@ -213,6 +227,7 @@ The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory'
 - `tests/test_png2gs.py`: the texture tool against the GS manual.
 - `tests/test_godot_export.py`: the Godot texture export against the Python tool.
 - `tests/test_godot_mesh.py`: the Godot mesh export, read back with `tests/vum.py`.
+- `tests/test_godot_scene.py`: the Godot scene export, loaded by `tests/esc_dump.cpp`, which is `eg::scene::Scene` as a command.
 
 `make test-ee` builds ELFs to run on PCSX2 or a console. Each prints its result as its last line of console output.
 

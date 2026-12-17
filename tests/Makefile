@@ -2,9 +2,10 @@
 # projection, the .etx and .ems headers and s04_bunny's constants, frame chain and model of its
 # microprogram, then nlohmann/json with exceptions off as the EE build has it, then egScene's Scene
 # built the same way, then the texture tool (tools/png2gs.py, needs python3 with Pillow), then the
-# Godot exporters: textures against that tool, and meshes read back with vum.py (these need the
-# Godot 4 mono binary, see tools/godot/godot.mk, and are skipped without it). Needs only the host
-# compiler and the ps2sdk headers otherwise. The ee target builds the EE-side checks, ee_math.elf,
+# Godot exporters: textures against that tool, meshes read back with vum.py, and scenes loaded by
+# esc_dump, which is Scene's loader as a command (these need the Godot 4 mono binary, see
+# tools/godot/godot.mk, and are skipped without it). Needs only the host compiler and the ps2sdk
+# headers otherwise. The ee target builds the EE-side checks, ee_math.elf,
 # ee_json.elf, ee_scene.elf, ee_bunny.elf and ee_clipping.elf, which need the toolchain on PATH
 # and, for the last three, the libraries built, and for the last two the samples as well (the
 # top-level Makefile's test-ee target does both) and run on PCSX2 or a console.
@@ -38,14 +39,16 @@ run: $(BUILD)/test_encoders $(BUILD)/test_json $(BUILD)/test_scene
 	$(MAKE) test-godot
 
 # The Godot exporters through the same CLI the build uses: the textures against png2gs.py's, the
-# meshes against what vum.py reads back. The project has to be built and imported first.
-test-godot:
+# meshes against what vum.py reads back, the scenes against what Scene's loader makes of them. The
+# project has to be built and imported first.
+test-godot: $(BUILD)/esc_dump
 ifneq ($(wildcard $(GODOT)),)
 	$(MAKE) -C ../tools/godot dll import
 	$(PYTHON) test_godot_export.py
 	$(PYTHON) test_godot_mesh.py
+	ESC_DUMP=$(BUILD)/esc_dump $(PYTHON) test_godot_scene.py
 else
-	@echo "tests: no Godot 4 mono binary found (GODOT), skipping test_godot_export.py and test_godot_mesh.py"
+	@echo "tests: no Godot 4 mono binary found (GODOT), skipping test_godot_export.py, test_godot_mesh.py and test_godot_scene.py"
 endif
 
 # The egGraphics sources the host test links as they are, to check the chain a frame builds: hw.h's
@@ -77,6 +80,14 @@ $(BUILD)/test_scene.o: test_scene.cpp
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -c $< -o $@
 
 $(BUILD)/host_scene.o: ../endgame/scene/src/scene.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -c $< -o $@
+
+# Scene's loader as a command, which prints what a .esc file loads as: the Godot scene test's reader.
+$(BUILD)/esc_dump: $(BUILD)/esc_dump.o $(BUILD)/host_scene.o $(HOST_CORE_OBJS)
+	$(CXX) -o $@ $^
+
+$(BUILD)/esc_dump.o: esc_dump.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -c $< -o $@
 
@@ -138,6 +149,6 @@ $(BUILD)/ee_clipping.elf: $(BUILD)/ee_clipping.o $(CLIPPING_OBJS) $(EG_LIB_FILES
 clean:
 	rm -rf $(BUILD)
 
--include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_camera_controller.d $(BUILD)/host_sphere.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d
+-include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_camera_controller.d $(BUILD)/host_sphere.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d $(BUILD)/esc_dump.d
 
 .PHONY: all run test-godot ee clean

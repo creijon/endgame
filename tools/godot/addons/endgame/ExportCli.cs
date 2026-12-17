@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using Endgame.Eg;
 using Endgame.Gs;
 using Endgame.Vu;
 using Godot;
@@ -18,16 +19,20 @@ namespace Endgame;
 ///             [--quantize auto|mediancut|popular] [--dither]
 ///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode-mesh MESH -o out.ems
 ///             [--normal] [--st0] [--st1] [--color] [--packet-vertices N]
+///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export-scene SCENE -o out.esc
+///             [--no-names]
 ///
-/// "export" writes a .etx for every GsTextureExport resource and a .ems for every VuMeshExport
-/// resource under res://assets into DIR (the project's endgame/export/output_directory setting
-/// when --out is absent). "encode" takes the same flags as tools/png2gs.py encode, for one file
-/// at a time. "encode-mesh" does one mesh: MESH is the path of a mesh Godot can load, which for a
-/// model means a res:// path in the project (an imported .obj, say), or a .json file of plain
-/// arrays (VuMeshSource.FromJson), which is how the tests feed the encoder; the flags are the
-/// resource's check boxes. The assembly must be built first (dotnet build in tools/godot), and
-/// models imported (godot --headless --import); the process exits 0 on success and 1 on any
-/// error.
+/// "export" writes a .etx for every GsTextureExport resource, a .ems for every VuMeshExport
+/// resource and a .esc for every EgSceneExport resource under res://assets into DIR (the
+/// project's endgame/export/output_directory setting when --out is absent). "encode" takes the
+/// same flags as tools/png2gs.py encode, for one file at a time. "encode-mesh" does one mesh: MESH
+/// is the path of a mesh Godot can load, which for a model means a res:// path in the project (an
+/// imported .obj, say), or a .json file of plain arrays (VuMeshSource.FromJson), which is how the
+/// tests feed the encoder; the flags are the resource's check boxes. "export-scene" does one
+/// scene: SCENE is a .tscn, in the project or not; its meshes are named by the project's
+/// VuMeshExport resources, as in "export". The assembly must be built first (dotnet build in
+/// tools/godot), and models imported (godot --headless --import); the process exits 0 on success
+/// and 1 on any error.
 ///
 /// Godot moves to the project folder when it starts, so relative paths on the command line are
 /// resolved here against the directory the command was run from (the shell's PWD), as any other
@@ -67,6 +72,8 @@ public partial class ExportCli : SceneTree
                 return Encode(args);
             case "encode-mesh":
                 return EncodeMesh(args);
+            case "export-scene":
+                return ExportScene(args);
             default:
                 return Usage();
         }
@@ -91,6 +98,7 @@ public partial class ExportCli : SceneTree
         GD.PrintErr("usage: ... -- export [--out DIR]");
         GD.PrintErr("       ... -- encode in.png -o out.etx --psm ct32|ct24|ct16|t8|t4 --page N [--clut-page N] [--colours N] [--quantize auto|mediancut|popular] [--dither]");
         GD.PrintErr("       ... -- encode-mesh res://model|mesh.tres|mesh.json -o out.ems [--normal] [--st0] [--st1] [--color] [--packet-vertices N]");
+        GD.PrintErr("       ... -- export-scene scene.tscn -o out.esc [--no-names]");
         return 1;
     }
 
@@ -249,6 +257,42 @@ public partial class ExportCli : SceneTree
             PacketVertices = packetVertices ?? new VuMeshOptions().PacketVertices,
         };
         VuMeshInfo info = AssetExporter.EncodeMesh(source, output, options);
+        GD.Print(info.Describe(input, output));
+        return 0;
+    }
+
+    private static int ExportScene(string[] args)
+    {
+        string? input = null;
+        string? output = null;
+        bool names = true;
+
+        for (int i = 1; i < args.Length; ++i)
+        {
+            string arg = args[i];
+            switch (arg)
+            {
+                case "-o":
+                case "--output":
+                    if (i + 1 >= args.Length)
+                        throw new EgSceneException($"{arg} needs a value");
+                    output = CallerPath(args[++i]);
+                    break;
+                case "--no-names":
+                    names = false;
+                    break;
+                default:
+                    if (arg.StartsWith('-') || input != null)
+                        return Usage();
+                    input = CallerPath(arg);
+                    break;
+            }
+        }
+        if (input == null || output == null)
+            return Usage();
+
+        EgMeshNames meshes = AssetExporter.FindMeshNames(AssetExporter.AssetRoot);
+        EgSceneInfo info = AssetExporter.ExportScene(input, output, meshes, names, GD.Print);
         GD.Print(info.Describe(input, output));
         return 0;
     }

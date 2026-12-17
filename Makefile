@@ -22,8 +22,8 @@ all: endgame assets samples
 endgame:
 	$(MAKE) -C endgame
 
-# The Godot project's export: builds the C# plugin, imports the assets and writes the .etx and .ems
-# files to $(BUILD_ROOT)/assets.
+# The Godot project's export: builds the C# plugin, imports the assets and writes the .etx, .ems
+# and .esc files to $(BUILD_ROOT)/assets.
 assets:
 	$(MAKE) -C tools/godot
 

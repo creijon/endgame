@@ -1,0 +1,35 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/models/checkerboard.obj" id="1_floor"]
+[ext_resource type="PackedScene" path="res://assets/scenes/cow.tscn" id="2_cow"]
+[ext_resource type="ArrayMesh" path="res://assets/models/stanford-bunny.obj" id="3_bunny"]
+
+[node name="Paddock" type="Node3D"]
+
+[node name="Floor" type="MeshInstance3D" parent="."]
+mesh = ExtResource("1_floor")
+
+[node name="Herd" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -10)
+
+[node name="Daisy" parent="Herd" instance=ExtResource("2_cow")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 3.637, 0)
+
+[node name="Buttercup" parent="Herd" instance=ExtResource("2_cow")]
+transform = Transform3D(1.082532, 0, 0.625, 0, 1.25, 0, -0.625, 0, 1.082532, 0, 4.54625, 4)
+
+[node name="Clover" parent="Herd" instance=ExtResource("2_cow")]
+transform = Transform3D(0.7071068, 0, -0.7071068, 0, 1, 0, 0.7071068, 0, 0.7071068, 12, 3.637, -2)
+
+[node name="Calf" parent="Herd" instance=ExtResource("2_cow")]
+transform = Transform3D(-0.4698463, 0, 0.1710101, 0, 0.5, 0, -0.1710101, 0, -0.4698463, 6, 1.8185, 8)
+
+[node name="Bunny" type="MeshInstance3D" parent="." groups=["dynamic"]]
+transform = Transform3D(23.49232, 0, 8.550504, 0, 25, 0, -8.550504, 0, 23.49232, -6, -0.825, 10)
+mesh = ExtResource("3_bunny")
+
+[node name="Camera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.9659258, 0.258819, 0, -0.258819, 0.9659258, 0, 12, 36)
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.8660254, -0.3830222, 0.3213938, 0, 0.6427876, 0.7660444, -0.5, -0.6634139, 0.5566704, 0, 20, 0)

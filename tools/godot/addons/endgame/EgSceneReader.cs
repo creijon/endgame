@@ -1,0 +1,355 @@
+// Copyright (c) 2026 Jon Creighton
+// SPDX-License-Identifier: AFL-3.0
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Endgame.Eg;
+using Godot;
+
+namespace Endgame;
+
+/// <summary>
+/// The names the exported meshes go by, which is what a drawable's "msh" holds: a mesh's name is
+/// the name of the VuMeshExport resource that exports it, less the .tres, as its .ems file is.
+/// </summary>
+public sealed class EgMeshNames
+{
+    private readonly Dictionary<ulong, SortedSet<string>> m_byObject = new();
+    private readonly Dictionary<string, SortedSet<string>> m_byPath = new(StringComparer.Ordinal);
+
+    /// <summary>Records that the export resource at exportPath exports mesh.</summary>
+    public void Add(
+        Mesh mesh,
+        string exportPath)
+    {
+        static void Put<TKey>(
+            Dictionary<TKey, SortedSet<string>> map,
+            TKey key,
+            string value)
+            where TKey : notnull
+        {
+            if (!map.TryGetValue(key, out SortedSet<string>? set))
+                map.Add(key, set = new SortedSet<string>(StringComparer.Ordinal));
+            set.Add(value);
+        }
+
+        Put(m_byObject, mesh.GetInstanceId(), exportPath);
+        if (!string.IsNullOrEmpty(mesh.ResourcePath))
+            Put(m_byPath, mesh.ResourcePath, exportPath);
+    }
+
+    /// <summary>The name of a node's mesh. Throws when no resource exports it, or more than one does.</summary>
+    public string Find(
+        Mesh mesh,
+        string where)
+    {
+        var exports = new SortedSet<string>(StringComparer.Ordinal);
+        if (m_byObject.TryGetValue(mesh.GetInstanceId(), out SortedSet<string>? byObject))
+            exports.UnionWith(byObject);
+        string path = mesh.ResourcePath;
+        if (!string.IsNullOrEmpty(path) && m_byPath.TryGetValue(path, out SortedSet<string>? byPath))
+            exports.UnionWith(byPath);
+
+        if (exports.Count == 1)
+            return Path.GetFileNameWithoutExtension(exports.Min!);
+        if (exports.Count > 1)
+            throw new EgSceneException($"{where}: {path} is exported by {string.Join(" and ", exports)}, and a scene cannot say which it means; keep one");
+        if (string.IsNullOrEmpty(path) || path.Contains("::"))
+            throw new EgSceneException($"{where}: the mesh is kept inside the scene, where no VuMeshExport resource can name it; save it as a file of its own and make a VuMeshExport for it under {AssetExporter.AssetRoot}");
+        throw new EgSceneException($"{where}: {path} has no VuMeshExport resource under {AssetExporter.AssetRoot}, which is what exports the mesh and names it; make one");
+    }
+}
+
+/// <summary>
+/// Reads a Godot scene into the three trees of a .esc file (tickets/t005_scene.md):
+///
+/// - A node is static unless it is in the Godot group "dynamic". Such a node goes to the dynamic
+///   tree with all under it, as a child of that tree's root, at the place it has in the scene.
+/// - A scene instanced in the scene is a prefab: it is exported once into the prefab tree, named
+///   after its file, and the node that instances it becomes an instance of that. With Editable
+///   Children ticked on it, its nodes are exported in place as if they were the scene's own.
+/// - A MeshInstance3D is a drawable: its mesh must be one a VuMeshExport resource exports, its
+///   render layers are the dispatch mask. An instanced scene is an instance. Every other node is
+///   empty, and one of those that is neither a plain Node3D nor has anything under it is left out
+///   (a camera or a light, say).
+/// - A node that is not visible is hidden. Names are written unless asked not to be.
+///
+/// eg::Transform is a position, one scale and a rotation, so a node scaled differently along its
+/// axes, skewed or mirrored stops the export with a message naming it. So do a tree deeper than
+/// the loader takes, and a Node3D whose parent is not one: Godot places that in the world, not
+/// under its parent.
+/// </summary>
+public sealed class EgSceneReader
+{
+    /// <summary>The Godot group that puts a node and all under it in the dynamic tree.</summary>
+    public const string DynamicGroup = "dynamic";
+
+    private enum Tree
+    {
+        Static,
+        Dynamic,
+        Prefab,
+    }
+
+    private readonly EgMeshNames m_meshes;
+    private readonly bool m_names;
+    private readonly Action<string> m_log;
+    private readonly EgSceneFile m_file = new();
+    private readonly Dictionary<string, string> m_prefabOfScene = new(StringComparer.Ordinal); // scene path to prefab name
+    private readonly Dictionary<string, string> m_sceneOfPrefab = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> m_uses = new(StringComparer.Ordinal);
+    private readonly HashSet<string> m_reading = new(StringComparer.Ordinal);
+    private readonly SortedDictionary<string, int> m_leftOut = new(StringComparer.Ordinal);
+    private readonly SortedDictionary<string, int> m_madeEmpty = new(StringComparer.Ordinal);
+
+    private EgSceneReader(
+        EgMeshNames meshes,
+        bool names,
+        Action<string> log)
+    {
+        m_meshes = meshes;
+        m_names = names;
+        m_log = log;
+    }
+
+    /// <summary>
+    /// Reads the scene at path (res:// or absolute). meshes names the drawables' meshes; with
+    /// names false only the prefabs, which the instances need, are named in the file.
+    /// </summary>
+    public static EgSceneFile Read(
+        string path,
+        EgMeshNames meshes,
+        bool names,
+        Action<string> log)
+    {
+        var reader = new EgSceneReader(meshes, names, log);
+        Node root = Instantiate(path, path);
+        try
+        {
+            EgSceneNode? converted = reader.Convert(root, root, $"{path}: {root.Name}", Transform3D.Identity, Tree.Static, true);
+            if (converted != null)
+                reader.m_file.Static = converted;
+        }
+        finally
+        {
+            root.Free();
+        }
+
+        if (reader.m_uses.Count > 0)
+            log($"{path}: prefabs {string.Join(", ", reader.m_file.Prefab.Children.Select(p => $"{p.Name} x{reader.m_uses[p.Name!]}"))}");
+        if (reader.m_madeEmpty.Count > 0)
+            log($"{path}: exported as empty nodes: {Counted(reader.m_madeEmpty)}");
+        if (reader.m_leftOut.Count > 0)
+            log($"{path}: left out, with nothing in them to export: {Counted(reader.m_leftOut)}");
+        return reader.m_file;
+    }
+
+    private static string Counted(SortedDictionary<string, int> classes)
+    {
+        return string.Join(", ", classes.Select(c => $"{c.Value} {c.Key}"));
+    }
+
+    private static Node Instantiate(
+        string path,
+        string where)
+    {
+        // where is the path itself for the scene being exported, and the instancing node for a prefab.
+        string what = where == path ? path : $"{where}: {path}";
+        if (!ResourceLoader.Exists(path))
+            throw new EgSceneException($"{what}: no such scene, or not imported yet (godot --headless --import, which make runs)");
+        PackedScene? scene = ResourceLoader.Load(path) as PackedScene;
+        if (scene == null)
+            throw new EgSceneException($"{what}: not a scene");
+        Node? root = scene.Instantiate();
+        if (root == null)
+            throw new EgSceneException($"{what}: a scene with no nodes");
+        return root;
+    }
+
+    /// <summary>
+    /// A node and all under it as a node of the file, or null if it is not to be one. top is the
+    /// root of the scene the node was made from, which is the node itself when isTop; toParent
+    /// takes the parent's space to that of the scene's root, for a node that leaves its parent
+    /// for the dynamic tree.
+    /// </summary>
+    private EgSceneNode? Convert(
+        Node node,
+        Node top,
+        string where,
+        Transform3D toParent,
+        Tree tree,
+        bool isTop)
+    {
+        Node3D? spatial = node as Node3D;
+        if (spatial == null && !isTop)
+        {
+            // Godot gives a Node3D whose parent is not one its transform in the world, so what is
+            // under a plain Node cannot be exported under that node's parent as it is.
+            Node3D? inside = FirstSpatial(node);
+            if (inside != null)
+                throw new EgSceneException($"{where}: is a {node.GetClass()}, not a Node3D, and has the Node3D \"{inside.Name}\" under it, which Godot then places in the world and not under its parents; make this node a Node3D");
+            Count(m_leftOut, node.GetClass());
+            return null;
+        }
+        if (spatial != null && spatial.TopLevel && !isTop)
+            throw new EgSceneException($"{where}: has Top Level set, so Godot places it in the world and not under its parent; untick it");
+
+        Transform3D local = spatial?.Transform ?? Transform3D.Identity;
+        Transform3D toNode = toParent * local;
+
+        // A dynamic node leaves the tree it is in for the dynamic tree's root, keeping its place.
+        bool isDynamic = node.IsInGroup(DynamicGroup);
+        if (isDynamic && tree == Tree.Static)
+        {
+            EgSceneNode? moved = Fill(node, top, where, toNode, toNode, Tree.Dynamic, isTop);
+            if (moved != null)
+                m_file.Dynamic.Children.Add(moved);
+            return null;
+        }
+        if (isDynamic && tree == Tree.Prefab && !isTop)
+            m_log($"warning: {where} is in the group \"{DynamicGroup}\" inside a prefab, where nothing is dynamic; exported as the rest of the prefab is");
+
+        return Fill(node, top, where, local, toNode, tree, isTop);
+    }
+
+    /// <summary>Convert()'s second half: the node with the transform it is to have.</summary>
+    private EgSceneNode? Fill(
+        Node node,
+        Node top,
+        string where,
+        Transform3D transform,
+        Transform3D toNode,
+        Tree tree,
+        bool isTop)
+    {
+        var result = new EgSceneNode();
+        bool isPrefabRoot = tree == Tree.Prefab && isTop;
+        // In the prefab tree a name is what an instance asks for, so only the prefabs have one.
+        if (m_names && tree != Tree.Prefab)
+            result.Name = node.Name;
+        // A prefab is placed by the node that instances it, whose transform and visibility this
+        // one's are in the scene; here it is the prefab's own space.
+        if (!isPrefabRoot)
+        {
+            result.Transform = Decompose(transform, where);
+            result.Hidden = node is Node3D { Visible: false };
+        }
+
+        bool isInstance = !isTop && !string.IsNullOrEmpty(node.SceneFilePath) && !top.IsEditableInstance(node);
+        if (isInstance)
+        {
+            result.Type = EgSceneNodeType.Instance;
+            result.Prefab = PrefabOf(node.SceneFilePath, where);
+        }
+        else if (node is MeshInstance3D drawable)
+        {
+            if (drawable.Mesh == null)
+            {
+                m_log($"warning: {where} has no mesh");
+            }
+            else
+            {
+                uint layers = drawable.Layers;
+                if ((layers & ~0xFFFFu) != 0)
+                    throw new EgSceneException($"{where}: is on a render layer above 16 (the layers are 0x{layers:X}); they become the dispatch mask, which has 16 bits");
+                result.Type = EgSceneNodeType.Drawable;
+                result.Mesh = m_meshes.Find(drawable.Mesh, where);
+                result.Dispatch = (int)layers;
+            }
+        }
+
+        foreach (Node child in node.GetChildren())
+        {
+            // An instance's nodes are the prefab's; what the scene added under it is the scene's.
+            if (isInstance && child.Owner == node)
+                continue;
+            EgSceneNode? converted = Convert(child, top, $"{where}/{child.Name}", toNode, tree, false);
+            if (converted != null)
+                result.Children.Add(converted);
+        }
+
+        if (result.Type == EgSceneNodeType.Empty && !isTop && node.GetClass() != "Node3D")
+        {
+            if (result.Children.Count == 0)
+            {
+                Count(m_leftOut, node.GetClass());
+                return null;
+            }
+            Count(m_madeEmpty, node.GetClass());
+        }
+        return result;
+    }
+
+    /// <summary>The name of the prefab an instanced scene is, exporting it first if this is its first use.</summary>
+    private string PrefabOf(
+        string scenePath,
+        string where)
+    {
+        if (m_prefabOfScene.TryGetValue(scenePath, out string? known))
+        {
+            ++m_uses[known];
+            return known;
+        }
+        if (!m_reading.Add(scenePath))
+            throw new EgSceneException($"{where}: {scenePath} instances itself");
+
+        string name = Path.GetFileNameWithoutExtension(scenePath);
+        if (m_sceneOfPrefab.TryGetValue(name, out string? other))
+            throw new EgSceneException($"{where}: {scenePath} and {other} would both be the prefab \"{name}\"; rename one");
+
+        Node root = Instantiate(scenePath, where);
+        try
+        {
+            // The prefabs it instances are exported, and so added to the tree, before it is: an
+            // instance in the prefab tree can only name a prefab that ends before it.
+            EgSceneNode prefab = Convert(root, root, $"{scenePath}: {root.Name}", Transform3D.Identity, Tree.Prefab, true)!;
+            prefab.Name = name;
+            m_file.Prefab.Children.Add(prefab);
+        }
+        finally
+        {
+            root.Free();
+        }
+
+        m_reading.Remove(scenePath);
+        m_prefabOfScene.Add(scenePath, name);
+        m_sceneOfPrefab.Add(name, scenePath);
+        m_uses.Add(name, 1);
+        return name;
+    }
+
+    private static EgSceneTransform Decompose(
+        Transform3D transform,
+        string where)
+    {
+        Basis basis = transform.Basis;
+        return EgSceneTransform.FromMatrix(
+            [basis.Column0.X, basis.Column0.Y, basis.Column0.Z],
+            [basis.Column1.X, basis.Column1.Y, basis.Column1.Z],
+            [basis.Column2.X, basis.Column2.Y, basis.Column2.Z],
+            [transform.Origin.X, transform.Origin.Y, transform.Origin.Z],
+            where);
+    }
+
+    private static Node3D? FirstSpatial(Node node)
+    {
+        foreach (Node child in node.GetChildren())
+        {
+            if (child is Node3D spatial)
+                return spatial;
+            Node3D? deeper = FirstSpatial(child);
+            if (deeper != null)
+                return deeper;
+        }
+        return null;
+    }
+
+    private static void Count(
+        SortedDictionary<string, int> classes,
+        string name)
+    {
+        classes[name] = classes.GetValueOrDefault(name) + 1;
+    }
+}
