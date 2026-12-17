@@ -12,7 +12,7 @@ Original Stanford Bunny model: 83,955 strip-verts, 69,451 triangles. Phong light
 
 ## Project Goal
 
-The initial idea for this was an experiment: point Claude at the official PS2 technical manuals, instruct it to do a deep analysis of them and map the hardware to the timespan-centric design from Spock.   All the manuals are publicly available and copies of them are in /docs/manuals.
+The initial idea for this was an experiment: point Claude at the official PS2 technical manuals, instruct it to do a deep analysis of them and map the hardware to the timespan-centric design from Spock.   All the manuals are publicly available.
 
 It did an excellent job and I think the code structure is well suited to the PS2.  I had a suspicion it might be, since while I was writing Spock I was frequently reminded of the complex architecture of the PS2 with its multiple DMA paths and VU processors.
 
@@ -110,7 +110,7 @@ The Makefiles put the toolchain on `PATH` themselves, so no exports are needed i
 make
 ```
 
-builds the libraries in `endgame/` (`libegcore.a`, `libeggraphics.a` and the rest, see [t100](tickets/t100_library_split.md)), exports the assets from the Godot project (`make assets` does that step alone) and then builds the samples. The build is out of tree, in `../build/endgame/{endgame,assets,samples,tests}` next to the checkout; `make BUILD_ROOT=/some/dir` puts it elsewhere. The sample ELFs land in `../build/endgame/samples/`:
+builds the libraries in `endgame/` (`libegcore.a`, `libeggraphics.a` and the rest, see t100), exports the assets from the Godot project (`make assets` does that step alone) and then builds the samples. The build is out of tree, in `../build/endgame/{endgame,assets,samples,tests}` next to the checkout; `make BUILD_ROOT=/some/dir` puts it elsewhere. The sample ELFs land in `../build/endgame/samples/`:
 
 | ELF                  | Built from                                                   |
 | -------------------- | ------------------------------------------------------------ |
@@ -175,7 +175,7 @@ The mesh is exported as triangle strips, with the vertices laid out in groups of
 
 #### Scenes
 
-Scenes have an `EgSceneExport` metadata resource next to them: the scene, and whether the nodes' names go into the file.  The export writes one `.esc` file per resource: the JSON text of [t005](tickets/t005_scene.md), with its static, dynamic and prefab trees, which `eg::scene::Scene` loads.
+Scenes have an `EgSceneExport` metadata resource next to them: the scene, and whether the nodes' names go into the file.  The export writes one `.esc` file per resource: the JSON text of t005, with its static, dynamic and prefab trees, which `eg::scene::Scene` loads.
 
 - A node is static unless it is in the Godot group `dynamic`.  A dynamic node moves to the dynamic tree with everything under it, and keeps its place in the world.
 - A scene instanced in the scene is a prefab: exported once, named after its file, and each node that instances it is an `instance`.  With **Editable Children** ticked its nodes are exported in place instead.
@@ -251,7 +251,7 @@ Running on a console (ps2link and `ps2client` come with the toolchain) has not b
 
 ### Microcode Reports
 
-openvcl reports the scheduled cost of any vsm, which is how the cycle counts in `tickets/t001_spinning_cube.md` were measured:
+openvcl reports the scheduled cost of any vsm, which is how the cycle counts in t001 were measured:
 
 ```bash
 openvcl --cost --cost-loop groupLoop=9 ../build/endgame/samples/s01_cube_vu1_prog.vsm
