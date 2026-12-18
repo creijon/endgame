@@ -3,6 +3,11 @@
 
 #include "graphics/renderer.h"
 
+#include "core/debug.h"
+#include "graphics/dispatch_list.h"
+
+#include <utility>
+
 namespace eg::graphics {
 
 Renderer::Renderer(
@@ -32,12 +37,59 @@ Renderer::Renderer(
     p.ad(gs::XYZ2, gs::xyz(x0, y0, 0));
     p.ad(gs::XYZ2, gs::xyz(x1, y1, 0));
     p.ad(gs::TEST_1, gs::depthTest(gs::ZTest::gequal));
+
+    m_dispatchLists[0] = std::make_unique<DispatchList>();
+}
+
+Renderer::~Renderer() = default;
+
+void Renderer::setDispatchList(
+    size_t index,
+    std::unique_ptr<DispatchList> list)
+{
+    EG_ASSERT(index < DISPATCH_LISTS);
+    m_dispatchLists[index] = std::move(list);
+}
+
+void Renderer::setTables(
+    std::span<const Material> materials,
+    std::span<const Mesh> meshes)
+{
+    m_materials = materials;
+    m_meshes = meshes;
+}
+
+void Renderer::setView(
+    const View &view,
+    const Lighting &lighting)
+{
+    m_view = view;
+    m_lighting = lighting;
 }
 
 void Renderer::recordFrame(FrameState &frame)
 {
     prepare(frame);
     render(frame);
+    // The constants are in the frame's packet now: nothing in the lists is needed.
+    for (const std::unique_ptr<DispatchList> &list : m_dispatchLists)
+    {
+        if (list)
+        {
+            list->reset();
+        }
+    }
+}
+
+void Renderer::drawLists(FrameState &frame)
+{
+    for (const std::unique_ptr<DispatchList> &list : m_dispatchLists)
+    {
+        if (list)
+        {
+            list->render(frame, m_view, m_lighting, m_materials, m_meshes);
+        }
+    }
 }
 
 } // namespace eg::graphics

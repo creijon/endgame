@@ -58,13 +58,16 @@ endif
 # uploads a texture: hw.h's register accessors do nothing off the EE, and the test has a
 # PacketBuffer of its own.
 HOST_GRAPHICS_OBJS := $(BUILD)/host_frame_state.o $(BUILD)/host_dma.o $(BUILD)/host_surface.o \
-	$(BUILD)/host_memory_manager.o $(BUILD)/host_display.o $(BUILD)/host_texture.o
+	$(BUILD)/host_memory_manager.o $(BUILD)/host_display.o $(BUILD)/host_texture.o \
+	$(BUILD)/host_shader.o $(BUILD)/host_dispatch_list.o
 # and the camera controllers, which are plain arithmetic
 HOST_DYNAMICS_OBJS := $(BUILD)/host_camera_controller.o
 # and egGeo's Sphere
 HOST_GEO_OBJS := $(BUILD)/host_geo.o
+# and egIO's file table
+HOST_IO_OBJS := $(BUILD)/host_files.o
 
-$(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o $(HOST_GRAPHICS_OBJS) $(HOST_DYNAMICS_OBJS) $(HOST_GEO_OBJS)
+$(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o $(HOST_GRAPHICS_OBJS) $(HOST_DYNAMICS_OBJS) $(HOST_GEO_OBJS) $(HOST_IO_OBJS)
 	$(CXX) -o $@ $^
 
 $(BUILD)/test_encoders.o: test_encoders.cpp ps2sdk_reference.h
@@ -117,6 +120,10 @@ $(BUILD)/host_%.o: ../endgame/dynamics/src/%.cpp
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/host_%.o: ../endgame/geo/src/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/host_%.o: ../endgame/io/src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -177,6 +184,6 @@ $(BUILD)/ee_chessboard.elf: $(BUILD)/ee_chessboard.o $(CHESSBOARD_OBJS) $(EG_LIB
 clean:
 	rm -rf $(BUILD)
 
--include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_surface.d $(BUILD)/host_memory_manager.d $(BUILD)/host_display.d $(BUILD)/host_texture.d $(BUILD)/host_camera_controller.d $(BUILD)/host_geo.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/ee_chessboard.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d $(BUILD)/esc_dump.d $(BUILD)/test_config.d $(BUILD)/host_config.d
+-include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_surface.d $(BUILD)/host_memory_manager.d $(BUILD)/host_display.d $(BUILD)/host_texture.d $(BUILD)/host_shader.d $(BUILD)/host_dispatch_list.d $(BUILD)/host_camera_controller.d $(BUILD)/host_geo.d $(BUILD)/host_files.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/ee_chessboard.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d $(BUILD)/esc_dump.d $(BUILD)/test_config.d $(BUILD)/host_config.d
 
 .PHONY: all run test-godot ee clean

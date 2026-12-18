@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-// egIO: file serialisation and loading from disc.
-//
-// A placeholder until the first of that is written ([t100]). May use: egCore.
+// egIO: file serialisation and loading from disc ([t100]). May use: egCore.
+// - files.h: files read by name, and embed.inc to link them into an ELF.
 
 #pragma once
 

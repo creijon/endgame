@@ -38,10 +38,6 @@ using namespace eg::graphics;
 using namespace eg::app;
 using namespace ee_mesh;
 
-extern "C" {
-extern const uint8_t stanford_bunny_ems[]; // samples/src/s04_assets.S
-}
-
 namespace {
 
 // The worst differences between VU1 and the model, in the units of the fields.
@@ -313,7 +309,7 @@ int main()
     Foundry foundry(display.standard);
     Presenter presenter(foundry, display);
 
-    const Mesh mesh(stanford_bunny_ems);
+    const Mesh mesh(embeddedFile("stanford-bunny.ems")); // samples/src/s04_assets.S
     EG_ASSERT(bunny_vu1::draws(mesh));
     foundry.uploadVU1Program(bunny_vu1_CodeStart, bunny_vu1_CodeEnd, bunny_vu1::PROGRAM_START);
     foundry.writeBackDataCache();

@@ -5,12 +5,21 @@
 
 #include "graphics/foundry.h"
 #include "graphics/frame_state.h"
+#include "graphics/material.h"
+#include "graphics/mesh.h"
 #include "graphics/packet_buffer.h"
 #include "graphics/presenter.h"
+#include "graphics/shader.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <span>
 
 namespace eg::graphics {
+
+class DispatchList;
 
 struct ClearColor
 {
@@ -24,12 +33,14 @@ struct ClearColor
 class Renderer
 {
 public:
+    static constexpr size_t DISPATCH_LISTS = 16;
+
     Renderer(
         Foundry &foundry,
         const Presenter &presenter,
         Path path,
         ClearColor clear);
-    virtual ~Renderer() = default;
+    virtual ~Renderer();
 
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
@@ -40,12 +51,38 @@ public:
     // GS packet that clears colour and depth of the back buffer.
     const Packet &clearPacket() const { return m_clear.packet(); }
 
-    // Writes the frame's content into frame.packet(): prepare() first, then render().
+    // What a list's content words index. The app owns them, for longer than the renderer.
+    void setTables(
+        std::span<const Material> materials,
+        std::span<const Mesh> meshes);
+    // The frame's view and light, which the app sets after its cull.
+    void setView(
+        const View &view,
+        const Lighting &lighting);
+
+    // The dispatch lists ([t007]):
+    // - one slot for each bit of a node's dispatch mask;
+    // - the app's cull fills them, and recordFrame() empties them once the frame is recorded.
+    // Null for an empty slot.
+    DispatchList *dispatchList(size_t index) const
+    {
+        return index < DISPATCH_LISTS ? m_dispatchLists[index].get() : nullptr;
+    }
+
+    // Writes the frame's content into frame.packet(): prepare(), then render(), then empties the
+    // dispatch lists.
     void recordFrame(FrameState &frame);
 
 protected:
     virtual void prepare(FrameState &) {}
     virtual void render(FrameState &frame) = 0;
+
+    // Slot 0 starts with a plain DispatchList. A subclass sets its own in its constructor.
+    void setDispatchList(
+        size_t index,
+        std::unique_ptr<DispatchList> list);
+    // Draws the lists in slot order, with the tables, view and light set above.
+    void drawLists(FrameState &frame);
 
     Foundry &m_foundry;
     Extent m_extent;
@@ -56,6 +93,11 @@ protected:
 private:
     Path m_path;
     PacketBuffer m_clear;
+    std::array<std::unique_ptr<DispatchList>, DISPATCH_LISTS> m_dispatchLists;
+    std::span<const Material> m_materials;
+    std::span<const Mesh> m_meshes;
+    View m_view{};
+    Lighting m_lighting;
 };
 
 } // namespace eg::graphics

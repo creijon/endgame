@@ -1,0 +1,13 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/models/stanford-bunny.obj" id="1_bunny"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_bunny"]
+albedo_color = Color(0.56, 0.44, 0.35, 1)
+roughness = 0.5
+
+[node name="Bunny" type="Node3D"]
+
+[node name="Bunny" type="MeshInstance3D" parent="."]
+material_override = SubResource("StandardMaterial3D_bunny")
+mesh = ExtResource("1_bunny")

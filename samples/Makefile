@@ -45,13 +45,11 @@ CONFIG_OBJ := $(BUILD)/config.o
 UVMAPPING_ETX := $(ASSETS)/uvmapping.etx
 
 # Meshes are .ems files from the same export: a header and a DMA chain for VIF1 that unpacks the
-# mesh a packet at a time and runs a microprogram on each. s04_assets.S embeds the bunny's and
-# s02_assets.S the checkerboard's.
-BUNNY_EMS := $(ASSETS)/stanford-bunny.ems
-CHECKERBOARD_EMS := $(ASSETS)/checkerboard.ems
-
-# Scenes are .esc files from the same export: JSON text that names its meshes, which
-# eg::scene::Scene loads. s05_assets.S embeds the chess scene's and the seven meshes it names.
+# mesh a packet at a time and runs a microprogram on each. Scenes are .esc files: JSON text that
+# names its meshes. The App loads a scene and its meshes by name from files (io/files.h), which
+# s02_assets.S, s04_assets.S and s05_assets.S link into the ELFs with io/embed.inc.
+CLIPPING_ASSETS := $(ASSETS)/clipping.esc $(ASSETS)/checkerboard.ems
+BUNNY_ASSETS := $(ASSETS)/bunny.esc $(ASSETS)/stanford-bunny.ems
 CHESS_ASSETS := $(ASSETS)/chess.esc \
 	$(foreach mesh,chessboard pawn rook knight bishop queen king,$(ASSETS)/$(mesh).ems)
 
@@ -103,15 +101,15 @@ $(BUILD)/s01_cube_vu1.elf: $(BUILD)/s01_cube_vu1.o $(BUILD)/s01_cube_vu1_prog.o 
 $(BUILD)/s01_cube_vu1_hand.elf: $(BUILD)/s01_cube_vu1_hand.o $(BUILD)/s01_cube_vu1_hand_prog.o $(CONFIG_OBJ) $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s01_cube_vu1_hand.o $(BUILD)/s01_cube_vu1_hand_prog.o $(CONFIG_OBJ) $(EE_LIBS)
 
-# s02: the checkerboard, VU1 (PATH1) only, with the mesh embedded. The controller is read through
-# the ps2sdk's libpad, which egInput's Controller wraps.
+# s02: the checkerboard, VU1 (PATH1) only, with its scene and mesh embedded. The controller is read
+# through the ps2sdk's libpad, which egInput's Controller wraps.
 $(BUILD)/s02_clipping.o: src/s02_clipping.cpp
 	@mkdir -p $(dir $@)
 	$(EE_CXX) $(EE_CXXFLAGS) -DCLIPPING_MAX_FRAMES=$(MAX_FRAMES) -MMD -MP -c $< -o $@
 
-$(BUILD)/s02_assets.o: src/s02_assets.S $(CHECKERBOARD_EMS)
+$(BUILD)/s02_assets.o: src/s02_assets.S $(CLIPPING_ASSETS)
 	@mkdir -p $(dir $@)
-	$(EE_CXX) -DCHECKERBOARD_EMS=$(CHECKERBOARD_EMS) -c $< -o $@
+	$(EE_CXX) $(EG_INCLUDES) -DASSETS=$(ASSETS) -c $< -o $@
 
 $(BUILD)/s02_clipping.elf: $(BUILD)/s02_clipping.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s02_assets.o $(CONFIG_OBJ) $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s02_clipping.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s02_assets.o $(CONFIG_OBJ) $(EE_LIBS)
@@ -135,14 +133,14 @@ $(BUILD)/s03_textured_cube.elf: $(BUILD)/s03_textured_cube.o $(BUILD)/s03_assets
 $(BUILD)/s03_textured_cube_vu1.elf: $(BUILD)/s03_textured_cube_vu1.o $(BUILD)/s03_textured_cube_vu1_prog.o $(BUILD)/s03_assets.o $(CONFIG_OBJ) $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s03_textured_cube_vu1.o $(BUILD)/s03_textured_cube_vu1_prog.o $(BUILD)/s03_assets.o $(CONFIG_OBJ) $(EE_LIBS)
 
-# s04: the bunny, VU1 (PATH1) only, with the mesh embedded.
+# s04: the bunny, VU1 (PATH1) only, with its scene and mesh embedded.
 $(BUILD)/s04_bunny.o: src/s04_bunny.cpp
 	@mkdir -p $(dir $@)
 	$(EE_CXX) $(EE_CXXFLAGS) -DBUNNY_MAX_FRAMES=$(MAX_FRAMES) -MMD -MP -c $< -o $@
 
-$(BUILD)/s04_assets.o: src/s04_assets.S $(BUNNY_EMS)
+$(BUILD)/s04_assets.o: src/s04_assets.S $(BUNNY_ASSETS)
 	@mkdir -p $(dir $@)
-	$(EE_CXX) -DBUNNY_EMS=$(BUNNY_EMS) -c $< -o $@
+	$(EE_CXX) $(EG_INCLUDES) -DASSETS=$(ASSETS) -c $< -o $@
 
 $(BUILD)/s04_bunny.elf: $(BUILD)/s04_bunny.o $(BUILD)/s04_bunny_vu1_prog.o $(BUILD)/s04_assets.o $(CONFIG_OBJ) $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s04_bunny.o $(BUILD)/s04_bunny_vu1_prog.o $(BUILD)/s04_assets.o $(CONFIG_OBJ) $(EE_LIBS)
@@ -155,7 +153,7 @@ $(BUILD)/s05_chessboard.o: src/s05_chessboard.cpp
 
 $(BUILD)/s05_assets.o: src/s05_assets.S $(CHESS_ASSETS)
 	@mkdir -p $(dir $@)
-	$(EE_CXX) -DASSETS=$(ASSETS) -c $< -o $@
+	$(EE_CXX) $(EG_INCLUDES) -DASSETS=$(ASSETS) -c $< -o $@
 
 $(BUILD)/s05_chessboard.elf: $(BUILD)/s05_chessboard.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s05_chessboard_vu1_prog.o $(BUILD)/s05_assets.o $(CONFIG_OBJ) $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s05_chessboard.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s05_chessboard_vu1_prog.o $(BUILD)/s05_assets.o $(CONFIG_OBJ) $(EE_LIBS)

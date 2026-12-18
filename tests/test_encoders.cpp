@@ -22,15 +22,19 @@
 #include "dynamics/camera_controller.h"
 #include "geo/geo.h"
 #include "graphics/camera.h"
+#include "graphics/dispatch_list.h"
 #include "graphics/display.h"
 #include "graphics/frame_state.h"
 #include "graphics/hw.h"
 #include "graphics/memory_manager.h"
+#include "graphics/material.h"
 #include "graphics/mesh.h"
 #include "graphics/packet.h"
+#include "graphics/shader.h"
 #include "graphics/surface.h"
 #include "graphics/texture.h"
 #include "input/controller.h"
+#include "io/files.h"
 #include "ps2sdk_reference.h"
 #include "s02_clipping_vu1.h"
 #include "s04_bunny_vu1.h"
@@ -44,6 +48,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace {
@@ -2729,6 +2735,179 @@ void testFrustum()
     CHECK(!turned.contains(Sphere{{0, 0, -10}, 1.0f}));
 }
 
+// A shader's upload chain: an MPG of 256 instructions at most behind each cnt tag, the clipped
+// program behind the plain one, a ret at the end.
+void testShaderUpload()
+{
+    struct Plain final : Shader
+    {
+        using Shader::Shader;
+        bool draws(const Mesh &) const override { return true; }
+        void begin(
+            FrameState &,
+            const View &,
+            const Lighting &) override
+        {
+        }
+        void draw(
+            FrameState &,
+            const Transform &,
+            const Mesh &,
+            bool) override
+        {
+        }
+    };
+    std::vector<uint64_t> code(300 + 45);
+    for (uint32_t i = 0; i < code.size(); ++i)
+        code[i] = 0x1000000000ull * i + i;
+    const Plain shader(std::span<const uint64_t>(code.data(), 300), std::span<const uint64_t>(code.data() + 300, 45));
+    CHECK_EQ(shader.instructions(), 345);
+    CHECK_EQ(shader.clippedEntry(), 300);
+
+    const Qword *q = shader.upload();
+    CHECK_EQ(q[0].lo, dma::tag(128, dma::Id::cnt));
+    CHECK_EQ(q[0].hi, dword(vif::nop(), vif::mpg(256, 0)));
+    CHECK(std::memcmp(q + 1, code.data(), 256 * 8) == 0);
+    q += 1 + 128;
+    CHECK_EQ(q[0].lo, dma::tag(22, dma::Id::cnt));
+    CHECK_EQ(q[0].hi, dword(vif::nop(), vif::mpg(44, 256)));
+    CHECK(std::memcmp(q + 1, code.data() + 256, 44 * 8) == 0);
+    q += 1 + 22;
+    // 45 instructions: 23 qwords, the last half a NOP pair.
+    CHECK_EQ(q[0].lo, dma::tag(23, dma::Id::cnt));
+    CHECK_EQ(q[0].hi, dword(vif::nop(), vif::mpg(45, 300)));
+    CHECK(std::memcmp(q + 1, code.data() + 300, 45 * 8) == 0);
+    CHECK_EQ(q[23].hi, 0);
+    q += 1 + 23;
+    CHECK_EQ(q[0].lo, dma::tag(0, dma::Id::ret));
+
+    // No clipped program: the plain one is both.
+    const Plain alone(std::span<const uint64_t>(code.data(), 3));
+    CHECK_EQ(alone.clippedEntry(), Shader::PLAIN_ENTRY);
+    CHECK_EQ(alone.upload()[0].lo, dma::tag(2, dma::Id::cnt));
+    CHECK_EQ(alone.upload()[3].lo, dma::tag(0, dma::Id::ret));
+}
+
+// The order a dispatch list draws in: sorted by content word, one upload and begin() a run of a
+// shader, bindMaterial() a change of material, a FLUSH after every drawable.
+void testDispatchList()
+{
+    std::string log;
+    struct Logged final : Shader
+    {
+        Logged(
+            std::span<const uint64_t> code,
+            char name,
+            std::string &log)
+            : Shader(code)
+            , name(name)
+            , log(log)
+        {
+        }
+        bool draws(const Mesh &) const override { return true; }
+        void begin(
+            FrameState &,
+            const View &,
+            const Lighting &) override
+        {
+            log += name;
+            log += ':';
+        }
+        void bindMaterial(
+            FrameState &frame,
+            const Material &material) override
+        {
+            log += 'm';
+            Shader::bindMaterial(frame, material);
+        }
+        void draw(
+            FrameState &frame,
+            const Transform &transform,
+            const Mesh &,
+            bool clipped) override
+        {
+            log += clipped ? 'C' : 'd';
+            log += (char)('0' + (int)transform.position.x);
+            frame.call(chain);
+        }
+
+        char name;
+        std::string &log;
+        const Qword *chain = nullptr;
+    };
+
+    static const uint64_t code[4] = {};
+    Logged a(code, 'a', log);
+    Logged b(code, 'b', log);
+    const MeshFile file0, file1;
+    const Mesh meshes[2] = {Mesh(file0.bytes), Mesh(file1.bytes)};
+    a.chain = meshes[0].chain();
+    b.chain = meshes[1].chain();
+
+    std::vector<Material> materials;
+    materials.emplace_back(a);    // 0
+    materials.emplace_back(b);    // 1
+    materials.emplace_back(b, 2); // 2: with a chain
+    Packet &chain = materials[2].chainPacket();
+    chain.qword(dma::tag(1, dma::Id::ret), dword(vif::nop(), vif::nop()));
+    chain.qword(0, 0);
+
+    DispatchList list;
+    const auto at = [](float x) {
+        Transform t;
+        t.position.x = x;
+        return t;
+    };
+    list.add(at(1), DispatchList::content(2, 1));
+    list.add(at(2), DispatchList::content(0, 1), DispatchList::clipped);
+    list.add(at(3), DispatchList::content(1, 0));
+    list.add(at(4), DispatchList::content(2, 0));
+    list.add(at(5), DispatchList::content(0, 0));
+    CHECK_EQ(list.size(), 5);
+
+    FrameState frame(256);
+    Packet &p = frame.packet();
+    frame.contentTag = p.reserveQwords(1);
+    frame.contentStart = p.qwords();
+    const uint32_t first = frame.contentTag;
+    list.render(frame, View{}, Lighting{}, materials, std::span<const Mesh>(meshes, 2));
+    CHECK(log == "a:md5C2b:md3md4d1");
+
+    // What the frame calls, in order, and the FLUSHes between.
+    std::vector<uint32_t> calls;
+    uint32_t flushes = 0;
+    for (uint32_t at = first; at != frame.contentTag;)
+    {
+        const uint64_t tag = p.data()[at].lo;
+        CHECK_EQ(tag >> 28 & 7, (uint64_t)dma::Id::call);
+        calls.push_back((uint32_t)(tag >> 32));
+        const uint32_t qwc = (uint32_t)(tag & 0xFFFF);
+        uint32_t words[4];
+        for (uint32_t i = 1; i <= qwc; ++i)
+        {
+            std::memcpy(words, p.data() + at + i, sizeof words);
+            for (uint32_t w : words)
+                flushes += w == vif::flush();
+        }
+        at += 1 + qwc;
+    }
+    uint32_t tail[4];
+    std::memcpy(tail, p.data() + frame.contentTag + 1, sizeof tail);
+    flushes += tail[0] == vif::flush();
+    const uint32_t up = mem::physical(a.upload()), bp = mem::physical(b.upload());
+    const uint32_t m0 = mem::physical(meshes[0].chain()), m1 = mem::physical(meshes[1].chain());
+    const uint32_t mat = mem::physical(materials[2].chain());
+    const std::vector<uint32_t> want = {up, m0, m0, bp, m1, mat, m1, m1};
+    CHECK(calls == want);
+    CHECK_EQ(flushes, 5);
+
+    // Disabled: nothing drawn.
+    log.clear();
+    list.disable();
+    list.render(frame, View{}, Lighting{}, materials, std::span<const Mesh>(meshes, 2));
+    CHECK(log.empty());
+}
+
 void testTransform()
 {
     const auto close = [](const Vec3 &a, const Vec3 &b) {
@@ -2909,6 +3088,26 @@ PacketBuffer::~PacketBuffer() { std::free(m_raw); }
 
 } // namespace eg
 
+// The table io/embed.inc writes, as EmbeddedFiles reads it: whole names, the bytes in place.
+void testEmbeddedFiles()
+{
+    alignas(16) static const uint8_t a[32] = {1, 2, 3};
+    alignas(16) static const uint8_t b[16] = {4};
+    const eg::io::EmbeddedFiles::Entry table[] = {{"a.ems", a, a + 32}, {"b.esc", b, b + 5}};
+    eg::io::EmbeddedFiles files(table);
+    std::span<const uint8_t> got = files.read("a.ems");
+    CHECK(got.data() == a);
+    CHECK_EQ(got.size(), 32);
+    got = files.read("b.esc");
+    CHECK(got.data() == b);
+    CHECK_EQ(got.size(), 5);
+    CHECK(files.read("c.ems").empty());
+    CHECK(files.read("a").empty());
+    CHECK(files.read("a.ems2").empty());
+    // three words, as eg_embed writes them
+    CHECK_EQ(sizeof(eg::io::EmbeddedFiles::Entry), 3 * sizeof(void *));
+}
+
 int main()
 {
     testGSEncoders();
@@ -2942,6 +3141,9 @@ int main()
     testFrustum();
     testSceneNode();
     testControllerSticks();
+    testShaderUpload();
+    testDispatchList();
+    testEmbeddedFiles();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

@@ -1,4 +1,4 @@
-# egIO: file serialisation and loading from disc. A placeholder. See ../common.mk.
+# egIO: file serialisation and loading from disc. See ../common.mk.
 
 LIBRARY := io
 DEPENDS := core

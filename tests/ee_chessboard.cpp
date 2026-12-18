@@ -42,16 +42,6 @@ using namespace eg::graphics;
 using namespace eg::app;
 using namespace ee_mesh;
 
-extern "C" {
-// samples/src/s05_assets.S
-extern const uint8_t pawn_ems[];
-extern const uint8_t rook_ems[];
-extern const uint8_t knight_ems[];
-extern const uint8_t bishop_ems[];
-extern const uint8_t queen_ems[];
-extern const uint8_t king_ems[];
-}
-
 namespace {
 
 // The sample's view and light (s05_chessboard.cpp).
@@ -202,7 +192,7 @@ uint32_t compareBuffer(
 
 // A camera on a mesh: where it is and what it looks at, both from the middle of the mesh's sphere
 // in the sphere's radii, and which side's material the mesh has.
-struct View final
+struct Viewpoint final
 {
     const char *name;
     Vec3 eye;
@@ -316,7 +306,7 @@ Tally testPackets(
 Tally testView(
     const Piece *pieces,
     uint32_t pieceCount,
-    const View &view,
+    const Viewpoint &view,
     Extent extent,
     float depthMax,
     uint32_t program)
@@ -465,9 +455,11 @@ int main()
     const Extent extent = presenter.extent();
     const float depthMax = presenter.depthMax();
 
+    // The files samples/src/s05_assets.S links in.
     Piece pieces[] = {
-        {"pawn", pawn_ems, {}, {}},     {"rook", rook_ems, {}, {}},   {"knight", knight_ems, {}, {}},
-        {"bishop", bishop_ems, {}, {}}, {"queen", queen_ems, {}, {}}, {"king", king_ems, {}, {}},
+        {"pawn", embeddedFile("pawn.ems"), {}, {}},     {"rook", embeddedFile("rook.ems"), {}, {}},
+        {"knight", embeddedFile("knight.ems"), {}, {}}, {"bishop", embeddedFile("bishop.ems"), {}, {}},
+        {"queen", embeddedFile("queen.ems"), {}, {}},   {"king", embeddedFile("king.ems"), {}, {}},
     };
     constexpr uint32_t PIECES = sizeof pieces / sizeof pieces[0];
     uint32_t packetTotal = 0;
@@ -496,17 +488,17 @@ int main()
     const float sideAngle = std::atan(sideTangent);
 
     // From across the board: the whole piece is in view and all of it is drawn.
-    const View across{"from across the board", {5.0f, -4.0f, 2.5f}, {0, 0, 0}, WHITE_PIECES};
+    const Viewpoint across{"from across the board", {5.0f, -4.0f, 2.5f}, {0, 0, 0}, WHITE_PIECES};
     const Tally acrossTally = testView(pieces, PIECES, across, extent, depthMax, ELSEWHERE);
     checkEq(acrossTally.drawn, acrossTally.triangles, "from across the board every triangle is drawn");
 
     // Close enough for the near plane to go through the piece.
-    const View close{"up close", {0.27f, -0.13f, 0.05f}, {0, 0, 0}, BLACK_PIECES};
+    const Viewpoint close{"up close", {0.27f, -0.13f, 0.05f}, {0, 0, 0}, BLACK_PIECES};
     const Tally closeTally = testView(pieces, PIECES, close, extent, depthMax, ELSEWHERE);
     check(closeTally.drawn > 0 && closeTally.leftOutNearFar > 0, "up close some is drawn and some is too near");
 
     // From the middle of the piece: it is all round the camera, behind it as well.
-    const View inside{"from inside", {0, 0, 0}, {0.5f, -0.3f, 0.1f}, WHITE_PIECES};
+    const Viewpoint inside{"from inside", {0, 0, 0}, {0.5f, -0.3f, 0.1f}, WHITE_PIECES};
     const Tally insideTally = testView(pieces, PIECES, inside, extent, depthMax, ELSEWHERE);
     check(insideTally.leftOutNearFar > insideTally.drawn, "from inside most of it is too near or behind");
 
@@ -535,7 +527,7 @@ int main()
     // vertices and the model could say nothing of them.
     const Vec3 asideEye{3.0f, -0.55f, 0.3f};
     const float turned = std::atan2(-asideEye.y, asideEye.x) + sideAngle;
-    const View aside{
+    const Viewpoint aside{
         "off to the side",
         asideEye,
         {asideEye.x - std::cos(turned), asideEye.y + std::sin(turned), asideEye.z},
@@ -565,7 +557,7 @@ int main()
 
     // And where every other sample's microprogram is, at the start of micro memory.
     foundry.uploadVU1Program(chessboard_vu1_CodeStart, chessboard_vu1_CodeEnd, 0);
-    const View again{"up close, loaded at 0", close.eye, close.target, close.material};
+    const Viewpoint again{"up close, loaded at 0", close.eye, close.target, close.material};
     const Tally againTally = testView(pieces, PIECES, again, extent, depthMax, 0);
     checkEq(againTally.drawn, closeTally.drawn, "the same triangles are drawn wherever it is loaded");
 

@@ -6,25 +6,24 @@
 //
 // The scene is tools/godot/assets/scenes/chess.tscn, which the Godot project exports as chess.esc
 // with the seven meshes it names (the board and the six pieces, .ems files). s05_assets.S embeds
-// all eight in the ELF. An eg::scene::Scene loads the .esc, asking this file for each mesh by
-// name, and bakes it: 36 nodes, all static, each with its place in the world and a sphere round
-// what it draws ([t005]).
+// all eight in the ELF as files. The App loads chess.esc, and each mesh it names from
+// "<name>.ems", and bakes it: 36 nodes, all static, each with its place in the world and a sphere
+// round what it draws ([t005]).
 //
-// A FRAME is one pass along the scene's static nodes. A drawable whose sphere is in the camera's
-// view is drawn, each with its own constants (its transform, and for a piece its light and
-// material) and a call to its mesh's chain, as s02 and s04 draw their one mesh: 33 meshes at
+// A FRAME is the App's cull, one pass along the scene's static nodes, which adds each drawable
+// whose sphere is in the camera's view to the renderer's dispatch list for its dispatch mask:
+// board, white, black. Each list sorts its drawables by material and draws them: 33 meshes at
 // most, 33,392 triangles. The sixteen pawns are one mesh called sixteen times.
 //
-// HOW A NODE IS DRAWN is its dispatch mask's to say, which the exporter makes of the node's
-// render layers in Godot: a drawable in the scene has a mesh and nothing else. This sample reads
-// three bits of it (Dispatch below). That stands in for materials and for dispatch lists, which
-// are still to come ([t006], [t007]): the nodes are drawn in the scene's order, not sorted.
+// HOW A NODE IS DRAWN is its material's to say. The scene has no materials yet, so this sample
+// picks one from three bits of the dispatch mask (Dispatch below), which the exporter makes of
+// the node's render layers in Godot.
 //
-// TWO MICROPROGRAMS are in micro memory, one behind the other, and each mesh's MSCAL starts its
-// own:
-//   - the board has vertex colours and is drawn by s02's, s02_clipping_vu1.vcl, which cuts its
-//     triangles at the near plane. That microprogram needs triangles that are short beside the
-//     near plane's distance, which is why a square of the board is 6 x 6 quads
+// TWO SHADERS (s02_shaders.h, s05_shaders.h) draw the materials. A list uploads each when it changes to it, so
+// the pieces' is uploaded twice a frame, once for each side's list:
+//   - the board has vertex colours and is drawn by s02's microprogram, s02_clipping_vu1.vcl,
+//     which cuts its triangles at the near plane. That microprogram needs triangles that are
+//     short beside the near plane's distance, which is why a square of the board is 6 x 6 quads
 //     (tools/checkerboard.py);
 //   - the pieces have normals and are drawn by s05_chessboard_vu1.vcl, which lights them as s04's
 //     does and leaves out every triangle that is not wholly inside the GS's coordinate range and
@@ -45,19 +44,20 @@
 #include "config.h"
 #include "core/math.h"
 #include "dynamics/camera_controller.h"
-#include "geo/geo.h"
-#include "graphics/camera.h"
+#include "graphics/dispatch_list.h"
+#include "graphics/material.h"
 #include "graphics/mesh.h"
 #include "input/controller.h"
+#include "io/files.h"
 #include "s02_clipping_vu1.h"
-#include "s05_chessboard_vu1.h"
+#include "s02_shaders.h"
+#include "s05_shaders.h"
 #include "scene/scene.h"
 
 #include <cmath>
 #include <cstdio>
 #include <memory>
-#include <string_view>
-#include <vector>
+#include <utility>
 
 #ifndef CHESSBOARD_MAX_FRAMES
 #define CHESSBOARD_MAX_FRAMES 0 // 0 runs forever
@@ -70,37 +70,12 @@
 #endif
 
 using namespace eg;
-using namespace eg::geo;
 using namespace eg::graphics;
 using namespace eg::input;
 using namespace eg::dynamics;
 using namespace eg::app;
 
-extern "C" {
-// s05_assets.S: the scene's text, and the .ems files
-extern const char chess_esc[];
-extern const char chess_esc_end[];
-extern const uint8_t chessboard_ems[];
-extern const uint8_t pawn_ems[];
-extern const uint8_t rook_ems[];
-extern const uint8_t knight_ems[];
-extern const uint8_t bishop_ems[];
-extern const uint8_t queen_ems[];
-extern const uint8_t king_ems[];
-}
-
 namespace {
-
-// The meshes a scene may name. A drawable node holds its mesh's place in this table.
-struct Model final
-{
-    const char *name; // what the scene calls it: its EgMeshExport resource's file name in Godot
-    const uint8_t *file;
-};
-const Model MODELS[] = {
-    {"chessboard", chessboard_ems}, {"pawn", pawn_ems},   {"rook", rook_ems}, {"knight", knight_ems},
-    {"bishop", bishop_ems},         {"queen", queen_ems}, {"king", king_ems},
-};
 
 // The dispatch masks this sample knows, and the render layers they are in chess.tscn.
 enum Dispatch : uint16_t
@@ -115,7 +90,7 @@ constexpr float ASPECT = 4.0f / 3.0f;
 
 // The board's quads are 1 across (tools/checkerboard.py --divide), so its longest edge is a
 // quad's diagonal, and the near plane is as close as s02's guard band lets it be for triangles
-// that long: guardBandHolds() in s02_clipping_vu1.h, which the renderer asserts. The far plane is
+// that long: guardBandHolds() in s02_clipping_vu1.h, which the app asserts. The far plane is
 // beyond the whole board from anywhere near it.
 constexpr float LONGEST_EDGE = 1.41421356f;
 constexpr float NEAR_DISTANCE = 1.25f;
@@ -124,15 +99,19 @@ constexpr float FAR_DISTANCE = 160.0f;
 // The light: from above, towards white's side and to its right, fixed in the world.
 constexpr Vec3 TO_LIGHT{0.35f, -0.50f, 0.80f}; // normalised where it is used
 
-// A piece's material under that light, in GS colour units: the three sum to 255 at most.
-struct Material final
+// The pieces' materials under that light.
+constexpr chessboard::PiecesShader::Colours WHITE_PIECES{
+    {72.0f, 70.0f, 62.0f}, {150.0f, 146.0f, 132.0f}, {32.0f, 32.0f, 32.0f}};
+constexpr chessboard::PiecesShader::Colours BLACK_PIECES{
+    {14.0f, 14.0f, 16.0f}, {44.0f, 44.0f, 50.0f}, {110.0f, 110.0f, 120.0f}};
+
+// The materials, in shader order: the board's shader first, then the pieces'.
+enum MaterialId : uint32_t
 {
-    float ambient[3];
-    float diffuse[3];
-    float specular[3];
+    boardMaterial = 0,
+    whiteMaterial = 1,
+    blackMaterial = 2,
 };
-constexpr Material WHITE_PIECES{{72.0f, 70.0f, 62.0f}, {150.0f, 146.0f, 132.0f}, {32.0f, 32.0f, 32.0f}};
-constexpr Material BLACK_PIECES{{14.0f, 14.0f, 16.0f}, {44.0f, 44.0f, 50.0f}, {110.0f, 110.0f, 120.0f}};
 
 // The tour: round the board, looking at its middle. It starts above white's side with the whole
 // set in view, comes down to the height of the pieces and in close to them, and goes back up.
@@ -159,35 +138,7 @@ void tour(
     camera.pitch = std::atan2(TOUR_TARGET.z - height, radius);
 }
 
-// Finds the meshes a scene file names among MODELS.
-class EmbeddedMeshes final : public scene::Resolver
-{
-public:
-    explicit EmbeddedMeshes(const std::vector<graphics::Mesh> &meshes)
-        : m_meshes(meshes)
-    {
-    }
-
-    bool findMesh(
-        std::string_view name,
-        Mesh &mesh) override
-    {
-        for (uint32_t i = 0; i < m_meshes.size(); ++i)
-        {
-            if (name != MODELS[i].name)
-                continue;
-            const float *sphere = m_meshes[i].header().sphere;
-            mesh.id = i;
-            mesh.bound = Sphere{{sphere[0], sphere[1], sphere[2]}, sphere[3]};
-            return true;
-        }
-        return false;
-    }
-
-private:
-    const std::vector<graphics::Mesh> &m_meshes;
-};
-
+// Draws the app's dispatch lists, one for each dispatch mask the scene has.
 class ChessboardRenderer : public Renderer
 {
 public:
@@ -202,139 +153,14 @@ public:
                   20,
                   24,
                   36})
-        , m_scene(1) // nothing in this scene moves: the dynamic tree is its root
     {
-        for (const Model &model : MODELS)
-            m_meshes.emplace_back(model.file);
-
-        // Both microprograms: s02's where its draw() starts it, and the pieces' behind it.
-        m_piecesProgram = clipping_vu1::PROGRAM_START + (uint32_t)(clipping_vu1_CodeEnd - clipping_vu1_CodeStart);
-        m_foundry.uploadVU1Program(clipping_vu1_CodeStart, clipping_vu1_CodeEnd, clipping_vu1::PROGRAM_START);
-        m_foundry.uploadVU1Program(chessboard_vu1_CodeStart, chessboard_vu1_CodeEnd, m_piecesProgram);
-
-        EmbeddedMeshes resolver(m_meshes);
-        if (!m_scene.load(std::string_view(chess_esc, (size_t)(chess_esc_end - chess_esc)), resolver))
-        {
-            std::printf("chessboard: chess.esc: %s\n", m_scene.error());
-            EG_ASSERT(!"the scene did not load");
-        }
-        // This renderer draws the static tree and nothing else.
-        EG_ASSERT(m_scene.prefabNodes().size() == 1 && m_scene.dynamicRoot().firstChild == 0);
-
-        // The frames' chains call the meshes where the loader put them, and the DMAC reads main memory.
-        m_foundry.writeBackDataCache();
-
-        m_camera.fovY = FOV_Y;
-        m_camera.aspect = ASPECT;
-        m_camera.nearPlane = NEAR_DISTANCE;
-        m_camera.farPlane = FAR_DISTANCE;
-        m_projection = m_camera.projection();
-
-        // Every drawable is one that its microprogram can draw.
-        uint32_t triangles = 0;
-        for (const scene::Node &node : m_scene.staticNodes())
-        {
-            if (node.type != scene::Node::Type::drawable)
-                continue;
-            const graphics::Mesh &mesh = m_meshes[scene::drawable::mesh(node)];
-            if (node.dispatchMask & Dispatch::board)
-            {
-                EG_ASSERT(clipping_vu1::draws(mesh));
-                EG_ASSERT(
-                    clipping_vu1::guardBandHolds(
-                        LONGEST_EDGE * node.transform.scale, NEAR_DISTANCE, m_projection, m_extent));
-            }
-            else
-            {
-                EG_ASSERT((node.dispatchMask & (Dispatch::white | Dispatch::black)) != 0);
-                EG_ASSERT(chessboard_vu1::draws(mesh));
-            }
-            ++m_drawables;
-            triangles += mesh.triangleCount();
-        }
-        std::printf(
-            "chessboard: %u static nodes, %u of them drawables of %u meshes, %u triangles in all\n",
-            (unsigned)m_scene.staticNodes().size(), (unsigned)m_drawables, (unsigned)m_meshes.size(),
-            (unsigned)triangles);
-        std::printf(
-            "chessboard: VU1 programs at %u (board) and %u (pieces)\n", (unsigned)clipping_vu1::PROGRAM_START,
-            (unsigned)m_piecesProgram);
+        // The board's is slot 0, the base class's.
+        setDispatchList(1, std::make_unique<DispatchList>()); // white
+        setDispatchList(2, std::make_unique<DispatchList>()); // black
     }
-
-    void setCamera(const Transform &transform) { m_camera.transform = transform; }
-
-    // How many of the scene's drawables there are, and how many the last frame drew.
-    uint32_t drawables() const { return m_drawables; }
-    uint32_t drawn() const { return m_drawn; }
 
 protected:
-    void render(FrameState &frame) override
-    {
-        const Mat4 view = m_camera.view();
-        const Frustum frustum(
-            m_camera.transform, m_camera.fovY, m_camera.aspect, m_camera.nearPlane, m_camera.farPlane);
-        m_drawn = 0;
-        for (const scene::Node &node : m_scene.staticNodes())
-        {
-            // The cull: a static node's sphere is in the world's space already.
-            if (node.type != scene::Node::Type::drawable ||
-                (node.flags & (scene::Node::hidden | scene::Node::deleted)) != 0 || !frustum.contains(node.bound))
-                continue;
-
-            const graphics::Mesh &mesh = m_meshes[scene::drawable::mesh(node)];
-            const Mat4 objectToView = view * node.transform.matrix();
-            if (node.dispatchMask & Dispatch::board)
-                clipping_vu1::draw(
-                    frame, mesh, clipping_vu1::makeConstants(m_projection, objectToView, m_extent, m_depthMax, mesh));
-            else
-            {
-                const Material &material = node.dispatchMask & Dispatch::white ? WHITE_PIECES : BLACK_PIECES;
-                chessboard_vu1::draw(
-                    frame, mesh,
-                    chessboard_vu1::makeConstants(
-                        m_projection, objectToView, m_extent, m_depthMax, lighting(node, material), mesh),
-                    m_piecesProgram);
-            }
-            // The next mesh's constants and first packet must not arrive before VU1 has finished
-            // with this one and its last packet has reached the GS, and nor must the frame's
-            // FINISH after the last mesh.
-            frame.packet().vif(vif::flush());
-            ++m_drawn;
-        }
-    }
-
-private:
-    // The light and the viewer as a node's mesh has them: in its own space, where the microprogram
-    // lights. The viewer's direction is from the middle of the node's sphere to the camera.
-    chessboard_vu1::Lighting lighting(
-        const scene::Node &node,
-        const Material &material) const
-    {
-        const Quat toObject = conjugate(node.transform.orientation);
-        const Vec3 toCamera = m_camera.transform.position - node.bound.center;
-        const float distance = std::sqrt(dot(toCamera, toCamera));
-        chessboard_vu1::Lighting l{};
-        l.toLight = rotate(toObject, normalize(TO_LIGHT));
-        // with the camera in the very middle of the sphere, the way back along its view
-        l.toViewer = rotate(
-            toObject,
-            distance > 1e-3f ? toCamera * (1.0f / distance) : m_camera.transform.direction(Vec3{0.0f, 0.0f, 1.0f}));
-        for (int i = 0; i < 3; ++i)
-        {
-            l.ambient[i] = material.ambient[i];
-            l.diffuse[i] = material.diffuse[i];
-            l.specular[i] = material.specular[i];
-        }
-        return l;
-    }
-
-    std::vector<graphics::Mesh> m_meshes; // MODELS, in its order
-    scene::Scene m_scene;
-    uint32_t m_piecesProgram = 0; // where the pieces' microprogram is in micro memory
-    uint32_t m_drawables = 0;
-    uint32_t m_drawn = 0;
-    Camera m_camera;
-    Mat4 m_projection; // the camera's, which does not change
+    void render(FrameState &frame) override { drawLists(frame); }
 };
 
 class ChessboardApp : public App
@@ -344,6 +170,48 @@ public:
         : App("s05_chessboard",
               config)
     {
+        m_files = std::make_unique<io::EmbeddedFiles>();
+        if (!loadScene("chess.esc"))
+            EG_ASSERT(!"the scene did not load");
+        // The app culls the static tree and nothing else.
+        EG_ASSERT(m_scene.prefabNodes().size() == 1 && m_scene.dynamicRoot().firstChild == 0);
+
+        // In MaterialId's order.
+        auto board = std::make_unique<clipping::ClippingShader>();
+        auto pieces = std::make_unique<chessboard::PiecesShader>();
+        m_materials.emplace_back(*board);
+        m_materials.push_back(pieces->makeMaterial(WHITE_PIECES));
+        m_materials.push_back(pieces->makeMaterial(BLACK_PIECES));
+        std::printf(
+            "chessboard: shaders of %u (board) and %u (pieces) instructions\n", (unsigned)board->instructions(),
+            (unsigned)pieces->instructions());
+        m_shaders.push_back(std::move(board));
+        m_shaders.push_back(std::move(pieces));
+
+        m_camera.fovY = FOV_Y;
+        m_camera.aspect = ASPECT;
+        m_camera.nearPlane = NEAR_DISTANCE;
+        m_camera.farPlane = FAR_DISTANCE;
+        m_lighting.toLight = normalize(TO_LIGHT);
+
+        uint32_t triangles = 0;
+        for (const scene::Node &node : m_scene.staticNodes())
+        {
+            if (node.type != scene::Node::Type::drawable)
+                continue;
+            const graphics::Mesh &mesh = m_meshes[scene::drawable::mesh(node)];
+            if (materialOf(node) == boardMaterial)
+                EG_ASSERT(
+                    clipping_vu1::guardBandHolds(
+                        LONGEST_EDGE * node.transform.scale, NEAR_DISTANCE, m_camera.projection(),
+                        m_presenter.extent()));
+            ++m_drawables;
+            triangles += mesh.triangleCount();
+        }
+        std::printf(
+            "chessboard: %u static nodes, %u of them drawables of %u meshes, %u triangles in all\n",
+            (unsigned)m_scene.staticNodes().size(), (unsigned)m_drawables, (unsigned)m_meshes.size(),
+            (unsigned)triangles);
     }
 
 protected:
@@ -354,13 +222,21 @@ protected:
         return std::make_unique<ChessboardRenderer>(foundry, presenter);
     }
 
+    // From the dispatch mask: stands in for the scene naming a material.
+    uint32_t materialOf(const scene::Node &node) const override
+    {
+        if (node.dispatchMask & Dispatch::board)
+            return boardMaterial;
+        EG_ASSERT((node.dispatchMask & (Dispatch::white | Dispatch::black)) != 0);
+        return node.dispatchMask & Dispatch::white ? whiteMaterial : blackMaterial;
+    }
+
     void update() override
     {
-        ChessboardRenderer &chessboard = renderer<ChessboardRenderer>();
         if (frame() > 0 && frame() % 100 == 0)
             std::printf(
-                "chessboard: frame %llu drew %u of %u drawables\n", (unsigned long long)frame(),
-                (unsigned)chessboard.drawn(), (unsigned)chessboard.drawables());
+                "chessboard: frame %llu drew %u of %u drawables\n", (unsigned long long)frame(), (unsigned)visible(),
+                (unsigned)m_drawables);
 
         m_controller.poll();
         if (m_controller.pressed(Controller::start))
@@ -369,16 +245,17 @@ protected:
             m_touring = false;
 
         if (m_touring)
-            tour(m_camera, CHESSBOARD_TOUR_START + (float)time());
+            tour(m_freeCamera, CHESSBOARD_TOUR_START + (float)time());
         else
-            m_camera.update(m_controller, 1.0f / (float)m_foundry.refreshRate());
-        chessboard.setCamera(m_camera.transform());
+            m_freeCamera.update(m_controller, 1.0f / (float)m_foundry.refreshRate());
+        m_camera.transform = m_freeCamera.transform();
     }
 
 private:
     Controller m_controller;
-    FreeCameraController m_camera;
+    FreeCameraController m_freeCamera;
     bool m_touring = true;
+    uint32_t m_drawables = 0;
 };
 
 } // namespace

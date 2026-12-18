@@ -1,0 +1,8 @@
+[gd_resource type="Resource" script_class="EgSceneExport" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://addons/endgame/EgSceneExport.cs" id="1_egscene"]
+[ext_resource type="PackedScene" path="res://assets/scenes/clipping.tscn" id="2_clipping"]
+
+[resource]
+script = ExtResource("1_egscene")
+Scene = ExtResource("2_clipping")

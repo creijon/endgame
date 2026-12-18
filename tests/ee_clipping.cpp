@@ -46,10 +46,6 @@ using namespace eg::dynamics;
 using namespace eg::app;
 using namespace ee_mesh;
 
-extern "C" {
-extern const uint8_t checkerboard_ems[]; // samples/src/s02_assets.S
-}
-
 namespace {
 
 // The sample's view (s02_clipping.cpp).
@@ -385,7 +381,7 @@ int main()
     Foundry foundry(display.standard);
     Presenter presenter(foundry, display);
 
-    const Mesh mesh(checkerboard_ems);
+    const Mesh mesh(embeddedFile("checkerboard.ems")); // samples/src/s02_assets.S
     EG_ASSERT(clipping_vu1::draws(mesh));
     foundry.uploadVU1Program(clipping_vu1_CodeStart, clipping_vu1_CodeEnd, clipping_vu1::PROGRAM_START);
     foundry.writeBackDataCache();

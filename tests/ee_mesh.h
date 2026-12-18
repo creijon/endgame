@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: AFL-3.0
 
 // What the EE-side checks of a microprogram that draws .ems meshes share (ee_bunny.cpp,
-// ee_clipping.cpp, ee_chessboard.cpp): counting checks, reading VIF1's registers and VU1's memory
-// once everything has stopped, and walking a mesh's chain as the DMAC and VIF1 do to find its
-// packets.
+// ee_clipping.cpp, ee_chessboard.cpp): counting checks, finding the samples' embedded files,
+// reading VIF1's registers and VU1's memory once everything has stopped, and walking a mesh's
+// chain as the DMAC and VIF1 do to find its packets.
 
 #pragma once
 
@@ -12,9 +12,11 @@
 #include "graphics/dma.h"
 #include "graphics/hw.h"
 #include "graphics/mesh.h"
+#include "io/files.h"
 
 #include <cstdint>
 #include <cstdio>
+#include <span>
 
 namespace ee_mesh {
 
@@ -24,6 +26,14 @@ using namespace eg::graphics;
 inline const char *g_name = "ee"; // the test's name, for its messages: main() sets it
 inline int g_checks = 0;
 inline int g_failures = 0;
+
+// A file that a sample's assets .S linked in (io/embed.inc), which has to be there.
+inline const uint8_t *embeddedFile(const char *name)
+{
+    const std::span<const uint8_t> bytes = io::EmbeddedFiles().read(name);
+    EG_ASSERT(!bytes.empty());
+    return bytes.data();
+}
 
 inline void check(
     bool ok,

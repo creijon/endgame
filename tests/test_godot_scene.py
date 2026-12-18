@@ -561,11 +561,12 @@ class GodotScene(unittest.TestCase):
 
     def test_project_export(self):
         """The project's chess scene: what make assets writes names meshes that were exported with
-        it, has every piece on the square its name says, and loads."""
+        it, has every piece on the square its name says, and loads. Then the one-node scenes of
+        s02_clipping and s04_bunny."""
         out = os.path.join(self.tmp, "export")
         result = godot("export", "--out", out)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("1 texture, 10 meshes and 2 scenes exported", result.stdout)
+        self.assertIn("1 texture, 10 meshes and 4 scenes exported", result.stdout)
         with open(os.path.join(out, "chess.esc")) as inp:
             scene = json.load(inp)
         self.assertEqual(list(scene), ["static"])  # nothing moves, and nothing is instanced
@@ -598,6 +599,18 @@ class GodotScene(unittest.TestCase):
                     there = (turn((0.0, 0.0, 1.0), turned), ((file - 3.5) * 6.0, (rank - 4.5) * 6.0, 0.0))
                     self.assertLess(furthest(world, there), SAME, path)
         self.assertEqual(nodes, {})
+
+        # One drawable each, its mesh where the mesh's own space puts it.
+        for name, mesh in (("clipping", "checkerboard"), ("bunny", "stanford-bunny")):
+            with open(os.path.join(out, name + ".esc")) as inp:
+                scene = json.load(inp)
+            self.assertEqual(list(scene), ["static"], name)
+            drawables = [(node, world) for _, node, world in nodes_of(scene["static"]) if node.get("typ") == "drawable"]
+            self.assertEqual(len(drawables), 1, name)
+            node, world = drawables[0]
+            self.assertEqual((node["msh"], node["dsp"]), (mesh, 1), name)
+            self.assertLess(furthest(world, IDENTITY), SAME, name)
+            self.assertTrue(os.path.exists(os.path.join(out, mesh + ".ems")), mesh)
 
         shutil.copy(os.path.join(out, "chess.esc"), os.path.join(self.tmp, "chess.esc"))
         loaded = self.load("chess")

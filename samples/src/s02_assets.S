@@ -1,18 +1,16 @@
 // Copyright (c) 2026 Jon Creighton
 // SPDX-License-Identifier: AFL-3.0
 
-// The mesh s02_clipping embeds: the checkerboard's .ems file as the Godot project exported it.
-// The Makefile passes its path as CHECKERBOARD_EMS. The frames' DMA chains call the chain inside it
-// where it lies, so the file has to start on a 16-byte boundary; it gets the textures' 128.
-// endgame/graphics/include/graphics/mesh.h reads the header.
+// The files s02_clipping reads (io/embed.inc): the scene, and the checkerboard's mesh, as the Godot
+// project exported them. The Makefile passes the folder they are in as ASSETS.
+
+#include "io/embed.inc"
 
 #define STRINGIFY_(x) #x
 #define STRINGIFY(x) STRINGIFY_(x)
+#define ASSET(file) STRINGIFY(ASSETS/file)
 
-        .section .rodata
-        .balign 128
-        .globl checkerboard_ems
-checkerboard_ems:
-        .incbin STRINGIFY(CHECKERBOARD_EMS)
-        .globl checkerboard_vum_end
-checkerboard_vum_end:
+        eg_embed_begin
+        eg_embed clipping.esc, ASSET(clipping.esc)
+        eg_embed checkerboard.ems, ASSET(checkerboard.ems)
+        eg_embed_end
