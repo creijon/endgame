@@ -320,7 +320,18 @@ public sealed class EgSceneReader
         return name;
     }
 
+    // A node's transform as the file has it: in endgame's axes (z up), not Godot's (EgAxes). It
+    // is taken apart as Godot has it first, for the sake of what is refused: a scale of (1, 2, 1)
+    // is then named in the order Godot's inspector shows it, and not as endgame's (1, 1, 2).
     private static EgSceneTransform Decompose(
+        Transform3D transform,
+        string where)
+    {
+        FromMatrix(transform, where);
+        return FromMatrix(EgAxes.ToEndgame(transform), where);
+    }
+
+    private static EgSceneTransform FromMatrix(
         Transform3D transform,
         string where)
     {

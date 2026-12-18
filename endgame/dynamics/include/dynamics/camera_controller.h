@@ -5,6 +5,10 @@
 // from whatever sets its members, and says where it has got to as a Transform, looking along its own -z
 // with its own +y on top. They know nothing of rendering: a graphics::Camera is given the transform
 // (graphics/camera.h).
+//
+// The world has z up (core/math.h), so a camera that stands level is a quarter turn about x from
+// the world's axes: its own +y, the top of the picture, is the world's +z, and it looks along the
+// world's +y. Both controllers start from there.
 
 #pragma once
 
@@ -27,10 +31,15 @@ public:
         float seconds) = 0;
 
     virtual Transform transform() const = 0;
+
+protected:
+    // From the world's axes to a camera standing level and looking along the world's +y: this
+    // much about x.
+    static constexpr float QUARTER_TURN = 1.57079633f;
 };
 
 // Stands anywhere and looks anywhere but straight up or down: a position, and the direction it
-// looks in as two angles. With both angles at zero it looks along -z with +x to its right.
+// looks in as two angles. With both angles at zero it looks along +y, level, with +x to its right.
 //
 // On the pad: the left stick moves it forwards, backwards and sideways, the right stick turns it
 // and looks up and down, R1 and L1 move it straight up and down, and R2 held makes it fast. A pad
@@ -44,7 +53,7 @@ public:
     static constexpr float PITCH_LIMIT = 1.5f;
 
     Vec3 position{};
-    float yaw = 0.0f;   // radians about the y axis; positive turns to the right
+    float yaw = 0.0f;   // radians about the z axis, clockwise from above: positive turns to the right
     float pitch = 0.0f; // radians above the horizon; negative looks down
 
     float moveSpeed = 6.0f; // world units a second
@@ -55,11 +64,11 @@ public:
     Vec3 forward() const
     {
         const float level = std::cos(pitch);
-        return {level * std::sin(yaw), std::sin(pitch), -level * std::cos(yaw)};
+        return {level * std::sin(yaw), level * std::cos(yaw), std::sin(pitch)};
     }
 
     // The unit vector to its right, which is always level.
-    Vec3 right() const { return {std::cos(yaw), 0.0f, std::sin(yaw)}; }
+    Vec3 right() const { return {std::cos(yaw), -std::sin(yaw), 0.0f}; }
 
     // Turns it by these angles, in radians: to the right, and upwards.
     void turn(
@@ -79,18 +88,18 @@ public:
         float sideways,
         float up)
     {
-        position = position + forward() * ahead + right() * sideways + Vec3{0.0f, up, 0.0f};
+        position = position + forward() * ahead + right() * sideways + WORLD_UP * up;
     }
 
     void update(
         const input::Controller &pad,
         float seconds) override;
 
-    // The yaw about the world's y, then the pitch about its own x.
+    // Stood up and pitched about its own x, then the yaw about the world's z.
     Transform transform() const override
     {
-        const Quat turned = Quat::axisAngle(Vec3{0.0f, 1.0f, 0.0f}, -yaw);
-        const Quat tilted = Quat::axisAngle(Vec3{1.0f, 0.0f, 0.0f}, pitch);
+        const Quat turned = Quat::axisAngle(WORLD_UP, -yaw);
+        const Quat tilted = Quat::axisAngle(WORLD_RIGHT, QUARTER_TURN + pitch);
         return {position, 1.0f, turned * tilted};
     }
 };
@@ -107,7 +116,7 @@ public:
 
     Vec3 target{};
     float distance = 1.0f;
-    float azimuth = 0.0f;   // radians round the y axis, from +z towards +x
+    float azimuth = 0.0f;   // radians round the z axis, from -y towards +x
     float elevation = 0.0f; // radians above the horizon
 
     float orbitSpeed = 1.5f; // radians a second
@@ -119,7 +128,7 @@ public:
     Vec3 direction() const
     {
         const float level = std::cos(elevation);
-        return {level * std::sin(azimuth), std::sin(elevation), level * std::cos(azimuth)};
+        return {level * std::sin(azimuth), -level * std::cos(azimuth), std::sin(elevation)};
     }
 
     Vec3 eye() const { return target + direction() * distance; }
@@ -147,11 +156,11 @@ public:
         const input::Controller &pad,
         float seconds) override;
 
-    // At the eye, turned round the world's y to face the target and tilted down at it.
+    // At the eye, stood up and tilted down at the target, then turned round the world's z to face it.
     Transform transform() const override
     {
-        const Quat turned = Quat::axisAngle(Vec3{0.0f, 1.0f, 0.0f}, azimuth);
-        const Quat tilted = Quat::axisAngle(Vec3{1.0f, 0.0f, 0.0f}, -elevation);
+        const Quat turned = Quat::axisAngle(WORLD_UP, azimuth);
+        const Quat tilted = Quat::axisAngle(WORLD_RIGHT, QUARTER_TURN - elevation);
         return {eye(), 1.0f, turned * tilted};
     }
 };

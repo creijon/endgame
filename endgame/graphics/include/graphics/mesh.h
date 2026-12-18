@@ -12,18 +12,14 @@
 
 namespace eg::graphics {
 
-// The .ems format: a mesh as the Godot project exports it (tools/godot, the addons/endgame plugin,
-// one EgMeshExport resource per mesh), ready for VIF1 and a VU1 microprogram with nothing left to
-// do on the EE. This comment is the format's reference. The exporter is Mesh/EgMeshEncoder.cs, and
-// tests/vum.py reads the files back on the host by walking them as the hardware would.
+// .ems is the Godot exporter’s mesh format: an 80-byte little-endian MeshHeader followed at
+// chainOffset by VIF1 data for a VU1 microprogram. Meshes are triangle strips split into packets.
 //
-// A file is a header (MeshHeader below, 80 bytes, little endian) and then, at chainOffset, a DMA
-// chain for VIF1.
-//
-// THE VERTICES. The mesh is triangle strips, cut into packets of at most packetVertices vertices.
-// A packet lies in VU memory as groups of four vertices, the last group filled out with copies of
-// the packet's last vertex. Every group is groupQwords qwords, all 32-bit fields:
-//
+// Each packet stores vertices in groups of four, with the final group padded by copies of its last
+// vertex. Attributes are component-major and swizzled across each group.  A group uses 3 qwords
+// for positions and 1 for kick flags, plus 3 for normals, 2 per texture-coordinate set, and 4 for
+// colors. Texture coordinates use Godot's top-left origin.
+
 //     [x0 x1 x2 x3] [y0 y1 y2 y3] [z0 z1 z2 z3]     positions, floats, swizzled
 //     [k0 k1 k2 k3]                                 kick words, see below
 //     [nx0 nx1 nx2 nx3] [ny0 ..] [nz0 ..]           with normal: unit normals, swizzled
@@ -32,53 +28,17 @@ namespace eg::graphics {
 //     (r g b a) for each of the four vertices       with color: integers, r g b 0..255 and
 //                                                   a 0..0x80, which is the GS's 1.0
 //
-// so 4 qwords, plus 3 for normals, 2 for each set of texture coordinates and 4 for colours.
-// Positions, normals and texture coordinates are Godot's: y up, right-handed, (0, 0) the top left
-// of a picture. Nothing a microprogram can make for itself is stored: the 1 that the perspective
-// divide turns into Q, for one, belongs in a register it sets once.
+// Positions and normals use endgame's right-handed, z-up coordinates. Front faces are clockwise,
+// matching Godot; strip triangle winding alternates by vertex, and continued strips repeat their
+// previous two vertices without drawing them.
 //
-// A vertex's kick word says whether the GS draws a triangle when the vertex arrives: KICK (0) if
-// so, NO_KICK for the first two vertices of a strip, for a vertex repeated to turn a strip, and
-// for padding. It is made to become the fourth word of the vertex's XYZ2 whichever way a
-// microprogram finds cheapest, bit 15 of that word being ADC, which stops the drawing kick (EE
-// p.154): as an integer its low sixteen bits are 0x8000 (ILW, then ISW or MFIR), and as a float it
-// is 32896.0, which FTOI0 makes 0x8080. A microprogram that culls or clips adds its own reasons.
-//
-// WINDING. Front faces are clockwise as seen, as they are in Godot. A strip's triangles alternate,
-// and the rule goes by a vertex's place in its packet: the triangle completed by vertex i is
-// (v[i-2], v[i-1], v[i]) when i is even and (v[i-1], v[i-2], v[i]) when i is odd. Since a group is
-// four vertices, that makes the sign of a facing test a constant per lane: lanes 0 and 2 one way,
-// lanes 1 and 3 the other. A strip continued from the packet before starts with its last two
-// vertices again, not drawn.
-//
-// THE CHAIN. One DMA packet or more, each a DMAtag and its data: cnt while another follows, ret
-// for the last (EE p.59-60). No tag holds an address, so a file works wherever it is loaded, on a
-// 16-byte boundary. A frame's chain draws the mesh with a call tag whose address is chain(); the
-// ret comes back to the qword after the caller's packet. Sent by itself, the ret ends the
-// transfer. Each tag's upper half is two VIF NOPs, for a channel with TTE on.
-//
-// The VIF data, for each packet of the mesh:
-//
-//     [STCYCL 1,1 | MSCNT] [ITOP n] [NOP] [UNPACK V4-32, TOPS + 0, up to 256 qwords]
-//     the packet, qword for qword as above
-//     [NOP] [NOP] [NOP] [UNPACK V4-32, TOPS + 256], more of the packet, and so on if it is longer
-//
-// and after the last packet [MSCNT] [NOP] [NOP] [NOP]. The first packet has the STCYCL where the
-// others have an MSCNT, which runs the microprogram on the packet before: the VIF can then fill
-// the other buffer while the VU works (EE p.99-101). n is the packet's vertex count, 3 to
-// packetVertices, padding not counted.
-//
-// WHAT THE RENDERER DOES before it calls the chain: sets BASE and OFFSET for two buffers of at
-// least packetQwords each; loads its microprogram and starts it once (MSCAL or MSCALF), so that it
-// has done its setting up and stopped where it wants each packet to find it (--cont in VCL); and
-// leaves the VIF's MODE at 0. The microprogram then, each time it is continued, has the vertex
-// count in XITOP and the packet's address in XTOP, and must stop again when it has drawn it. It
-// has to alternate its output between two buffers of its own as well: an MSCNT waits for the
-// microprogram, not for the GIF to finish with what the last XGKICK sent (EE p.115).
+// For each packet, VIF1 sets the vertex count with ITOP and UNPACKs the packet as V4-32 data into
+// VU memory. MSCNT continues the VU1 microprogram between packets; the final MSCNT starts its last
+// run. The count excludes padding. See the renderer and exporter for implementation details.
 struct MeshHeader
 {
     char magic[4];           // "VUMS"
-    uint16_t version;        // 1
+    uint16_t version;        // 2: 1 had positions and normals in Godot's axes, y up
     uint16_t chainOffset;    // from the start of the file, in bytes; a multiple of 16
     uint32_t chainQwords;    // length of the chain, tags included
     uint16_t attributes;     // Mesh::Attribute bits
@@ -117,6 +77,10 @@ public:
         color = 1 << 4,
     };
 
+    // The version of the format this reads, and no other: a file of version 1 has its positions
+    // and normals in Godot's axes and would be drawn lying on its side.
+    static constexpr uint16_t VERSION = 2;
+
     // The kick words. NO_KICK has ADC, bit 15, set both as it is and after FTOI0.
     static constexpr uint32_t KICK = 0;
     static constexpr uint32_t NO_KICK = 0x47008000;
@@ -134,7 +98,7 @@ public:
         EG_ASSERT((reinterpret_cast<uintptr_t>(file) & 15) == 0);
         std::memcpy(&m_header, file, sizeof m_header);
         EG_ASSERT(std::memcmp(m_header.magic, "VUMS", 4) == 0);
-        EG_ASSERT(m_header.version == 1);
+        EG_ASSERT(m_header.version == VERSION);
         EG_ASSERT(m_header.chainOffset % 16 == 0 && m_header.chainQwords > 0);
         EG_ASSERT((m_header.attributes & position) != 0);
         EG_ASSERT(m_header.groupQwords == groupQwordsFor(m_header.attributes));

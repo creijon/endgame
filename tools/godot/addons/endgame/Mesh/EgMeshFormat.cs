@@ -26,7 +26,8 @@ public enum EgMeshAttributes : ushort
 public static class EgMeshFormat
 {
     public const int HeaderSize = 80;
-    public const ushort Version = 1;
+    /// <summary>2 since positions and normals are in endgame's axes, z up ([t107]); 1 had Godot's.</summary>
+    public const ushort Version = 2;
 
     /// <summary>VU1 data memory, in qwords: no packet can take more.</summary>
     public const int VuMemQwords = 1024;

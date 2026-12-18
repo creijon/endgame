@@ -405,14 +405,14 @@ int main()
 
     // High above the middle, looking down at the whole board's middle: everything drawn or off
     // the sides, nothing near.
-    const clipping_vu1::Constants high = constantsFor(mesh, extent, cameraAt({0, 40, 0.5f}, 0.3f, -1.5f));
+    const clipping_vu1::Constants high = constantsFor(mesh, extent, cameraAt({0, -0.5f, 40}, 0.3f, -1.5f));
     const Tally highTally = testPackets(mesh, packets.get(), packetCount, high, "from high above");
     check(
         highTally.drawn > 0 && highTally.leftOutOutside > 0, "from high above some is drawn and some is off the sides");
     checkEq(highTally.leftOutNearFar, 0, "from high above nothing is near or far");
 
     // Low over the board and looking down, as the tour's lowest point: the near plane cuts squares.
-    const clipping_vu1::Constants low = constantsFor(mesh, extent, cameraAt({3.3f, 1.5f, 7.7f}, 0.7f, -0.65f));
+    const clipping_vu1::Constants low = constantsFor(mesh, extent, cameraAt({3.3f, -7.7f, 1.5f}, 0.7f, -0.65f));
     const Tally lowTally = testPackets(mesh, packets.get(), packetCount, low, "low, looking down");
     check(lowTally.leftOutNearFar > 0, "low down some triangles cross the near plane");
     check(lowTally.fans > 0 && lowTally.fanVertices > 3 * lowTally.fans, "low down some are cut, some into four");
@@ -420,15 +420,15 @@ int main()
     check(lowTally.crossingGuard > 0, "low down some drawn triangles cross the guard band's edge");
 
     // Standing on the board, level: the board goes through the eye, behind it and to both sides.
-    const clipping_vu1::Constants standing = constantsFor(mesh, extent, cameraAt({0.4f, 0.3f, 0.2f}, 2.0f, 0.0f));
+    const clipping_vu1::Constants standing = constantsFor(mesh, extent, cameraAt({0.4f, -0.2f, 0.3f}, 2.0f, 0.0f));
     testPackets(mesh, packets.get(), packetCount, standing, "standing on the board");
 
     // Under the board, looking up through it.
-    const clipping_vu1::Constants under = constantsFor(mesh, extent, cameraAt({-5.2f, -3.0f, 9.1f}, -1.0f, 1.2f));
+    const clipping_vu1::Constants under = constantsFor(mesh, extent, cameraAt({-5.2f, -9.1f, -3.0f}, -1.0f, 1.2f));
     testPackets(mesh, packets.get(), packetCount, under, "from underneath");
 
     // Far off one corner, looking back along the diagonal: the far corner is beyond the far plane.
-    const clipping_vu1::Constants distant = constantsFor(mesh, extent, cameraAt({110, 8, 110}, -0.785398f, -0.05f));
+    const clipping_vu1::Constants distant = constantsFor(mesh, extent, cameraAt({110, -110, 8}, -0.785398f, -0.05f));
     const Tally distantTally = testPackets(mesh, packets.get(), packetCount, distant, "from far off a corner");
     check(distantTally.leftOutNearFar > 0, "from far off some triangles are beyond the far plane");
 
@@ -440,7 +440,7 @@ int main()
     {
         const float t = (float)i;
         const Transform camera =
-            cameraAt({-20.0f + 3.7f * t, 0.2f + 0.15f * t, 15.0f - 2.9f * t}, 0.55f * t, -0.9f + 0.12f * t);
+            cameraAt({-20.0f + 3.7f * t, -15.0f + 2.9f * t, 0.2f + 0.15f * t}, 0.55f * t, -0.9f + 0.12f * t);
         const Tally tally =
             testPackets(mesh, packets.get(), packetCount, constantsFor(mesh, extent, camera), "skimming", false);
         skimFans += tally.fans;

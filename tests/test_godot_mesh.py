@@ -9,6 +9,9 @@ triangles, each once, wound as the mesh has them, carrying the attributes that w
 no others. Then the project's own export is run, and the Stanford bunny it writes is compared with
 the OBJ file it came from.
 
+Positions and normals in a .ems file are in endgame's axes, z up ([t107]): the exporter turns
+Godot's, y up, as it reads a Godot mesh, and writes a JSON mesh's as they are given.
+
 Needs the Godot 4 mono binary in GODOT (tests/Makefile finds it), the plugin's assembly built and
 the project imported (make -C tools/godot dll import). Without GODOT the tests are skipped."""
 
@@ -45,6 +48,14 @@ BITS = {"normals": vum.NORMAL, "st0": vum.ST0, "st1": vum.ST1, "colors": vum.COL
 def godot(*args):
     command = [GODOT, "--headless", "--path", PROJECT, "--script", "res://addons/endgame/ExportCli.cs", "--", *args]
     return subprocess.run(command, capture_output=True, text=True, timeout=300)
+
+
+def endgame(point):
+    """A point or a direction of Godot's, which has y up, in endgame's axes, which have z up: what
+    the exporter does to the positions and normals of a Godot mesh (EgAxes.cs, [t107]). A mesh
+    that goes in as JSON is in endgame's axes already."""
+    x, y, z = point
+    return (x, -z + 0.0, y)
 
 
 # --- what the format says a vertex becomes, worked out here from the source mesh ---
@@ -251,7 +262,7 @@ class GodotMesh(unittest.TestCase):
         read, data, printed = self.encode(mesh, "one")
         no, one = 0x47008000, 0x3F800000
         radius = struct.unpack("<I", struct.pack("<f", math.sqrt(0.5)))[0] + 1  # rounded up
-        expected = struct.pack("<4sHHIHHHHIII", b"VUMS", 1, 80, 7, 1, 4, 64, 64, 1, 3, 1)
+        expected = struct.pack("<4sHHIHHHHIII", b"VUMS", 2, 80, 7, 1, 4, 64, 64, 1, 3, 1)
         expected += struct.pack("<4f4f3fI", 0, 0, 0, 1, 1, 1, 0, 1, 0.5, 0.5, 0, radius)
         expected += struct.pack(
             "<28I",
@@ -472,8 +483,9 @@ class GodotMesh(unittest.TestCase):
         read = vum.load(output)
         self.assertEqual(read.header.attributes, vum.POSITION | vum.NORMAL | vum.ST0 | vum.ST1)
         self.assertEqual((read.header.triangle_count, read.header.vertex_count), (12, 24), "six faces, a strip each")
-        self.assertEqual((read.header.bounds_min[:3], read.header.bounds_max[:3]), ((-0.5, -1.0, -1.5), (0.5, 1.0, 1.5)))
-        half = (0.5, 1.0, 1.5)
+        # Godot's box is 1 x 2 x 3 with y up; the file has z up, so its 2 is along z and its 3 along y.
+        self.assertEqual((read.header.bounds_min[:3], read.header.bounds_max[:3]), ((-0.5, -1.5, -1.0), (0.5, 1.5, 1.0)))
+        half = (0.5, 1.5, 1.0)
         faces = set()
         first, second = set(), set()
         for triangle in read.triangles():
@@ -489,7 +501,7 @@ class GodotMesh(unittest.TestCase):
             faces.add(n)
             for point in (a, b, c):
                 self.assertEqual(point[axis] * math.copysign(1.0, n[axis]), half[axis], "the normal is the one of the face the vertex is on")
-            # Clockwise seen from outside, which is Godot's front.
+            # Clockwise seen from outside, which is Godot's front: the turn to z up is no mirror.
             u = [c[i] - a[i] for i in range(3)]
             v = [b[i] - a[i] for i in range(3)]
             cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
@@ -520,13 +532,14 @@ class GodotMesh(unittest.TestCase):
         read = vum.load(os.path.join(out, "stanford-bunny.ems"))
         header = read.header
 
-        # The OBJ: positions to six decimals, triangles counter-clockwise, no normals.
+        # The OBJ: positions to six decimals, triangles counter-clockwise, no normals. Its
+        # positions are Godot's, with y up, and the file's are those in endgame's axes.
         positions, faces = [], []
         with open(BUNNY_OBJ) as obj:
             for line in obj:
                 fields = line.split()
                 if fields[:1] == ["v"]:
-                    positions.append(tuple(float(f) for f in fields[1:4]))
+                    positions.append(endgame(tuple(float(f) for f in fields[1:4])))
                 elif fields[:1] == ["f"]:
                     faces.append(tuple(int(f) - 1 for f in fields[1:4]))
         self.assertEqual((len(positions), len(faces)), (35947, 69451))
@@ -611,8 +624,9 @@ class GodotMesh(unittest.TestCase):
         self.assertEqual(header.triangle_count, 2 * 64 * 64)
         self.assertEqual(header.packet_count, len(read.packets))
         self.assertTrue(all(3 <= p.count <= 96 for p in read.packets))
-        self.assertEqual(tuple(header.bounds_min[:3]), (-32.0, 0.0, -32.0))
-        self.assertEqual(tuple(header.bounds_max[:3]), (32.0, 0.0, 32.0))
+        # flat on the ground, which is the xy plane
+        self.assertEqual(tuple(header.bounds_min[:3]), (-32.0, -32.0, 0.0))
+        self.assertEqual(tuple(header.bounds_max[:3]), (32.0, 32.0, 0.0))
 
         # Every square is two triangles of one colour, yellow and green in turn, with its corners
         # on whole numbers exactly (the model is imported without Godot's mesh compression), and
@@ -622,16 +636,17 @@ class GodotMesh(unittest.TestCase):
         longest = 0.0
         for triangle in read.triangles():
             corners = [vum.floats(v.position) for v in triangle]
-            self.assertTrue(all(c[1] == 0.0 and c[0] == int(c[0]) and c[2] == int(c[2]) for c in corners))
+            self.assertTrue(all(c[2] == 0.0 and c[0] == int(c[0]) and c[1] == int(c[1]) for c in corners))
             colours = {v.color for v in triangle}
             self.assertEqual(len(colours), 1)
-            square = (int(min(c[0] for c in corners)), int(min(c[2] for c in corners)))
+            square = (int(min(c[0] for c in corners)), int(min(c[1] for c in corners)))
             self.assertEqual(max(c[0] for c in corners) - square[0], 1.0)
-            self.assertEqual(max(c[2] for c in corners) - square[1], 1.0)
+            self.assertEqual(max(c[1] for c in corners) - square[1], 1.0)
             squares.setdefault(square, []).append(next(iter(colours)))
             longest = max(longest, max(math.dist(corners[i], corners[i - 1]) for i in range(3)))
         self.assertEqual(len(squares), 64 * 64)
-        for (x, z), colours in squares.items():
+        for (x, y), colours in squares.items():
+            z = -y - 1  # the square's least z in Godot's axes, which the script lays it out in
             self.assertEqual(colours, [yellow if (x + z) % 2 == 0 else green] * 2)
         # The sample's near plane is set by this: s02_clipping.cpp's LONGEST_EDGE.
         self.assertAlmostEqual(longest, math.sqrt(2.0), places=6)
@@ -686,7 +701,10 @@ class GodotMesh(unittest.TestCase):
             self.assertEqual(header.attributes, vum.POSITION | vum.NORMAL, name)
             self.assertEqual((header.group_qwords, header.packet_vertices), (7, 128), name)
             self.assertEqual(header.triangle_count, len(faces), name)
-            self.assertEqual(header.bounds_min[1], 0.0, name)
+            # In the file the piece stands on z = 0: the OBJ's positions and normals in endgame's axes.
+            self.assertEqual(header.bounds_min[2], 0.0, name)
+            positions = [endgame(p) for p in positions]
+            normals = [endgame(n) for n in normals]
 
             # Every triangle of the OBJ once, turned over: Godot's front faces are clockwise.
             triangles = read.triangles()
@@ -709,32 +727,33 @@ class GodotMesh(unittest.TestCase):
                     self.assertGreater(nearest, 0.9999, name)
 
         # The board: 8 x 8 squares of 6, ivory and dark brown in turn, a1 dark (white's side is
-        # at greatest z, so a1 is the square of least x and greatest z). A square is 6 x 6 quads
-        # of 1, each two triangles of the square's colour, with its corners on whole numbers.
+        # at least y, Godot's greatest z, so a1 is the square of least x and least y: files run
+        # along x and ranks along y). A square is 6 x 6 quads of 1, each two triangles of the
+        # square's colour, with its corners on whole numbers.
         read = vum.load(os.path.join(out, "chessboard.ems"))
         header = read.header
         self.assertEqual(header.attributes, vum.POSITION | vum.COLOR)
         self.assertEqual((header.group_qwords, header.packet_vertices), (8, 96))
         self.assertEqual(header.triangle_count, 2 * 48 * 48)
-        self.assertEqual(tuple(header.bounds_min[:3]), (-24.0, 0.0, -24.0))
-        self.assertEqual(tuple(header.bounds_max[:3]), (24.0, 0.0, 24.0))
+        self.assertEqual(tuple(header.bounds_min[:3]), (-24.0, -24.0, 0.0))
+        self.assertEqual(tuple(header.bounds_max[:3]), (24.0, 24.0, 0.0))
         ivory, brown = (255, 255, 240, 128), (92, 64, 51, 128)
         quads = {}
         longest = 0.0
         for triangle in read.triangles():
             corners = [vum.floats(v.position) for v in triangle]
-            self.assertTrue(all(c[1] == 0.0 and c[0] == int(c[0]) and c[2] == int(c[2]) for c in corners))
+            self.assertTrue(all(c[2] == 0.0 and c[0] == int(c[0]) and c[1] == int(c[1]) for c in corners))
             colours = {v.color for v in triangle}
             self.assertEqual(len(colours), 1)
-            quad = (int(min(c[0] for c in corners)) + 24, int(min(c[2] for c in corners)) + 24)
+            quad = (int(min(c[0] for c in corners)) + 24, int(min(c[1] for c in corners)) + 24)
             self.assertEqual(max(c[0] for c in corners) - min(c[0] for c in corners), 1.0)
-            self.assertEqual(max(c[2] for c in corners) - min(c[2] for c in corners), 1.0)
+            self.assertEqual(max(c[1] for c in corners) - min(c[1] for c in corners), 1.0)
             quads.setdefault(quad, []).append(next(iter(colours)))
             longest = max(longest, max(math.dist(corners[i], corners[i - 1]) for i in range(3)))
         self.assertEqual(len(quads), 48 * 48)
-        for (x, z), colours in quads.items():
-            self.assertEqual(colours, [ivory if (x // 6 + z // 6) % 2 == 0 else brown] * 2)
-        self.assertEqual(quads[(0, 47)], [brown] * 2)  # a corner of a1
+        for (x, y), colours in quads.items():
+            self.assertEqual(colours, [brown if (x // 6 + y // 6) % 2 == 0 else ivory] * 2)
+        self.assertEqual(quads[(0, 0)], [brown] * 2)  # a corner of a1
         # s05_chessboard's near plane is set by this: its LONGEST_EDGE.
         self.assertAlmostEqual(longest, math.sqrt(2.0), places=6)
 

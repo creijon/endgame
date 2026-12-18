@@ -527,7 +527,7 @@ void testMeshHeader()
     // clang-format off
     const uint8_t header[80] = {
         'V',  'U',  'M',  'S',                                                                          // magic
-        1,    0,                                                                                        // version
+        2,    0,                                                                                        // version
         0x50, 0x00,                                                                                     // chain at 80
         0x07, 0x00, 0x00, 0x00,                                                                         // of 7 qwords
         0x01, 0x00,                                                                                     // position only
@@ -1432,8 +1432,8 @@ void testCubeProjection()
         for (int step = 0; step < 64; ++step)
         {
             const float t = (float)step * 0.1f;
-            const Vec3 eye{5.0f * std::sin(t), 3.0f, 5.0f * std::cos(t)};
-            const Mat4 m = vp * lookAt(eye, Vec3{0, 0, 0}, Vec3{0, 1, 0});
+            const Vec3 eye{5.0f * std::sin(t), -5.0f * std::cos(t), 3.0f};
+            const Mat4 m = vp * lookAt(eye, Vec3{0, 0, 0}, WORLD_UP);
             for (int corner = 0; corner < 8; ++corner)
             {
                 const Vec4 c =
@@ -1486,7 +1486,7 @@ struct MeshFile
     {
         MeshHeader header{};
         std::memcpy(header.magic, "VUMS", 4);
-        header.version = 1;
+        header.version = Mesh::VERSION;
         header.chainOffset = sizeof header;
         header.chainQwords = 2;
         header.attributes = attributes;
@@ -1811,9 +1811,9 @@ void testBunnyOrbit()
             {
                 const float level = std::cos(elevation);
                 const Vec3 eye{
-                    distance * level * std::sin(azimuth), distance * std::sin(elevation),
-                    distance * level * std::cos(azimuth)};
-                const Mat4 m = vp * lookAt(eye, Vec3{0, 0, 0}, Vec3{0, 1, 0});
+                    distance * level * std::sin(azimuth), -distance * level * std::cos(azimuth),
+                    distance * std::sin(elevation)};
+                const Mat4 m = vp * lookAt(eye, Vec3{0, 0, 0}, WORLD_UP);
                 for (int ring = 0; ring <= 32; ++ring)
                 {
                     const float polar = (float)ring * (3.14159265f / 32.0f);
@@ -2566,18 +2566,19 @@ void testCamera()
     const auto close = [](const Vec3 &a, const Vec3 &b) {
         return std::fabs(a.x - b.x) < 1e-5f && std::fabs(a.y - b.y) < 1e-5f && std::fabs(a.z - b.z) < 1e-5f;
     };
-    // As it starts: looking along -z, with +x to its right.
+    // As it starts: looking along +y, level, with +x to its right. The world has z up ([t107]).
     FreeCameraController camera;
-    CHECK(close(camera.forward(), Vec3{0, 0, -1}));
-    CHECK(close(camera.right(), Vec3{1, 0, 0}));
+    CHECK(close(camera.forward(), WORLD_AHEAD));
+    CHECK(close(camera.right(), WORLD_RIGHT));
+    CHECK(close(camera.transform().direction(Vec3{0, 1, 0}), WORLD_UP)); // the top of the picture
     // A quarter turn to the right looks along +x, and what was behind is on the right.
     camera.turn(1.57079633f, 0.0f);
     CHECK(close(camera.forward(), Vec3{1, 0, 0}));
-    CHECK(close(camera.right(), Vec3{0, 0, 1}));
+    CHECK(close(camera.right(), Vec3{0, -1, 0}));
     // Looking up raises the view and leaves the right where it was; it stops short of straight up.
     camera.turn(0.0f, 0.5f);
-    CHECK(close(camera.forward(), Vec3{std::cos(0.5f), std::sin(0.5f), 0}));
-    CHECK(close(camera.right(), Vec3{0, 0, 1}));
+    CHECK(close(camera.forward(), Vec3{std::cos(0.5f), 0, std::sin(0.5f)}));
+    CHECK(close(camera.right(), Vec3{0, -1, 0}));
     camera.turn(0.0f, 5.0f);
     CHECK(camera.pitch == FreeCameraController::PITCH_LIMIT);
     camera.turn(0.0f, -10.0f);
@@ -2588,7 +2589,7 @@ void testCamera()
     mover.position = {1, 2, 3};
     mover.turn(1.57079633f, 0.5f);
     mover.move(2.0f, 3.0f, 4.0f);
-    CHECK(close(mover.position, Vec3{1 + 2 * std::cos(0.5f), 2 + 2 * std::sin(0.5f) + 4, 3 + 3}));
+    CHECK(close(mover.position, Vec3{1 + 2 * std::cos(0.5f), 2 - 3, 3 + 2 * std::sin(0.5f) + 4}));
 
     // The controller hands a transform to the render camera, whose view matrix puts the eye at the
     // origin, what it looks at on -z, its right on +x and what is above it on +y.
@@ -2617,18 +2618,20 @@ void testCamera()
     const Mat4 expected = perspective(0.9f, 1.5f, 2.0f, 50.0f);
     CHECK(std::memcmp(&projection, &expected, sizeof(Mat4)) == 0);
 
-    // In orbit: the eye is the distance from the target, along +z to begin with, looking back.
+    // In orbit: the eye is the distance from the target, along -y to begin with, looking back
+    // along +y with the world's z on top.
     OrbitCameraController orbit;
     orbit.target = {1, 2, 3};
     orbit.distance = 4.0f;
-    CHECK(close(orbit.eye(), Vec3{1, 2, 7}));
+    CHECK(close(orbit.eye(), Vec3{1, -2, 3}));
     CHECK(close(orbit.transform().position, orbit.eye()));
-    CHECK(close(orbit.transform().direction(Vec3{0, 0, -1}), Vec3{0, 0, -1}));
+    CHECK(close(orbit.transform().direction(Vec3{0, 0, -1}), WORLD_AHEAD));
+    CHECK(close(orbit.transform().direction(Vec3{0, 1, 0}), WORLD_UP));
     // A quarter turn round puts it on +x; over the top raises it, and stops short of overhead.
     orbit.orbit(1.57079633f, 0.0f, 1.0f);
     CHECK(close(orbit.eye(), Vec3{5, 2, 3}));
     orbit.orbit(0.0f, 0.5f, 1.0f);
-    CHECK(close(orbit.eye(), Vec3{1 + 4 * std::cos(0.5f), 2 + 4 * std::sin(0.5f), 3}));
+    CHECK(close(orbit.eye(), Vec3{1 + 4 * std::cos(0.5f), 2, 3 + 4 * std::sin(0.5f)}));
     orbit.orbit(0.0f, 5.0f, 1.0f);
     CHECK(orbit.elevation == OrbitCameraController::ELEVATION_LIMIT);
     orbit.orbit(0.0f, -10.0f, 1.0f);
@@ -2643,11 +2646,11 @@ void testCamera()
     orbit.orbit(0.0f, 0.0f, 0.1f);
     CHECK(orbit.distance == 3.0f);
     CHECK(close(orbit.transform().direction(Vec3{0, 0, 1}), orbit.direction()));
-    CHECK(close(orbit.transform().direction(Vec3{1, 0, 0}), normalize(cross(Vec3{0, 1, 0}, orbit.direction()))));
+    CHECK(close(orbit.transform().direction(Vec3{1, 0, 0}), normalize(cross(WORLD_UP, orbit.direction()))));
     lens.transform = orbit.transform();
     // and the view is the look-at matrix from the eye to the target
     const Mat4 orbitView = lens.view();
-    const Mat4 looking = lookAt(orbit.eye(), orbit.target, Vec3{0, 1, 0});
+    const Mat4 looking = lookAt(orbit.eye(), orbit.target, WORLD_UP);
     bool same = true;
     for (int c = 0; c < 4; ++c)
         for (int row = 0; row < 4; ++row)

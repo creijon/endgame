@@ -76,19 +76,19 @@ struct PositionGroup
     float z[4];
 };
 
-// Six faces of two triangles, in the order +x, -x, +y, -y, +z, -z; vertex n is lane n % 4 of
+// Six faces of two triangles, in the order +x, -x, +z, -z, -y, +y; vertex n is lane n % 4 of
 // group n / 4.
 // clang-format off
 constexpr PositionGroup POSITIONS[GROUP_COUNT] = {
-    {{+1, +1, +1, +1}, {-1, +1, +1, -1}, {-1, -1, +1, -1}}, // +x: vertices 0-3
-    {{+1, +1, -1, -1}, {+1, -1, -1, +1}, {+1, +1, +1, +1}}, // +x 4-5, -x 6-7
-    {{-1, -1, -1, -1}, {+1, -1, +1, -1}, {-1, +1, -1, -1}}, // -x 8-11
-    {{-1, -1, +1, -1}, {+1, +1, +1, +1}, {-1, +1, +1, -1}}, // +y 12-15
-    {{+1, +1, +1, +1}, {+1, +1, -1, -1}, {+1, -1, -1, +1}}, // +y 16-17, -y 18-19
-    {{-1, +1, -1, -1}, {-1, -1, -1, -1}, {+1, -1, +1, -1}}, // -y 20-23
-    {{-1, +1, +1, -1}, {-1, -1, +1, -1}, {+1, +1, +1, +1}}, // +z 24-27
-    {{+1, -1, -1, +1}, {+1, +1, +1, +1}, {+1, +1, -1, -1}}, // +z 28-29, -z 30-31
-    {{+1, -1, +1, -1}, {-1, +1, -1, -1}, {-1, -1, -1, -1}}, // -z 32-35
+    {{+1, +1, +1, +1}, {+1, +1, -1, +1}, {-1, +1, +1, -1}}, // +x: vertices 0-3
+    {{+1, +1, -1, -1}, {-1, -1, -1, -1}, {+1, -1, -1, +1}}, // +x 4-5, -x 6-7
+    {{-1, -1, -1, -1}, {+1, -1, +1, +1}, {+1, -1, +1, -1}}, // -x 8-11
+    {{-1, -1, +1, -1}, {+1, -1, -1, +1}, {+1, +1, +1, +1}}, // +z 12-15
+    {{+1, +1, +1, +1}, {-1, +1, +1, -1}, {+1, +1, -1, -1}}, // +z 16-17, -z 18-19
+    {{-1, +1, -1, -1}, {-1, +1, -1, +1}, {-1, -1, -1, -1}}, // -z 20-23
+    {{-1, +1, +1, -1}, {-1, -1, -1, -1}, {-1, -1, +1, -1}}, // -y 24-27
+    {{+1, -1, -1, +1}, {-1, -1, +1, +1}, {+1, +1, +1, +1}}, // -y 28-29, +y 30-31
+    {{+1, -1, +1, -1}, {+1, +1, +1, +1}, {-1, +1, -1, -1}}, // +y 32-35
 };
 // clang-format on
 
@@ -108,12 +108,12 @@ constexpr St faceSt(
 {
     switch (face)
     {
-    case 0: return {(1 - z) / 2, (1 - y) / 2};  // +x: seen from +x, screen right is -z
-    case 1: return {(z + 1) / 2, (1 - y) / 2};  // -x
-    case 2: return {(x + 1) / 2, (z + 1) / 2};  // +y: from above, the picture's top towards -z
-    case 3: return {(x + 1) / 2, (1 - z) / 2};  // -y
-    case 4: return {(x + 1) / 2, (1 - y) / 2};  // +z
-    default: return {(1 - x) / 2, (1 - y) / 2}; // -z
+    case 0: return {(y + 1) / 2, (1 - z) / 2};  // +x: seen from +x, screen right is +y
+    case 1: return {(1 - y) / 2, (1 - z) / 2};  // -x
+    case 2: return {(x + 1) / 2, (1 - y) / 2};  // +z: from above, the picture's top towards +y
+    case 3: return {(x + 1) / 2, (y + 1) / 2};  // -z
+    case 4: return {(x + 1) / 2, (1 - z) / 2};  // -y
+    default: return {(1 - x) / 2, (1 - z) / 2}; // +y
     }
 }
 
@@ -322,8 +322,8 @@ protected:
     void update() override
     {
         const float t = (float)time() * ORBIT_RATE;
-        const Vec3 eye{ORBIT_RADIUS * std::sin(t), ORBIT_HEIGHT, ORBIT_RADIUS * std::cos(t)};
-        renderer<TexturedCubeRenderer>().setView(lookAt(eye, Vec3{0, 0, 0}, Vec3{0, 1, 0}));
+        const Vec3 eye{ORBIT_RADIUS * std::sin(t), -ORBIT_RADIUS * std::cos(t), ORBIT_HEIGHT};
+        renderer<TexturedCubeRenderer>().setView(lookAt(eye, Vec3{0, 0, 0}, WORLD_UP));
     }
 };
 

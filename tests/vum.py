@@ -19,7 +19,7 @@ import struct
 import sys
 
 MAGIC = b"VUMS"
-VERSION = 1
+VERSION = 2
 HEADER = struct.Struct("<4sHHIHHHHIII4f4f4f")
 
 POSITION, NORMAL, ST0, ST1, COLOR = 1, 2, 4, 8, 16

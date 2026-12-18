@@ -59,7 +59,7 @@ constexpr float FOV_Y = 45.0f * 3.14159265f / 180.0f;
 constexpr float ASPECT = 4.0f / 3.0f;
 constexpr float NEAR_DISTANCE = 1.25f;
 constexpr float FAR_DISTANCE = 160.0f;
-constexpr Vec3 TO_LIGHT{0.35f, 0.80f, 0.50f};
+constexpr Vec3 TO_LIGHT{0.35f, -0.50f, 0.80f};
 
 // and its two materials
 struct Material final
@@ -231,7 +231,7 @@ chessboard_vu1::Constants constantsFor(
         lighting.specular[i] = material.specular[i];
     }
     return chessboard_vu1::makeConstants(
-        perspective(FOV_Y, ASPECT, NEAR_DISTANCE, FAR_DISTANCE), lookAt(eye, target, Vec3{0, 1, 0}), extent, depthMax,
+        perspective(FOV_Y, ASPECT, NEAR_DISTANCE, FAR_DISTANCE), lookAt(eye, target, WORLD_UP), extent, depthMax,
         lighting, mesh);
 }
 
@@ -496,22 +496,22 @@ int main()
     const float sideAngle = std::atan(sideTangent);
 
     // From across the board: the whole piece is in view and all of it is drawn.
-    const View across{"from across the board", {5.0f, 2.5f, 4.0f}, {0, 0, 0}, WHITE_PIECES};
+    const View across{"from across the board", {5.0f, -4.0f, 2.5f}, {0, 0, 0}, WHITE_PIECES};
     const Tally acrossTally = testView(pieces, PIECES, across, extent, depthMax, ELSEWHERE);
     checkEq(acrossTally.drawn, acrossTally.triangles, "from across the board every triangle is drawn");
 
     // Close enough for the near plane to go through the piece.
-    const View close{"up close", {0.27f, 0.05f, 0.13f}, {0, 0, 0}, BLACK_PIECES};
+    const View close{"up close", {0.27f, -0.13f, 0.05f}, {0, 0, 0}, BLACK_PIECES};
     const Tally closeTally = testView(pieces, PIECES, close, extent, depthMax, ELSEWHERE);
     check(closeTally.drawn > 0 && closeTally.leftOutNearFar > 0, "up close some is drawn and some is too near");
 
     // From the middle of the piece: it is all round the camera, behind it as well.
-    const View inside{"from inside", {0, 0, 0}, {0.5f, 0.1f, 0.3f}, WHITE_PIECES};
+    const View inside{"from inside", {0, 0, 0}, {0.5f, -0.3f, 0.1f}, WHITE_PIECES};
     const Tally insideTally = testView(pieces, PIECES, inside, extent, depthMax, ELSEWHERE);
     check(insideTally.leftOutNearFar > insideTally.drawn, "from inside most of it is too near or behind");
 
     // With the far plane through the middle of the piece.
-    const Vec3 away = normalize(Vec3{1.0f, 0.3f, 0.2f});
+    const Vec3 away = normalize(Vec3{1.0f, -0.2f, 0.3f});
     Tally farTally;
     for (Piece &piece : pieces)
     {
@@ -533,12 +533,12 @@ int main()
     // what is drawn has an X near the end of the GS's range. The camera is off the planes the piece
     // is symmetrical about, where a side of the clip volume would go through a whole row of its
     // vertices and the model could say nothing of them.
-    const Vec3 asideEye{3.0f, 0.3f, 0.55f};
-    const float turned = std::atan2(asideEye.z, asideEye.x) + sideAngle;
+    const Vec3 asideEye{3.0f, -0.55f, 0.3f};
+    const float turned = std::atan2(-asideEye.y, asideEye.x) + sideAngle;
     const View aside{
         "off to the side",
         asideEye,
-        {asideEye.x - std::cos(turned), asideEye.y, asideEye.z - std::sin(turned)},
+        {asideEye.x - std::cos(turned), asideEye.y + std::sin(turned), asideEye.z},
         WHITE_PIECES};
     const Tally asideTally = testView(pieces, PIECES, aside, extent, depthMax, ELSEWHERE);
     check(asideTally.drawn > 0 && asideTally.leftOutSides > 0, "off to the side some is drawn and some is outside");
@@ -548,9 +548,9 @@ int main()
         const Mesh &pawn = *pieces[0].mesh;
         const Mesh &knight = *pieces[2].mesh;
         const chessboard_vu1::Constants pawnConstants =
-            constantsFor(pawn, extent, depthMax, Vec3{9, 14, 21}, Vec3{0, 3, 0}, WHITE_PIECES);
+            constantsFor(pawn, extent, depthMax, Vec3{9, -21, 14}, Vec3{0, 0, 3}, WHITE_PIECES);
         const chessboard_vu1::Constants knightConstants =
-            constantsFor(knight, extent, depthMax, Vec3{-11, 9, 16}, Vec3{0, 3, 0}, BLACK_PIECES);
+            constantsFor(knight, extent, depthMax, Vec3{-11, -16, 9}, Vec3{0, 0, 3}, BLACK_PIECES);
         testFrames(foundry, presenter, pieces[0], pawnConstants, pieces[2], knightConstants, ELSEWHERE);
 
         // The comparison has to be able to fail: the knight's last packet is still in its buffer as

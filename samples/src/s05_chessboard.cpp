@@ -121,7 +121,7 @@ constexpr float NEAR_DISTANCE = 1.25f;
 constexpr float FAR_DISTANCE = 160.0f;
 
 // The light: from above, towards white's side and to its right, fixed in the world.
-constexpr Vec3 TO_LIGHT{0.35f, 0.80f, 0.50f}; // normalised where it is used
+constexpr Vec3 TO_LIGHT{0.35f, -0.50f, 0.80f}; // normalised where it is used
 
 // A piece's material under that light, in GS colour units: the three sum to 255 at most.
 struct Material final
@@ -135,7 +135,7 @@ constexpr Material BLACK_PIECES{{14.0f, 14.0f, 16.0f}, {44.0f, 44.0f, 50.0f}, {1
 
 // The tour: round the board, looking at its middle. It starts above white's side with the whole
 // set in view, comes down to the height of the pieces and in close to them, and goes back up.
-constexpr Vec3 TOUR_TARGET{0.0f, 2.0f, 0.0f};
+constexpr Vec3 TOUR_TARGET{0.0f, 0.0f, 2.0f};
 constexpr float TOUR_RATE = 0.25f;        // radians a second round the board
 constexpr float TOUR_FAR = 56.0f;         // from the board's middle, level
 constexpr float TOUR_NEAR = 30.0f;        // the board's corners are 34 from it
@@ -152,10 +152,10 @@ void tour(
     const float angle = TOUR_RATE * t;
     const float radius = TOUR_NEAR + (TOUR_FAR - TOUR_NEAR) * (0.5f + 0.5f * std::cos(TOUR_RADIUS_RATE * t));
     const float height = TOUR_LOW + (TOUR_HIGH - TOUR_LOW) * (0.5f + 0.5f * std::cos(TOUR_HEIGHT_RATE * t));
-    camera.position = {radius * std::sin(angle), height, radius * std::cos(angle)};
-    // Towards the target: at angle 0 the camera is on white's side, at +z, and looks along -z.
+    camera.position = {radius * std::sin(angle), -radius * std::cos(angle), height};
+    // Towards the target: at angle 0 the camera is on white's side, at -y, and looks along +y.
     camera.yaw = -angle;
-    camera.pitch = std::atan2(TOUR_TARGET.y - height, radius);
+    camera.pitch = std::atan2(TOUR_TARGET.z - height, radius);
 }
 
 // The camera's view volume in the world, for the cull.

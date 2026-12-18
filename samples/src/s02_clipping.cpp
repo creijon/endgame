@@ -88,7 +88,7 @@ void tour(
 {
     const float angle = TOUR_RATE * t;
     const float height = TOUR_LOW + (TOUR_HIGH - TOUR_LOW) * (0.5f + 0.5f * std::cos(TOUR_HEIGHT_RATE * t));
-    camera.position = {TOUR_RADIUS * std::sin(angle), height, TOUR_RADIUS * std::cos(angle)};
+    camera.position = {TOUR_RADIUS * std::sin(angle), -TOUR_RADIUS * std::cos(angle), height};
     // It flies along the circle, which at this angle is the direction with yaw pi/2 - angle, and
     // the middle of the board is on its left.
     camera.yaw = 1.57079633f - angle - TOUR_INWARDS;

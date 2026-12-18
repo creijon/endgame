@@ -72,7 +72,7 @@ constexpr float ORBIT_NOD_RATE = 0.23f;  // radians a second
 
 // The light: from above and to one side, fixed in the world. The mesh has no matrix of its own, so
 // the world's directions are the mesh's.
-constexpr Vec3 TO_LIGHT{0.35f, 0.80f, 0.50f}; // normalised where it is used
+constexpr Vec3 TO_LIGHT{0.35f, -0.50f, 0.80f}; // normalised where it is used
 
 // The material under that light, in GS colour units: the three sum to 255 at most.
 constexpr float AMBIENT[3] = {48.0f, 38.0f, 32.0f};
@@ -108,8 +108,14 @@ public:
         m_camera.nearPlane = NEAR_DISTANCE * radius;
         m_camera.farPlane = FAR_DISTANCE * radius;
         m_projection = m_camera.projection();
+        // Until the application moves it: in front of the mesh, standing level (a quarter turn
+        // about x from the world's axes) and looking at its middle.
         const Vec3 centre = sphereCentre();
-        setCamera(Transform{{centre.x, centre.y, centre.z + ORBIT_DISTANCE * radius}});
+        setCamera(
+            Transform{
+                {centre.x, centre.y - ORBIT_DISTANCE * radius, centre.z},
+                1.0f,
+                Quat::axisAngle(WORLD_RIGHT, 1.57079633f)});
 
         std::printf(
             "bunny: %u triangles as %u strip vertices in %u packets of up to %u; a chain of %u qwords\n",

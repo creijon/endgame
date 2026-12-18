@@ -131,15 +131,15 @@ bunny_vu1::Constants constantsFor(
     const Vec3 centre{sphere[0], sphere[1], sphere[2]};
     const float radius = sphere[3];
     const float level = std::cos(elevation);
-    const Vec3 toViewer{level * std::sin(azimuth), std::sin(elevation), level * std::cos(azimuth)};
+    const Vec3 toViewer{level * std::sin(azimuth), -level * std::cos(azimuth), std::sin(elevation)};
     const float distance = 2.8f * radius;
     const Vec3 eye{
         centre.x + distance * toViewer.x, centre.y + distance * toViewer.y, centre.z + distance * toViewer.z};
     const Mat4 objectToGs = gsViewport((float)extent.width, (float)extent.height, depthMax) *
                             perspective(45.0f * 3.14159265f / 180.0f, 4.0f / 3.0f, 1.3f * radius, 4.3f * radius) *
-                            lookAt(eye, centre, Vec3{0, 1, 0});
+                            lookAt(eye, centre, WORLD_UP);
     bunny_vu1::Lighting lighting{};
-    lighting.toLight = normalize(Vec3{0.35f, 0.80f, 0.50f});
+    lighting.toLight = normalize(Vec3{0.35f, -0.50f, 0.80f});
     lighting.toViewer = toViewer;
     const float ambient[3] = {48.0f, 38.0f, 32.0f};
     const float diffuse[3] = {143.0f, 113.0f, 90.0f};

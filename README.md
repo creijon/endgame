@@ -271,6 +271,7 @@ Exported files use `e**` extensions:
 | `.etx` | texture |
 | `.ems` | mesh |
 | `.esc` | scene |
+| `,emt` | material |
 | `.eau` | audio |
 | `.ean` | animation |
 
@@ -321,6 +322,24 @@ Scenes have an `EgSceneExport` metadata resource next to them: the scene, and wh
 `tools/godot/assets/scenes/paddock.tscn` is the example: four instances of `cow.tscn` on the checkerboard, and a dynamic bunny.
 
 `tools/godot/assets/scenes/chess.tscn` is the scene s05_chessboard draws: the board and 32 pieces, all static, with the white pieces on render layer 2 and the black on layer 3.
+
+#### Coordinate System
+
+Endgame uses a right-handed Z-up coordinate system, like Blender:
+
+- x; right
+- y: forward
+- z: up
+
+This was chosen because the primary movement in most games is on the horizontal plane and by representing this in the XY components you can simplify a lot of the AI and collision math.
+
+However Godot is Y-up, so the exporters convert:
+
+- engine `(x, y, z)` = Godot `(x, -z, y)`
+- it is a quarter turn about x, not a mirror, so triangle winding is unchanged
+- applied to mesh positions and normals (`.ems`) and to node positions and rotations (`.esc`); texture coordinates are untouched
+- the numbers in Godot's inspector stay Godot's: a node at `(4, 0, -2.5)` there is at `(4, 2.5, 0)` in Endgame
+- a camera's own space is unchanged: it looks along its -z with its +y on top
 
 #### Exporting Assets
 

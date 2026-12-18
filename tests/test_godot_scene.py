@@ -10,6 +10,9 @@ each node's place in the world from the numbers it wrote into the .tscn, with ma
 loader's nodes must be there. Then the rules for the three trees (the "dynamic" group, instanced
 scenes as prefabs), what is left out, and the scenes the exporter must refuse.
 
+A .tscn is in Godot's axes, which have y up, and a .esc in endgame's, which have z up ([t107]):
+endgame() below is the turn between them, and "where Godot would draw it" is that place turned.
+
 Needs the Godot 4 mono binary in GODOT and esc_dump's path in ESC_DUMP (tests/Makefile sets
 both), the plugin's assembly built and the project imported (make -C tools/godot dll import).
 Without GODOT the tests are skipped."""
@@ -95,6 +98,17 @@ def furthest(a, b):
 
 
 SAME = 1e-4
+
+# Godot's (x, y, z) is endgame's (x, -z, y): a quarter turn about x (EgAxes.cs).
+TURN = ((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0))
+BACK = tuple(zip(*TURN))
+
+
+def endgame(transform):
+    """A transform of Godot's as the exporter writes it, in endgame's axes: the turn, the
+    transform, and the turn back. Transforms multiply together turned as they did before, so a
+    place worked out with Godot's numbers is turned once, at the end."""
+    return compose(compose((TURN, (0.0, 0.0, 0.0)), transform), (BACK, (0.0, 0.0, 0.0)))
 
 
 # --- scenes ---
@@ -238,10 +252,12 @@ class GodotScene(unittest.TestCase):
         return json.loads(result.stdout)
 
     def assert_same_draws(self, loaded, expected, tolerance=SAME):
-        """The loader's scene draws the expected (mesh, transform) pairs, each once and no others."""
+        """The loader's scene draws the expected (mesh, transform) pairs, each once and no others.
+        The transforms are Godot's, as the test wrote them into its scenes."""
         left = drawn(loaded)
         self.assertEqual(len(left), len(expected), [mesh for mesh, _ in left])
         for mesh, world in expected:
+            world = endgame(world)
             best = min((i for i, (m, _) in enumerate(left) if m == mesh),
                        key=lambda i: furthest(left[i][1], world), default=None)
             self.assertIsNotNone(best, mesh)
@@ -256,11 +272,12 @@ class GodotScene(unittest.TestCase):
                  N("Stack", N("Pawn", mesh="pawn", at=place((1, 1, 0), scale=0.5), visible="false"),
                    at=place((4, 0, -2.5), degrees=90, scale=2)))
         _, text, _ = self.export("small", root)
+        # Godot's (4, 0, -2.5) and quarter turn about y are endgame's (4, 2.5, 0) and one about z.
         self.assertEqual(text, """{
 "static": {"nme": "Table", "chl": [
  {"nme": "Board", "typ": "drawable", "msh": "chessboard", "dsp": 1},
- {"nme": "Stack", "pos": [4, 0, -2.5], "rot": [0, 0.707107, 0, 0.707107], "scl": 2, "chl": [
-  {"nme": "Pawn", "typ": "drawable", "msh": "pawn", "dsp": 1, "pos": [1, 1, 0], "scl": 0.5, "flg": ["hidden"]}
+ {"nme": "Stack", "pos": [4, 2.5, 0], "rot": [0, 0, 0.707107, 0.707107], "scl": 2, "chl": [
+  {"nme": "Pawn", "typ": "drawable", "msh": "pawn", "dsp": 1, "pos": [1, 0, 1], "scl": 0.5, "flg": ["hidden"]}
  ]}
 ]}
 }
@@ -294,7 +311,7 @@ class GodotScene(unittest.TestCase):
                        rnd.uniform(-180, 180), rnd.choice([1.0, 1.0, 0.5, 2.0, 1.25, rnd.uniform(0.2, 3.0)]))
             path = f"{path}/{name}" if path else name
             world = compose(parent, at)
-            expected[path] = world
+            expected[path] = endgame(world)
             children = [grow(f"n{depth}_{i}", depth + 1, world, path) for i in range(3 if depth < 3 else 0)]
             return N(name, *children, at=at, mesh=rnd.choice(["pawn", "chessboard", None]))
 
@@ -324,7 +341,7 @@ class GodotScene(unittest.TestCase):
         scene, _, _ = self.export("quarters", root)
         h = 0.707107
         self.assertEqual([node.get("rot") for node in scene["static"]["chl"]],
-                         [[0, h, 0, h], [1, 0, 0, 0], [0, 0, -h, h], None, [1, 0, 0, 0]])
+                         [[0, 0, h, h], [1, 0, 0, 0], [0, h, 0, h], None, [1, 0, 0, 0]])  # Godot's y is z, its z is -y
 
     # --- the three trees ---
 
@@ -351,8 +368,8 @@ class GodotScene(unittest.TestCase):
         self.assertEqual(sorted(moved), ["?", "?/Free", "?/Lifted", "?/Lifted/Stacked", "?/Lifted/Stacked/Top"])
         self.assertEqual(scene["dynamic"]["chl"][0]["nme"], "Lifted")  # in the scene's order
         world = compose(compose(side, rank), lifted)
-        self.assertLess(furthest(moved["?/Lifted"][1], world), SAME)
-        self.assertLess(furthest(moved["?/Lifted/Stacked"][1], compose(world, stacked)), SAME)
+        self.assertLess(furthest(moved["?/Lifted"][1], endgame(world)), SAME)
+        self.assertLess(furthest(moved["?/Lifted/Stacked"][1], endgame(compose(world, stacked))), SAME)
         self.assertEqual(moved["?/Lifted/Stacked"][0]["scl"], 3)  # below the moved node, transforms are as they were
         self.assertNotIn("pos", moved["?/Free"][0])
 
@@ -365,7 +382,7 @@ class GodotScene(unittest.TestCase):
         root = N("Table", N("Pawn", mesh="pawn"), at=place((1, 2, 3)), groups=["dynamic"])
         scene, text, _ = self.export("all_dynamic", root)
         self.assertEqual(scene["static"], {})
-        self.assertEqual(scene["dynamic"]["chl"][0]["pos"], [1, 2, 3])
+        self.assertEqual(scene["dynamic"]["chl"][0]["pos"], [1, -3, 2])
         self.assertEqual(len(self.load("all_dynamic")["dynamic"]), 3)
 
     def test_instanced_scenes_are_prefabs(self):
@@ -396,10 +413,10 @@ class GodotScene(unittest.TestCase):
         # The prefabs: the one that is instanced by the other first, each once, the roots at home.
         self.assertEqual(scene["prefab"], {"chl": [
             {"nme": "pawn", "typ": "drawable", "msh": "pawn", "dsp": 6, "chl": [
-                {"typ": "drawable", "msh": "chessboard", "dsp": 1, "pos": [0.5, 2, 0], "rot": [0, 0, 0.173648, 0.984808], "scl": 0.25}]},
+                {"typ": "drawable", "msh": "chessboard", "dsp": 1, "pos": [0.5, 0, 2], "rot": [0, -0.173648, 0, 0.984808], "scl": 0.25}]},
             {"nme": "pair", "chl": [
                 {"typ": "instance", "ref": "pawn"},
-                {"typ": "instance", "ref": "pawn", "pos": [3, 0, 1], "rot": [0, 1, 0, 0], "scl": 0.5}]}]})
+                {"typ": "instance", "ref": "pawn", "pos": [3, -1, 0], "rot": [0, 0, 1, 0], "scl": 0.5}]}]})
         self.assertIn("prefabs pawn x5, pair x2", printed)
 
         by_path = {path: node for path, node, _ in nodes_of(scene["static"])}
@@ -460,7 +477,7 @@ class GodotScene(unittest.TestCase):
         scene, _, printed = self.export("kinds", root)
         self.assertEqual(scene["static"], {"nme": "Level", "chl": [
             {"nme": "Marker"},
-            {"nme": "Camera", "pos": [0, 2, 0], "chl": [{"nme": "Target", "pos": [0, 0, -5]}]},
+            {"nme": "Camera", "pos": [0, 0, 2], "chl": [{"nme": "Target", "pos": [0, 5, 0]}]},
             {"nme": "Layered", "typ": "drawable", "msh": "pawn", "dsp": 32769}]})
         self.assertIn("exported as empty nodes: 1 Camera3D", printed)
         self.assertIn("left out, with nothing in them to export: 1 DirectionalLight3D, 1 MeshInstance3D, 1 Timer", printed)
@@ -565,9 +582,10 @@ class GodotScene(unittest.TestCase):
         self.assertEqual((board["typ"], board["msh"], board["dsp"]), ("drawable", "chessboard", 1))
         self.assertLess(furthest(world, IDENTITY), SAME)
 
-        # A piece is on the square in its name: files a to h along x, ranks 1 to 8 towards -z,
-        # squares of 6, the board's middle at the origin. White faces -z and black +z, and a
-        # knight, which the model has looking along +x, is turned a quarter more to face across.
+        # A piece is on the square in its name: files a to h along x, ranks 1 to 8 along y (in
+        # Godot towards -z), squares of 6, the board's middle at the origin, on the ground at
+        # z = 0. White faces +y and black -y, and a knight, which the model has looking along +x,
+        # is turned a quarter more about z to face across.
         back = ["rook", "knight", "bishop", "queen", "king", "bishop", "knight", "rook"]
         for side, dispatch, ranks, facing in (("White", 2, (1, 2), 0.0), ("Black", 4, (8, 7), 180.0)):
             self.assertEqual(nodes.pop("Chess/" + side)[0].get("typ", "empty"), "empty")
@@ -577,7 +595,7 @@ class GodotScene(unittest.TestCase):
                     node, world = nodes.pop(path)
                     self.assertEqual((node["typ"], node["msh"], node["dsp"]), ("drawable", mesh, dispatch), path)
                     turned = facing + (90.0 if mesh == "knight" else 0.0)
-                    there = (turn((0.0, 1.0, 0.0), turned), ((file - 3.5) * 6.0, 0.0, (4.5 - rank) * 6.0))
+                    there = (turn((0.0, 0.0, 1.0), turned), ((file - 3.5) * 6.0, (rank - 4.5) * 6.0, 0.0))
                     self.assertLess(furthest(world, there), SAME, path)
         self.assertEqual(nodes, {})
 

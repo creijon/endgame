@@ -26,6 +26,16 @@ struct Vec3
     float x, y, z;
 };
 
+// THE WORLD'S AXES ([t107]): right-handed with z up.
+// x: right
+// y: forward
+// z: up
+// This was chosen because the primary movement in most games is on the horizontal plane and by 
+// representing this in the XY components you can simplify a lot of the AI and collision math.
+inline constexpr Vec3 WORLD_RIGHT{1.0f, 0.0f, 0.0f};
+inline constexpr Vec3 WORLD_AHEAD{0.0f, 1.0f, 0.0f}; // ahead of that viewer; a model's front is -y
+inline constexpr Vec3 WORLD_UP{0.0f, 0.0f, 1.0f};
+
 struct alignas(16) Vec4
 {
     float x, y, z, w;

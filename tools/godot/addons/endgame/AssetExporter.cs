@@ -111,9 +111,10 @@ public static class AssetExporter
     /// <summary>
     /// A Godot mesh as the encoder takes one: the arrays of every surface run together, with only
     /// the attributes asked for read. The surfaces must be triangle lists; an attribute that is
-    /// asked for and that a surface lacks is an error. Positions, normals and texture coordinates
-    /// go through as Godot holds them: its coordinates (y up, right-handed), its winding
-    /// (clockwise seen from the front) and its UVs (0, 0 at the top left of the picture).
+    /// asked for and that a surface lacks is an error. Positions and normals are turned from
+    /// Godot's axes (y up) to endgame's (z up) on the way, by EgAxes. The rest goes through as
+    /// Godot holds it: its winding (clockwise seen from the front), which the turn leaves alone,
+    /// and its UVs (0, 0 at the top left of the picture).
     /// </summary>
     public static EgMeshSource ReadMesh(
         Mesh mesh,
@@ -151,17 +152,19 @@ public static class AssetExporter
             Vector3[] vertices = Attribute(Mesh.ArrayType.Vertex, "positions").AsVector3Array();
             foreach (Vector3 v in vertices)
             {
-                positions.Add(v.X);
-                positions.Add(v.Y);
-                positions.Add(v.Z);
+                Vector3 p = EgAxes.ToEndgame(v);
+                positions.Add(p.X);
+                positions.Add(p.Y);
+                positions.Add(p.Z);
             }
             if (normals != null)
             {
                 foreach (Vector3 n in Attribute(Mesh.ArrayType.Normal, "normals").AsVector3Array())
                 {
-                    normals.Add(n.X);
-                    normals.Add(n.Y);
-                    normals.Add(n.Z);
+                    Vector3 turned = EgAxes.ToEndgame(n);
+                    normals.Add(turned.X);
+                    normals.Add(turned.Y);
+                    normals.Add(turned.Z);
                 }
             }
             if (st0 != null)

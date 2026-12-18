@@ -12,6 +12,8 @@ namespace Endgame.Vu;
 /// indexes them. Only the positions and the triangles are required; an attribute that is to be
 /// exported must be present. Nothing here knows about Godot: AssetExporter fills one in from a
 /// Godot Mesh, and FromJson reads one from a file, which is how the tests feed the encoder.
+/// Positions and normals are in endgame's axes, z up: AssetExporter turns Godot's as it reads
+/// them, and a file's are written as they are given.
 /// </summary>
 public sealed class EgMeshSource
 {
