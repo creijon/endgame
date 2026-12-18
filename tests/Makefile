@@ -61,10 +61,10 @@ HOST_GRAPHICS_OBJS := $(BUILD)/host_frame_state.o $(BUILD)/host_dma.o $(BUILD)/h
 	$(BUILD)/host_memory_manager.o $(BUILD)/host_display.o $(BUILD)/host_texture.o
 # and the camera controllers, which are plain arithmetic
 HOST_DYNAMICS_OBJS := $(BUILD)/host_camera_controller.o
-# and egCore's Sphere
-HOST_CORE_OBJS := $(BUILD)/host_sphere.o
+# and egGeo's Sphere
+HOST_GEO_OBJS := $(BUILD)/host_geo.o
 
-$(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o $(HOST_GRAPHICS_OBJS) $(HOST_DYNAMICS_OBJS) $(HOST_CORE_OBJS)
+$(BUILD)/test_encoders: $(BUILD)/test_encoders.o $(BUILD)/ps2sdk_reference.o $(HOST_GRAPHICS_OBJS) $(HOST_DYNAMICS_OBJS) $(HOST_GEO_OBJS)
 	$(CXX) -o $@ $^
 
 $(BUILD)/test_encoders.o: test_encoders.cpp ps2sdk_reference.h
@@ -77,7 +77,7 @@ $(BUILD)/test_json: test_json.cpp
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -o $@ $<
 
 # egScene's Scene, which reads its files with that library: exceptions off for both halves.
-$(BUILD)/test_scene: $(BUILD)/test_scene.o $(BUILD)/host_scene.o $(HOST_CORE_OBJS)
+$(BUILD)/test_scene: $(BUILD)/test_scene.o $(BUILD)/host_scene.o $(HOST_GEO_OBJS)
 	$(CXX) -o $@ $^
 
 $(BUILD)/test_scene.o: test_scene.cpp
@@ -101,7 +101,7 @@ $(BUILD)/host_config.o: ../endgame/app/src/config.cpp
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-rtti -MMD -MP -c $< -o $@
 
 # Scene's loader as a command, which prints what a .esc file loads as: the Godot scene test's reader.
-$(BUILD)/esc_dump: $(BUILD)/esc_dump.o $(BUILD)/host_scene.o $(HOST_CORE_OBJS)
+$(BUILD)/esc_dump: $(BUILD)/esc_dump.o $(BUILD)/host_scene.o $(HOST_GEO_OBJS)
 	$(CXX) -o $@ $^
 
 $(BUILD)/esc_dump.o: esc_dump.cpp
@@ -116,7 +116,7 @@ $(BUILD)/host_%.o: ../endgame/dynamics/src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/host_%.o: ../endgame/core/src/%.cpp
+$(BUILD)/host_%.o: ../endgame/geo/src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -177,6 +177,6 @@ $(BUILD)/ee_chessboard.elf: $(BUILD)/ee_chessboard.o $(CHESSBOARD_OBJS) $(EG_LIB
 clean:
 	rm -rf $(BUILD)
 
--include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_surface.d $(BUILD)/host_memory_manager.d $(BUILD)/host_display.d $(BUILD)/host_texture.d $(BUILD)/host_camera_controller.d $(BUILD)/host_sphere.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/ee_chessboard.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d $(BUILD)/esc_dump.d $(BUILD)/test_config.d $(BUILD)/host_config.d
+-include $(BUILD)/test_encoders.d $(BUILD)/host_frame_state.d $(BUILD)/host_dma.d $(BUILD)/host_surface.d $(BUILD)/host_memory_manager.d $(BUILD)/host_display.d $(BUILD)/host_texture.d $(BUILD)/host_camera_controller.d $(BUILD)/host_geo.d $(BUILD)/ee_bunny.d $(BUILD)/ee_clipping.d $(BUILD)/ee_chessboard.d $(BUILD)/test_json.d $(BUILD)/ee_json.d $(BUILD)/test_scene.d $(BUILD)/host_scene.d $(BUILD)/ee_scene.d $(BUILD)/esc_dump.d $(BUILD)/test_config.d $(BUILD)/host_config.d
 
 .PHONY: all run test-godot ee clean

@@ -20,6 +20,7 @@
 #include <vector>
 
 using namespace eg;
+using namespace eg::geo;
 using namespace eg::scene;
 
 // On the EE this is egCore's.

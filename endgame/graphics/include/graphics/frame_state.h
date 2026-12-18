@@ -23,13 +23,12 @@ public:
 
     Packet &packet() { return m_buffer.packet(); }
 
-    // Sends the DMAC through another chain at this point of the frame, between what the renderer
-    // has written so far and what it writes next: a mesh's .ems, say (mesh.h). The content so far
-    // becomes the data of a DMA call tag (EE p.59), which transfers it, follows the chain at the
-    // address given as far as its ret tag and comes back to the qword after the content, where a
-    // new piece of content begins. The chain lives outside the frame and must stay put until the
-    // frame has been drawn; on VIF1 its tags are sent to the VIF as the frame's are, so their
-    // upper halves must be VIFcodes. The DMAC keeps two return addresses, and this uses one.
+    // Calls another DMA chain at this point of the frame: a mesh's .ems, say (mesh.h, [t004]).
+    // The chain must:
+    // - end in a ret tag
+    // - carry VIFcodes in its tags, on VIF1
+    // - stay in place until the frame has been drawn
+    // Uses one of the DMAC's two return addresses.
     void call(const Qword *chain);
 
     uint64_t index = 0; // frame number

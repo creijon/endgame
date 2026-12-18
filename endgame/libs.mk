@@ -3,7 +3,7 @@
 # order a static link needs.
 
 EG_ROOT := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
-EG_LIBRARIES := app scene anim dynamics audio graphics input io core
+EG_LIBRARIES := app scene anim dynamics audio graphics input io geo core
 EG_LIB_DIR := $(BUILD_ROOT)/endgame/lib
 
 EG_INCLUDES := $(foreach l,$(EG_LIBRARIES),-I$(EG_ROOT)/$(l)/include)

@@ -18,9 +18,9 @@
 #include "chessboard_model.h"
 #include "clipping_model.h"
 #include "core/math.h"
-#include "core/sphere.h"
 #include "core/transform.h"
 #include "dynamics/camera_controller.h"
+#include "geo/geo.h"
 #include "graphics/camera.h"
 #include "graphics/display.h"
 #include "graphics/frame_state.h"
@@ -80,6 +80,7 @@ void checkTrue(
 #define CHECK(cond) checkTrue(#cond, (cond))
 
 using namespace eg;
+using namespace eg::geo;
 using namespace eg::graphics;
 using namespace eg::input;
 using namespace eg::dynamics;
@@ -2702,6 +2703,32 @@ void testSphere()
     CHECK(same(Transform{} * unit, 0, 0, 0, 1));
 }
 
+void testFrustum()
+{
+    // 90 degrees each way, so a side plane is at 45 degrees to the way ahead.
+    const float right = 1.57079633f;
+    const Frustum ahead(Transform{}, right, 1.0f, 1.0f, 100.0f);
+    CHECK(ahead.contains(Sphere{{0, 0, -10}, 1.0f}));
+    CHECK(!ahead.contains(Sphere{{0, 0, 10}, 1.0f}));     // behind
+    CHECK(!ahead.contains(Sphere{{0, 0, -0.5f}, 0.1f}));  // before the near plane
+    CHECK(!ahead.contains(Sphere{{0, 0, -200}, 1.0f}));   // past the far plane
+    CHECK(ahead.contains(Sphere{{0, 0, -0.5f}, 0.75f}));  // across the near plane
+    CHECK(!ahead.contains(Sphere{{20, 0, -10}, 1.0f}));   // off to the side
+    CHECK(ahead.contains(Sphere{{10.5f, 0, -10}, 1.0f})); // across the side plane
+    CHECK(!ahead.contains(Sphere{{0, -20, -10}, 1.0f}));
+    CHECK(ahead.contains(Sphere{{0, -10.5f, -10}, 1.0f}));
+    CHECK(ahead.contains(Sphere{{0, 0, 10}})); // no sphere
+
+    // The camera's transform turns it: a quarter turn about x and it looks along +y.
+    Transform t;
+    t.orientation = Quat::axisAngle({1, 0, 0}, right);
+    t.scale = 5.0f; // ignored
+    const Frustum turned(t, right, 1.0f, 1.0f, 100.0f);
+    CHECK(turned.contains(Sphere{{0, 10, 0}, 1.0f}));
+    CHECK(!turned.contains(Sphere{{0, -10, 0}, 1.0f}));
+    CHECK(!turned.contains(Sphere{{0, 0, -10}, 1.0f}));
+}
+
 void testTransform()
 {
     const auto close = [](const Vec3 &a, const Vec3 &b) {
@@ -2912,6 +2939,7 @@ int main()
     testCamera();
     testTransform();
     testSphere();
+    testFrustum();
     testSceneNode();
     testControllerSticks();
     std::printf("%d checks, %d failures\n", checks, failures);

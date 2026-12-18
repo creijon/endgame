@@ -66,13 +66,14 @@ From my experience, this codebase will very quickly grow to be quite large.  So 
 | Library    | Namespace      | Contains                                                     | Depends on        |
 | ---------- | -------------- | ------------------------------------------------------------ | ----------------- |
 | egCore     | `eg`           | debug, custom memory allocator, maths                        |                   |
+| egGeo      | `eg::geo`      | geometric types: sphere, capsule etc                         | egCore            |
 | egIO       | `eg::io`       | file serialisation, loading from disc (image)                | egCore            |
 | egInput    | `eg::input`    | controllers                                                  | egCore            |
 | egGraphics | `eg::graphics` | direct rendering code, management of VU1, GS, dma packets,   | egCore            |
 | egAudio    | `eg::audio`    | audio playback                                               | egCore            |
 | egAnim     | `eg::anim`     | animation                                                    | egCore egGraphics |
 | egDynamics | `eg::dynamics` | collision detection, physics, camera controllers             | egCore egInput    |
-| egScene    | `eg::scene`    | the scene graph structure.  To avoid creating dependencies, the node subtypes will live in the relevant libraries. | egCore egIO       |
+| egScene    | `eg::scene`    | the scene graph structure.  To avoid creating dependencies, the node subtypes will live in the relevant libraries. | egCore egGeo egIO |
 | egApp      | `eg::app`      | application startup and management.  This will be a thin library but will have dependencies to all others | all               |
 
 The include paths will follow the pattern: `core/include/core/math.h`  `graphics/include/graphics/renderer.h`

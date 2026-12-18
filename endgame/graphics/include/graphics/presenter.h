@@ -11,15 +11,15 @@
 
 namespace eg::graphics {
 
-// The display lifespan, standing in for Spock's Window and Presenter: the back, front and Z
-// surfaces, which it takes from the Foundry's MemoryManager and hands back when it goes
-// (display.h), the read circuit that shows the front buffer, and the copy that puts a finished
-// frame into it.
-//
-// Every frame is drawn into the one back buffer, which is the swapchain image: its lifespan ends
-// when the GS has raised FINISH for the frame and the copy to the front buffer has been sent. The
-// copy is sent at the vertical blank, at the head of the next frame's chain, so that the screen
-// never shows half of it.
+// The display lifespan, based on Spock's Window and Presenter ([t102]).
+// Owns:
+// - the back, front and Z surfaces, taken from the Foundry's MemoryManager (display.h)
+// - the read circuit that shows the front buffer
+// - the copy that puts a finished frame into the front buffer
+// A frame's way to the screen:
+// 1. it is drawn into the back buffer
+// 2. the GS raises FINISH for it
+// 3. the copy to the front buffer is sent at the next vertical blank
 class Presenter
 {
 public:

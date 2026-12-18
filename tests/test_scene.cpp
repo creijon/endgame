@@ -18,6 +18,7 @@
 #include <utility>
 
 using namespace eg;
+using namespace eg::geo;
 using namespace eg::scene;
 
 #ifndef _EE

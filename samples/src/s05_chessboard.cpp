@@ -44,8 +44,8 @@
 #include "app/app.h"
 #include "config.h"
 #include "core/math.h"
-#include "core/sphere.h"
 #include "dynamics/camera_controller.h"
+#include "geo/geo.h"
 #include "graphics/camera.h"
 #include "graphics/mesh.h"
 #include "input/controller.h"
@@ -70,6 +70,7 @@
 #endif
 
 using namespace eg;
+using namespace eg::geo;
 using namespace eg::graphics;
 using namespace eg::input;
 using namespace eg::dynamics;
@@ -157,58 +158,6 @@ void tour(
     camera.yaw = -angle;
     camera.pitch = std::atan2(TOUR_TARGET.z - height, radius);
 }
-
-// The camera's view volume in the world, for the cull.
-struct Frustum final
-{
-    explicit Frustum(const Camera &camera)
-        : eye(camera.transform.position)
-        , ahead(camera.transform.direction(
-              Vec3{
-                  0.0f,
-                  0.0f,
-                  -1.0f}))
-        , right(camera.transform.direction(
-              Vec3{
-                  1.0f,
-                  0.0f,
-                  0.0f}))
-        , up(camera.transform.direction(
-              Vec3{
-                  0.0f,
-                  1.0f,
-                  0.0f}))
-        , nearPlane(camera.nearPlane)
-        , farPlane(camera.farPlane)
-    {
-        // A side plane goes through the eye, at the half angle of the view to the way ahead.
-        const float tanY = std::tan(camera.fovY * 0.5f);
-        const float tanX = tanY * camera.aspect;
-        cosX = 1.0f / std::sqrt(1.0f + tanX * tanX);
-        sinX = tanX * cosX;
-        cosY = 1.0f / std::sqrt(1.0f + tanY * tanY);
-        sinY = tanY * cosY;
-    }
-
-    // False if the sphere is wholly outside one of the six planes: nothing in it can be seen.
-    bool sees(const Sphere &sphere) const
-    {
-        if (sphere.radius < 0.0f)
-            return true; // no sphere to go by
-        const Vec3 d = sphere.center - eye;
-        const float z = dot(d, ahead);
-        const float x = std::fabs(dot(d, right));
-        const float y = std::fabs(dot(d, up));
-        const float r = sphere.radius;
-        return z + r >= nearPlane && z - r <= farPlane && x * cosX - z * sinX <= r && y * cosY - z * sinY <= r;
-    }
-
-    Vec3 eye;
-    Vec3 ahead, right, up; // unit vectors
-    float nearPlane, farPlane;
-    float cosX, sinX; // of the half angle of the view, across
-    float cosY, sinY; // and up
-};
 
 // Finds the meshes a scene file names among MODELS.
 class EmbeddedMeshes final : public scene::Resolver
@@ -322,13 +271,14 @@ protected:
     void render(FrameState &frame) override
     {
         const Mat4 view = m_camera.view();
-        const Frustum frustum(m_camera);
+        const Frustum frustum(
+            m_camera.transform, m_camera.fovY, m_camera.aspect, m_camera.nearPlane, m_camera.farPlane);
         m_drawn = 0;
         for (const scene::Node &node : m_scene.staticNodes())
         {
             // The cull: a static node's sphere is in the world's space already.
             if (node.type != scene::Node::Type::drawable ||
-                (node.flags & (scene::Node::hidden | scene::Node::deleted)) != 0 || !frustum.sees(node.bound))
+                (node.flags & (scene::Node::hidden | scene::Node::deleted)) != 0 || !frustum.contains(node.bound))
                 continue;
 
             const graphics::Mesh &mesh = m_meshes[scene::drawable::mesh(node)];

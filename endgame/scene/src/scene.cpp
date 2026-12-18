@@ -127,10 +127,10 @@ struct Scene::Loader
         std::vector<Node> &nodes,
         Node &node);
     const uint32_t *findPrefab(std::string_view name) const;
-    Sphere prefabSphere(
+    geo::Sphere prefabSphere(
         const Node &node,
         const Transform &parent) const;
-    Sphere bake(
+    geo::Sphere bake(
         Node &node,
         const Transform &parent);
 };
@@ -383,33 +383,33 @@ const uint32_t *Scene::Loader::findPrefab(std::string_view name) const
 }
 
 // The sphere round a prefab node and all that is drawn with it, in the space parent takes it to.
-Sphere Scene::Loader::prefabSphere(
+geo::Sphere Scene::Loader::prefabSphere(
     const Node &node,
     const Transform &parent) const
 {
     const Transform world = parent * node.transform;
-    Sphere sphere = world * node.bound;
+    geo::Sphere sphere = world * node.bound;
     if (node.type == Node::Type::instance)
-        sphere = Sphere::merge(sphere, prefabSphere(scene.m_prefabNodes[node.content], world));
+        sphere = geo::Sphere::merge(sphere, prefabSphere(scene.m_prefabNodes[node.content], world));
     for (const Node *child = node.child(); child != nullptr; child = child->sibling())
-        sphere = Sphere::merge(sphere, prefabSphere(*child, world));
+        sphere = geo::Sphere::merge(sphere, prefabSphere(*child, world));
     return sphere;
 }
 
 // Takes a static node, and all below it, from its parent's space to the world's, and makes its
 // sphere enclose all below it. Returns that sphere, which is none if there is nothing to enclose.
-Sphere Scene::Loader::bake(
+geo::Sphere Scene::Loader::bake(
     Node &node,
     const Transform &parent)
 {
     node.transform = parent * node.transform;
-    Sphere sphere = node.transform * node.bound;
+    geo::Sphere sphere = node.transform * node.bound;
     if (node.type == Node::Type::instance)
-        sphere = Sphere::merge(sphere, prefabSphere(scene.m_prefabNodes[node.content], node.transform));
+        sphere = geo::Sphere::merge(sphere, prefabSphere(scene.m_prefabNodes[node.content], node.transform));
     for (Node *child = node.child(); child != nullptr; child = child->sibling())
-        sphere = Sphere::merge(sphere, bake(*child, node.transform));
+        sphere = geo::Sphere::merge(sphere, bake(*child, node.transform));
 
-    node.bound = sphere.radius < 0.0f ? Sphere{} : sphere;
+    node.bound = sphere.radius < 0.0f ? geo::Sphere{} : sphere;
     return sphere;
 }
 

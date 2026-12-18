@@ -13,8 +13,8 @@
 #pragma once
 
 #include "core/math.h"
-#include "core/sphere.h"
 #include "core/transform.h"
+#include "geo/geo.h"
 
 #include <cstdint>
 
@@ -59,7 +59,7 @@ struct alignas(64) Node final
 
     // In world space for static nodes, in the parent's for dynamic nodes and prefabs.
     Transform transform;
-    Sphere bound{};
+    geo::Sphere bound{};
 
     // How far on in the node array the first child and the next sibling are; 0 for none. Being
     // relative, they survive a subtree being moved or copied.

@@ -37,8 +37,8 @@ class Resolver
 public:
     struct Mesh
     {
-        uint32_t id = 0; // the mesh table's index, 16 bits: the top half of a drawable's content
-        Sphere bound{};  // the mesh's sphere, in its own space
+        uint32_t id = 0;     // the mesh table's index, 16 bits: the top half of a drawable's content
+        geo::Sphere bound{}; // the mesh's sphere, in its own space
     };
 
     virtual ~Resolver() = default;
