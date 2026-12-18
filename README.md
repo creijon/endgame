@@ -67,18 +67,18 @@ From my experience, this codebase will very quickly grow to be quite large.  So 
 | ---------- | -------------- | ------------------------------------------------------------ | ----------------- |
 | egCore     | `eg`           | debug, custom memory allocator, maths                        |                   |
 | egGeo      | `eg::geo`      | geometric types: sphere, capsule etc                         | egCore            |
-| egIO       | `eg::io`       | file serialisation, loading from disc (image)                | egCore            |
+| egIO       | `eg::io`       | files read by name: linked into the ELF for now, from disc (image) later | egCore            |
 | egInput    | `eg::input`    | controllers                                                  | egCore            |
-| egGraphics | `eg::graphics` | direct rendering code, management of VU1, GS, dma packets,   | egCore            |
+| egGraphics | `eg::graphics` | direct rendering code, management of VU1, GS, dma packets, shaders, materials, dispatch lists | egCore            |
 | egAudio    | `eg::audio`    | audio playback                                               | egCore            |
 | egAnim     | `eg::anim`     | animation                                                    | egCore egGraphics |
 | egDynamics | `eg::dynamics` | collision detection, physics, camera controllers             | egCore egInput    |
 | egScene    | `eg::scene`    | the scene graph structure.  To avoid creating dependencies, the node subtypes will live in the relevant libraries. | egCore egGeo egIO |
-| egApp      | `eg::app`      | application startup and management.  This will be a thin library but will have dependencies to all others | all               |
+| egApp      | `eg::app`      | application startup and management: the frame loop, the scene and its tables, the camera, the cull.  This will be a thin library but will have dependencies to all others | all               |
 
 The include paths will follow the pattern: `core/include/core/math.h`  `graphics/include/graphics/renderer.h`
 
-The main classes of a running application, and who owns what.  `App` is egApp's and the rest are egGraphics'.  An application derives from `App` and `Renderer`.
+The main classes of a running application, and who owns what.  `App` is egApp's, `Scene` egScene's, `Files` egIO's and the rest egGraphics'.  An application derives from `App` and `Renderer`.
 
 ```mermaid
 classDiagram
@@ -89,6 +89,37 @@ classDiagram
         +run(maxFrames)
         #createRenderer(foundry, presenter)* Renderer
         #update()
+        #loadScene(file)
+        #materialOf(node)
+        -cull()
+    }
+    class Files {
+        <<abstract>>
+        +read(name)
+    }
+    class Scene {
+        +load(text, resolver)
+        +staticNodes()
+    }
+    class Camera {
+        +view()
+        +projection()
+    }
+    class Shader {
+        <<abstract>>
+        +upload()
+        +draws(mesh)*
+        +begin(frame, view, lighting)*
+        +bindMaterial(frame, material)
+        +draw(frame, transform, mesh, clipped)*
+    }
+    class Material {
+        +shader()
+        +chain()
+    }
+    class DispatchList {
+        +add(transform, content, flags)
+        +render(frame, view, lighting, materials, meshes)
     }
     class Foundry {
         +memory() MemoryManager
@@ -122,9 +153,13 @@ classDiagram
     }
     class Renderer {
         <<abstract>>
+        +setTables(materials, meshes)
+        +setView(view, lighting)
+        +dispatchList(index) DispatchList
         +recordFrame(frame)
         #prepare(frame)
         #render(frame)*
+        #drawLists(frame)
     }
     class FrameStatePool {
         +acquireFrame() FrameStateGuard
@@ -143,7 +178,16 @@ classDiagram
 
     App *-- Foundry
     App *-- Presenter
+    App *-- Files
+    App *-- Scene
+    App *-- "*" Mesh
+    App *-- "*" Shader
+    App *-- "*" Material
+    App *-- Camera
     App *-- Conductor
+    App ..> DispatchList : culls into
+    Mesh --> Files : its bytes
+    Material --> Shader
     Foundry *-- MemoryManager
     MemoryManager *-- Surface
     MemoryManager ..> TextureMemory
@@ -156,6 +200,10 @@ classDiagram
     FrameStatePool *-- "2" FrameState
     Renderer --> Foundry
     Renderer ..> FrameState : records into
+    Renderer *-- "16" DispatchList
+    Renderer o-- Material : tables
+    Renderer o-- Mesh : tables
+    DispatchList ..> Shader : uploads, draws with
     Texture *-- TextureMemory
     Texture ..> Foundry : uploads through
     FrameState ..> Mesh : calls its chain
@@ -163,7 +211,22 @@ classDiagram
 
 - Filled diamond: owns.  Open diamond: holds what another class allocated.
 - Arrow: keeps a reference.  Dashed arrow: uses.
-- Not shown: the scene, camera and controller classes, which the frame loop does not depend on.
+- Not shown: the camera controllers, and `View` and `Lighting`, the values the App gives the renderer each frame.
+
+### The Frame
+
+- `update()`: the application moves the camera and the dynamic scene.
+- The cull, in `App`:
+  - each visible static drawable goes into the dispatch list of each bit of its dispatch mask, as its `Transform` and a content word: material << 16 | mesh;
+  - then the renderer gets a `View` (view and projection matrices, the camera's transform, the surface) and the `Lighting`. It never sees the `Camera`.
+- `renderFrame()`, in `Conductor`: the `Renderer` records the frame, and its `drawLists()` sorts each list by content word and draws it:
+  - a change of shader uploads its microprograms: nothing stays in VU1 memory from one frame to the next;
+  - a change of material calls its chain of constants;
+  - each drawable sends its constants and calls its mesh's chain.
+- The lists are emptied once the frame is recorded: the constants are in the frame's packet by then.
+- The scene and its tables are the App's and outlive the renderer. Shaders, materials and the camera are to become part of the scene (t005).
+- `App::loadScene()` reads a `.esc` and each mesh it names, `<name>.ems`, from the App's `Files`.
+- s01 and s03 use the `Renderer` directly: they show the GIF path and data kept in VU1 memory, which the dispatch lists do not do.
 
 ## Building
 
@@ -217,11 +280,11 @@ builds the libraries in `endgame/` (`libegcore.a`, `libeggraphics.a` and the res
 | s01_cube.elf         | `samples/src/s01_cube.cpp` with the EE transforming, PATH3   |
 | s01_cube_vu1.elf     | the same file with VU1 transforming, running `samples/src/s01_cube_vu1.vcl` (openvcl schedules it into a vsm in the build directory, dvp-as assembles that) |
 | s01_cube_vu1_hand.elf | the same again, running the hand-scheduled `samples/src/s01_cube_vu1_hand.vsm` |
-| s02_clipping.elf     | `samples/src/s02_clipping.cpp`: a camera flown with the controller over a checkerboard that VU1 draws over PATH1, running `samples/src/s02_clipping_vu1.vcl`, which leaves out the triangles outside the guard band and cuts the ones across the near plane into fans; the mesh is the Godot project's export of `tools/checkerboard.py`'s board, embedded in the ELF |
+| s02_clipping.elf     | `samples/src/s02_clipping.cpp`: a camera flown with the controller over a checkerboard that VU1 draws over PATH1, running `samples/src/s02_clipping_vu1.vcl`, which leaves out the triangles outside the guard band and cuts the ones across the near plane into fans; a one-node scene of `tools/checkerboard.py`'s board, exported by the Godot project and embedded in the ELF as files |
 | s03_textured_cube.elf | `samples/src/s03_textured_cube.cpp` with the EE transforming, PATH3; the texture is uploaded over PATH3 |
 | s03_textured_cube_vu1.elf | the same file with VU1 transforming, running `samples/src/s03_textured_cube_vu1.vcl`; the texture is uploaded over PATH2 |
-| s04_bunny.elf        | `samples/src/s04_bunny.cpp`: VU1 transforms and lights the bunny over PATH1, running `samples/src/s04_bunny_vu1.vcl` on each packet of the mesh; the mesh is the Godot project's export, embedded in the ELF |
-| s05_chessboard.elf   | `samples/src/s05_chessboard.cpp`: the chess scene, loaded as an `eg::scene::Scene` and flown round with s02's camera; the board is drawn by s02's microprogram and the pieces by `samples/src/s05_chessboard_vu1.vcl`, which lights them as s04's does and leaves out every triangle that is not wholly inside the GS's coordinate range; the scene and its seven meshes are the Godot project's export, embedded in the ELF |
+| s04_bunny.elf        | `samples/src/s04_bunny.cpp`: VU1 transforms and lights the bunny over PATH1, running `samples/src/s04_bunny_vu1.vcl` on each packet of the mesh; a one-node scene, exported by the Godot project and embedded in the ELF as files |
+| s05_chessboard.elf   | `samples/src/s05_chessboard.cpp`: the chess scene, loaded as an `eg::scene::Scene` and flown round with s02's camera; the board is drawn by s02's microprogram and the pieces by `samples/src/s05_chessboard_vu1.vcl`, which lights them as s04's does and leaves out every triangle that is not wholly inside the GS's coordinate range; the scene and its seven meshes are the Godot project's export, embedded in the ELF as files |
 
 `make MAX_FRAMES=600` builds samples that stop after 600 frames, for emulator runs that end by themselves (`CUBE_MAX_FRAMES=600` does it for the cubes alone). `make clean` removes the build directory.
 
@@ -324,6 +387,8 @@ Scenes have an `EgSceneExport` metadata resource next to them: the scene, and wh
 
 `tools/godot/assets/scenes/chess.tscn` is the scene s05_chessboard draws: the board and 32 pieces, all static, with the white pieces on render layer 2 and the black on layer 3.
 
+`clipping.tscn` and `bunny.tscn` are s02_clipping's and s04_bunny's: one drawable each.
+
 #### Coordinate System
 
 Endgame uses a right-handed Z-up coordinate system, like Blender:
@@ -365,6 +430,8 @@ tools/png2gs.py decode ../build/endgame/assets/uvmapping.etx -o check.png
 
 On the PS2 side `endgame/graphics/include/graphics/texture.h` reads the header, takes the texture's pages from the Foundry's `MemoryManager` and builds its upload and its TEX0, and `samples/src/s03_assets.S` shows how a sample embeds a file.
 
+`samples/src/s05_assets.S` links a scene and its meshes into the ELF as files, with the macros in `endgame/io/include/io/embed.inc`; the App finds them by name through `eg::io::EmbeddedFiles`.
+
 For meshes, `tests/vum.py` is the reader the tests use: it walks a `.ems` file's DMA chain and VIFcodes as the PS2 would. Run on a file, it prints the header and where the strip vertices go:
 
 ```bash
@@ -377,7 +444,7 @@ The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory'
 
 `make test` runs the host tests. It needs the host `g++` (C++20), the ps2sdk headers and Python 3 with Pillow; the Godot tests are skipped if no Godot is found.
 
-- `tests/test_encoders.cpp`: register encoders against ps2sdk's macros, packet alignment, the `.etx` and `.ems` headers, GS memory (surfaces, texture pages and texture uploads), and the maths behind each sample.
+- `tests/test_encoders.cpp`: register encoders against ps2sdk's macros, packet alignment, the `.etx` and `.ems` headers, GS memory (surfaces, texture pages and texture uploads), the maths behind each sample, a shader's upload chain, the order a dispatch list draws in, and the embedded file table.
 - `tests/test_json.cpp`: nlohmann/json with exceptions off.
 - `tests/test_scene.cpp`: the scene's three trees, loaded from JSON text.
 - `tests/test_config.cpp`: the display configuration, loaded from JSON text.
