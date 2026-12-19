@@ -16,7 +16,7 @@ namespace Endgame;
 ///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export [--out DIR]
 ///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode in.png -o out.etx
 ///             --psm ct32|ct24|ct16|t8|t4 [--colours N]
-///             [--quantize auto|mediancut|popular] [--dither]
+///             [--quantize auto|mediancut|popular] [--dither] [--width N] [--height N]
 ///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- encode-mesh MESH -o out.ems
 ///             [--normal] [--st0] [--st1] [--color] [--packet-vertices N]
 ///     godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export-scene SCENE -o out.esc
@@ -25,7 +25,9 @@ namespace Endgame;
 /// "export" writes a .etx for every EgTextureExport resource, a .ems for every EgMeshExport
 /// resource and a .esc for every EgSceneExport resource under res://assets into DIR (the
 /// project's endgame/export/output_directory setting when --out is absent). "encode" takes the
-/// same flags as tools/png2gs.py encode, for one file at a time. "encode-mesh" does one mesh: MESH
+/// same flags as tools/png2gs.py encode, for one file at a time, and --width and --height, which
+/// are the resource's Width and Height: the size to resample the image to (8, 16, 32, 64, 128 or
+/// 256 texels). "encode-mesh" does one mesh: MESH
 /// is the path of a mesh Godot can load, which for a model means a res:// path in the project (an
 /// imported .obj, say), or a .json file of plain arrays (EgMeshSource.FromJson), which is how the
 /// tests feed the encoder; the flags are the resource's check boxes. "export-scene" does one
@@ -96,7 +98,7 @@ public partial class ExportCli : SceneTree
     private static int Usage()
     {
         GD.PrintErr("usage: ... -- export [--out DIR]");
-        GD.PrintErr("       ... -- encode in.png -o out.etx --psm ct32|ct24|ct16|t8|t4 [--colours N] [--quantize auto|mediancut|popular] [--dither]");
+        GD.PrintErr("       ... -- encode in.png -o out.etx --psm ct32|ct24|ct16|t8|t4 [--colours N] [--quantize auto|mediancut|popular] [--dither] [--width N] [--height N]");
         GD.PrintErr("       ... -- encode-mesh res://model|mesh.tres|mesh.json -o out.ems [--normal] [--st0] [--st1] [--color] [--packet-vertices N]");
         GD.PrintErr("       ... -- export-scene scene.tscn -o out.esc [--no-names]");
         return 1;
@@ -126,6 +128,8 @@ public partial class ExportCli : SceneTree
         int? colours = null;
         QuantizerKind quantizer = QuantizerKind.Auto;
         bool dither = false;
+        int width = 0;
+        int height = 0;
 
         for (int i = 1; i < args.Length; ++i)
         {
@@ -160,6 +164,12 @@ public partial class ExportCli : SceneTree
                 case "--dither":
                     dither = true;
                     break;
+                case "--width":
+                    width = ParseInt(Next(), "--width");
+                    break;
+                case "--height":
+                    height = ParseInt(Next(), "--height");
+                    break;
                 default:
                     if (arg.StartsWith('-') || input != null)
                         return Usage();
@@ -172,6 +182,8 @@ public partial class ExportCli : SceneTree
 
         var options = new EgTextureOptions
         {
+            Width = width,
+            Height = height,
             Format = format,
             Colours = colours,
             Quantizer = quantizer,

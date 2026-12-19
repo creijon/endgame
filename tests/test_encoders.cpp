@@ -9,7 +9,9 @@
 // space and the GS's reach, the model of its microprogram (clipping_model.h,
 // tests/ee_clipping.cpp), and the camera and the controller's sticks. Then s05_chessboard's own
 // microprogram: its constants, its clip volume and its model (chessboard_model.h,
-// tests/ee_chessboard.cpp). And GS memory: the surfaces
+// tests/ee_chessboard.cpp). Then s12_water's: its constants, a strip's and a chunk's codes, and the
+// model of its microprogram against the waves worked out in double (water_model.h,
+// tests/ee_water.cpp). And GS memory: the surfaces
 // and texture pages the MemoryManager hands out, the buffers each DisplayConfig takes with the
 // display registers and GS packets that follow, and the chain that uploads a .etx texture to the
 // pages it is given (surface.h, memory_manager.h, display.h, texture.h).
@@ -39,7 +41,9 @@
 #include "s02_clipping_vu1.h"
 #include "s04_bunny_vu1.h"
 #include "s05_chessboard_vu1.h"
+#include "s12_water_vu1.h"
 #include "scene/node.h"
+#include "water_model.h"
 
 #include <bit>
 #include <cmath>
@@ -2593,6 +2597,544 @@ void testChessboardModel()
     CHECK_EQ(beyond, 0);
 }
 
+// A camera for the water checks: where it stands and the two angles it looks along, with s12's
+// lens, on a 640 by 512 screen.
+View waterView(
+    const Vec3 &position,
+    float yaw,
+    float pitch)
+{
+    FreeCameraController controller;
+    controller.position = position;
+    controller.yaw = yaw;
+    controller.pitch = pitch;
+    Camera camera;
+    camera.transform = controller.transform();
+    camera.nearPlane = 0.25f;
+    camera.farPlane = 160.0f;
+    return makeView(camera, CLIP_EXTENT, DEPTH_MAX_32);
+}
+
+// s12_water's side of its microprogram: VU memory, the constants, a strip's codes, a chunk's chain
+// and the start of a frame (s12_water_vu1.h).
+void testWaterConstants()
+{
+    using water_vu1::Constants;
+    CHECK_EQ(offsetof(Constants, ones), 0 * 16);
+    CHECK_EQ(offsetof(Constants, sine), 1 * 16);
+    CHECK_EQ(offsetof(Constants, cosine), 2 * 16);
+    CHECK_EQ(offsetof(Constants, numbers), 3 * 16);
+    CHECK_EQ(offsetof(Constants, waveKx), 4 * 16);
+    CHECK_EQ(offsetof(Constants, waveKy), 5 * 16);
+    CHECK_EQ(offsetof(Constants, wavePhase), 6 * 16);
+    CHECK_EQ(offsetof(Constants, wavePx), 7 * 16);
+    CHECK_EQ(offsetof(Constants, wavePy), 8 * 16);
+    CHECK_EQ(offsetof(Constants, wavePz), 9 * 16);
+    CHECK_EQ(offsetof(Constants, waveNx), 10 * 16);
+    CHECK_EQ(offsetof(Constants, waveNy), 11 * 16);
+    CHECK_EQ(offsetof(Constants, waveNz), 12 * 16);
+    CHECK_EQ(offsetof(Constants, fromEye), 13 * 16);
+    CHECK_EQ(offsetof(Constants, toClip), 14 * 16);
+    CHECK_EQ(offsetof(Constants, gsScale), 18 * 16);
+    CHECK_EQ(offsetof(Constants, gsOffset), 19 * 16);
+    CHECK_EQ(offsetof(Constants, texX), 20 * 16);
+    CHECK_EQ(offsetof(Constants, texY), 21 * 16);
+    CHECK_EQ(offsetof(Constants, texZ), 22 * 16);
+    CHECK_EQ(offsetof(Constants, fresnel), 23 * 16);
+    CHECK_EQ(offsetof(Constants, tint), 24 * 16);
+    CHECK_EQ(offsetof(Constants, gifTag), 25 * 16);
+    CHECK_EQ(offsetof(Constants, endOfPacket), 26 * 16);
+
+    // The grid and VU memory: a strip of 32 cells is 66 vertices, worked out as 17 groups, and its
+    // buffer is the two qwords sent, the GIFtag and three qwords a vertex. Two of them fit.
+    CHECK(water_vu1::CELL == 0.5f && water_vu1::CHUNK_SIZE == 16.0f);
+    CHECK_EQ(water_vu1::CHUNK_COUNT, 16);
+    CHECK_EQ(water_vu1::stripVertices(32), 66);
+    CHECK_EQ(water_vu1::stripGroups(32), 17);
+    CHECK_EQ(water_vu1::BUFFER_QWORDS, 2 + 1 + 3 * 68);
+    CHECK(water_vu1::BUFFERS >= water_vu1::CONSTANTS + water_vu1::CONSTANT_QWORDS);
+    CHECK_EQ(water_vu1::BUFFERS + 2 * water_vu1::BUFFER_QWORDS, 446);
+    CHECK_EQ(water_vu1::CHUNK_CHAIN_QWORDS, 97);
+
+    // The GIFtag: a textured, Gouraud triangle strip with STQ, and ST, RGBAQ, XYZ2 a vertex.
+    const Qword tag = water_vu1::gifTag(66);
+    CHECK_EQ(tag.lo, ref::gifTag(66, 1, 1, 0x1C, 0, 3));
+    CHECK_EQ(tag.hi, 0x512);
+
+    const water_vu1::Water water;
+    const Vec3 eye{3.0f, -20.0f, 4.0f};
+    const View view = waterView(eye, 0.4f, -0.3f);
+    const Constants c = water_vu1::makeConstants(view, 0.0, water);
+    for (int i = 0; i < 4; ++i)
+    {
+        CHECK(c.ones[i] == 1.0f && c.sine[i] == water_vu1::SINE[i] && c.cosine[i] == water_vu1::COSINE[i]);
+        CHECK(c.tint[i] == 128.0f);
+    }
+    CHECK(c.numbers[0] == 1.0f && c.numbers[1] == 0.5f && c.numbers[2] == 532676608.0f);
+    CHECK(std::fabs(c.numbers[3] - 1.0f / 2025.0f) < 1e-9f);
+    CHECK(water_vu1::makeConstants(view, 0.0, water_vu1::Water{.calmAt = 0.0f}).numbers[3] == 0.0f);
+
+    // The waves. The first: 14 long and 0.25 high, heading 0.3 radians from +x.
+    // - k = 2 pi / 14 = 0.448799, and q = steepness / (k A 4) = 0.6 / 0.448799 = 1.336901
+    // - turns a unit: cos(0.3) / 14 = 0.068238 and sin(0.3) / 14 = 0.021109
+    // - x and y move by q A = 0.334225 along the heading, z by A
+    // - the normal tilts by k A = 0.112200 along the heading, and its z by q k A = 0.15
+    const auto near = [](float got, double want, double tolerance = 2e-6) {
+        return std::fabs((double)got - want) <= tolerance;
+    };
+    CHECK(near(c.waveKx[0], 0.068238) && near(c.waveKy[0], 0.021109));
+    CHECK(near(c.wavePx[0], 0.319297) && near(c.wavePy[0], 0.098770) && c.wavePz[0] == 0.25f);
+    CHECK(near(c.waveNx[0], 0.107189) && near(c.waveNy[0], 0.033157) && near(c.waveNz[0], 0.15));
+    // Its phase: no turns yet, the half turn, and the whole number that keeps the sum positive
+    // out to the grid's corners, which are 32 (0.068238 + 0.021109) = 2.86 turns away.
+    CHECK(c.wavePhase[0] == 4.5f);
+    // The second starts 0.31 of a turn on: 0.5 + 0.31 - 1, and 32 (0.078204 + 0.078931) = 5.03
+    // turns to a corner.
+    CHECK(near(c.wavePhase[1], 7.0 - 0.19, 1e-5));
+    bool positive = true;
+    float steepest = 0.0f;
+    for (int i = 0; i < 4; ++i)
+    {
+        positive = positive && c.wavePhase[i] - 32.0f * (std::fabs(c.waveKx[i]) + std::fabs(c.waveKy[i])) > 0.0f;
+        steepest += c.waveNz[i];
+    }
+    CHECK(positive);
+    CHECK(near(steepest, 0.6)); // the steepness: under 1, so no crest folds over
+
+    // A wave of no height moves nothing, and divides nothing by its height.
+    water_vu1::Water still;
+    for (water_vu1::Wave &wave : still.waves)
+        wave.amplitude = 0.0f;
+    const Constants flat = water_vu1::makeConstants(view, 3.0, still);
+    for (int i = 0; i < 4; ++i)
+        CHECK(flat.wavePx[i] == 0.0f && flat.wavePy[i] == 0.0f && flat.wavePz[i] == 0.0f && flat.waveNz[i] == 0.0f);
+
+    // However long it has run, the phase is the same after a whole number of each wave's periods.
+    bool periodic = true;
+    for (int i = 0; i < 4; ++i)
+    {
+        const float k = water_vu1::TURN / water.waves[i].length;
+        const double period = (double)water_vu1::TURN / (double)std::sqrt(water_vu1::GRAVITY * k);
+        for (const double start : {0.0, 12.345, 86400.0, 31536000.0})
+        {
+            const float a = water_vu1::makeConstants(view, start + 0.4 * period, water).wavePhase[i];
+            const float b = water_vu1::makeConstants(view, start + 1000.4 * period, water).wavePhase[i];
+            periodic = periodic && std::fabs(a - b) < 1e-5f;
+        }
+    }
+    CHECK(periodic);
+
+    // Positions are worked out from the eye, so the matrix has the view's turn and no move: it
+    // takes a point less the eye to where the projection and the view take the point, with x and
+    // y scaled down to put the clip volume's sides at REACH.
+    CHECK(c.fromEye[0] == -3.0f && c.fromEye[1] == 20.0f && c.fromEye[2] == -4.0f && c.fromEye[3] == 0.0f);
+    const Mat4 whole = view.projection * view.worldToView;
+    bool fromTheEye = true;
+    for (const Vec3 &point : {Vec3{0, 0, 0}, Vec3{-31.5f, 30.0f, 0.4f}, Vec3{12.0f, -9.0f, -0.3f}})
+    {
+        const Vec4 want = whole * Vec4{point.x, point.y, point.z, 1.0f};
+        const Vec4 got = c.toClip * Vec4{point.x - eye.x, point.y - eye.y, point.z - eye.z, 1.0f};
+        fromTheEye = fromTheEye && std::fabs(got.x - want.x * 320.0f / 2040.0f) < 1e-4f &&
+                     std::fabs(got.y - want.y * 256.0f / 2040.0f) < 1e-4f && std::fabs(got.z - want.z) < 1e-4f &&
+                     std::fabs(got.w - want.w) < 1e-4f;
+    }
+    CHECK(fromTheEye);
+    CHECK(c.gsScale[0] == 2040.0f && c.gsScale[1] == -2040.0f && c.gsScale[2] == -524288.0f && c.gsScale[3] == 0.0f);
+    CHECK(c.gsOffset[0] == 2048.0f && c.gsOffset[1] == 2048.0f && c.gsOffset[2] == 524288.0f && c.gsOffset[3] == 1.0f);
+
+    // The texture matrix, the Fresnel term and the tag.
+    CHECK(c.texX[0] == 0.465f && c.texX[1] == 0.0f && c.texX[2] == 0.0f && c.texX[3] == 0.0f);
+    CHECK(c.texY[0] == 0.0f && c.texY[1] == -0.465f && c.texY[2] == 0.0f && c.texY[3] == 0.0f);
+    CHECK(c.texZ[0] == 0.5f && c.texZ[1] == 0.5f && c.texZ[2] == 1.0f && c.texZ[3] == 0.0f);
+    CHECK(c.fresnel[0] == 1.0f && c.fresnel[1] == -1.0f && c.fresnel[2] == 2.0f && c.fresnel[3] == -1065353216.0f);
+    CHECK_EQ(c.endOfPacket, 0x8000);
+    CHECK(c.unused[0] == 0 && c.unused[1] == 0 && c.unused[2] == 0);
+    CHECK_EQ(c.gifTag.lo, water_vu1::gifTag(0).lo);
+    CHECK_EQ(c.gifTag.hi, water_vu1::gifTag(0).hi);
+    const Qword built = water_vu1::gifTag(66);
+    CHECK((uint32_t)built.lo == (66 | c.endOfPacket) && built.lo >> 32 == c.gifTag.lo >> 32 && built.hi == c.gifTag.hi);
+
+    // A strip's codes: twelve words. Its two qwords go to the buffer the VIF is filling.
+    PacketBuffer stripBuffer(4);
+    Packet &sp = stripBuffer.packet();
+    water_vu1::writeStrip(sp, -16.0f, 7.5f, 32);
+    CHECK_EQ(sp.qwords(), 3);
+    CHECK(sp.qwordAligned());
+    uint32_t stripWords[12];
+    std::memcpy(stripWords, sp.data(), sizeof stripWords);
+    CHECK_EQ(stripWords[0], 0x6C028000); // UNPACK V4-32 of 2 qwords to TOPS + 0
+    const float wantStrip[8] = {-16.0f, -16.0f, -15.5f, -15.5f, 7.5f, 8.0f, 7.5f, 8.0f};
+    CHECK(std::memcmp(stripWords + 1, wantStrip, sizeof wantStrip) == 0);
+    CHECK_EQ(stripWords[9], 0x04000042);  // ITOP 66
+    CHECK_EQ(stripWords[10], 0x17000000); // MSCNT
+    CHECK_EQ(stripWords[11], 0);
+
+    // A chunk's chain: a ret tag and 32 strips, each a cell further up y.
+    PacketBuffer chunkBuffer(water_vu1::CHUNK_CHAIN_QWORDS);
+    Packet &cp = chunkBuffer.packet();
+    water_vu1::writeChunk(cp, 3, 1);
+    CHECK_EQ(cp.qwords(), 97);
+    CHECK_EQ(cp.data()[0].lo, dma::tag(96, dma::Id::ret));
+    CHECK_EQ(cp.data()[0].hi, 0);
+    bool stripsAsBuilt = true;
+    for (uint32_t i = 0; i < 32; ++i)
+    {
+        uint32_t words[12];
+        std::memcpy(words, cp.data() + 1 + 3 * i, sizeof words);
+        const float y = -16.0f + 0.5f * (float)i;
+        const float want[8] = {16.0f, 16.0f, 16.5f, 16.5f, y, y + 0.5f, y, y + 0.5f};
+        stripsAsBuilt = stripsAsBuilt && words[0] == 0x6C028000 && std::memcmp(words + 1, want, sizeof want) == 0 &&
+                        words[9] == 0x04000042 && words[10] == 0x17000000 && words[11] == 0;
+    }
+    CHECK(stripsAsBuilt);
+
+    // The start of a frame's water, in a frame as Conductor::beginChain() leaves one: the buffers,
+    // the constants and the MSCAL. Twenty-eight qwords and two words.
+    FrameState frame(64);
+    Packet &p = frame.packet();
+    frame.copyTag = p.reserveQwords(1);
+    frame.environmentTag = p.reserveQwords(1);
+    frame.clearTag = p.reserveQwords(1);
+    frame.contentTag = p.reserveQwords(1);
+    frame.contentStart = p.qwords();
+    water_vu1::begin(frame, c, 318);
+    uint32_t words[5 + 27 * 4 + 1];
+    std::memcpy(words, p.data() + 4, sizeof words);
+    CHECK_EQ(words[0], 0x10000000); // FLUSHE
+    CHECK_EQ(words[1], 0x03000020); // BASE 32
+    CHECK_EQ(words[2], 0x020000CF); // OFFSET 207
+    CHECK_EQ(words[3], 0x01000101); // STCYCL CL 1, WL 1
+    CHECK_EQ(words[4], 0x6C1B0000); // UNPACK V4-32 of 27 qwords to address 0
+    CHECK(std::memcmp(words + 5, &c, sizeof c) == 0);
+    CHECK_EQ(words[113], 0x1400013E); // MSCAL 318
+
+    // What is culled: a chunk's sphere holds every vertex of the chunk wherever the waves put it.
+    bool held = true;
+    for (const double seconds : {0.0, 0.83, 7.1})
+    {
+        const Constants at = water_vu1::makeConstants(view, seconds, water);
+        for (uint32_t row = 0; row < water_vu1::CHUNKS; ++row)
+            for (uint32_t column = 0; column < water_vu1::CHUNKS; ++column)
+            {
+                const Sphere bound = water_vu1::chunkBound(column, row, water);
+                for (uint32_t j = 0; j <= 32; j += 4)
+                    for (uint32_t i = 0; i <= 32; i += 4)
+                    {
+                        water_model::History history;
+                        const water_model::Vertex v = water_model::vertex(
+                            at, water_vu1::chunkOrigin(column) + 0.5f * (float)i,
+                            water_vu1::chunkOrigin(row) + 0.5f * (float)j, history);
+                        const Vec3 place{v.fromEye[0] + eye.x, v.fromEye[1] + eye.y, v.fromEye[2] + eye.z};
+                        const Vec3 off = place - bound.center;
+                        held = held && dot(off, off) <= bound.radius * bound.radius;
+                    }
+            }
+    }
+    CHECK(held);
+    CHECK(water_vu1::chunkOrigin(0) == -32.0f && water_vu1::chunkOrigin(3) == 16.0f);
+}
+
+// What the microprogram's arithmetic stands for, with the library's sin, cos, sqrt and pow in
+// double: the Gerstner waves, the normal, the view reflected in it, the paraboloid lookup and the
+// Fresnel term.
+struct WaterExact
+{
+    double place[3];
+    double normal[3]; // pointing up, not of length 1
+    double s, t;
+    double cosView;
+    double reflects;
+};
+
+WaterExact waterExact(
+    const water_vu1::Water &water,
+    const Vec3 &eye,
+    double seconds,
+    double x,
+    double y)
+{
+    const double turn = 6.283185307179586;
+    WaterExact e{{x, y, 0.0}, {0.0, 0.0, 1.0}, 0.0, 0.0, 0.0, 0.0};
+    for (const water_vu1::Wave &wave : water.waves)
+    {
+        const double k = turn / wave.length;
+        const double dx = std::cos((double)wave.heading);
+        const double dy = std::sin((double)wave.heading);
+        const double q = wave.amplitude > 0.0f ? water.steepness / (k * wave.amplitude * 4.0) : 0.0;
+        // Its turns a second are the header's, from floats: over a month their last bits are a
+        // good part of a turn.
+        const double rate =
+            (double)std::sqrt(water_vu1::GRAVITY * (water_vu1::TURN / wave.length)) / (double)water_vu1::TURN;
+        const double angle = turn * ((dx * x + dy * y) / wave.length - rate * seconds + wave.phase);
+        e.place[0] += q * wave.amplitude * dx * std::cos(angle);
+        e.place[1] += q * wave.amplitude * dy * std::cos(angle);
+        e.place[2] += wave.amplitude * std::sin(angle);
+        e.normal[0] -= dx * k * wave.amplitude * std::cos(angle);
+        e.normal[1] -= dy * k * wave.amplitude * std::cos(angle);
+        e.normal[2] -= q * k * wave.amplitude * std::sin(angle);
+    }
+    const double i[3] = {e.place[0] - eye.x, e.place[1] - eye.y, e.place[2] - eye.z};
+    const double ii = i[0] * i[0] + i[1] * i[1] + i[2] * i[2];
+    const double calm = water.calmAt > 0.0f ? std::fmax(1.0 - ii / ((double)water.calmAt * water.calmAt), 0.0) : 1.0;
+    e.normal[0] *= calm;
+    e.normal[1] *= calm;
+    const double *n = e.normal;
+    const double nn = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+    const double ni = n[0] * i[0] + n[1] * i[1] + n[2] * i[2];
+    double r[3];
+    for (int a = 0; a < 3; ++a)
+        r[a] = i[a] - 2.0 * ni / nn * n[a];
+    const double divisor = std::sqrt(ii) + std::fmax(r[2], 0.0);
+    e.s = 0.5 + 0.5 * 0.93 * r[0] / divisor;
+    e.t = 0.5 - 0.5 * 0.93 * r[1] / divisor;
+    e.cosView = std::fmax(-ni / std::sqrt(ii * nn), 0.0);
+    e.reflects = std::pow(std::fmax(water.fresnelFrom + water.fresnelBy * e.cosView, 0.0), (double)water.fresnelPower);
+    return e;
+}
+
+// The model of the microprogram, water_model.h. The EE test compares what VU1 writes with this
+// model, so what is checked here is that the model says what the comment at the top of
+// s12_water_vu1.vcl says: against cases worked out by hand on flat water, and against waterExact()
+// all over the grid.
+void testWaterModel()
+{
+    using namespace water_model;
+
+    // FLAT WATER, the eye 3 above the origin, looking along +y and 0.5 radians down.
+    water_vu1::Water still;
+    for (water_vu1::Wave &wave : still.waves)
+        wave.amplitude = 0.0f;
+    still.calmAt = 0.0f;
+    const View above = waterView(Vec3{0.0f, 0.0f, 3.0f}, 0.0f, -0.5f);
+    const water_vu1::Constants flat = water_vu1::makeConstants(above, 5.0, still);
+    {
+        // The vertex at (4, 0, 0): a 3-4-5 triangle.
+        // - from the eye (4, 0, -3), the normal straight down, the reflection (4, 0, 3)
+        // - the divisor 5 + 3, so s = 0.5 + 0.465 * 4 / 8 = 0.7325 and t = 0.5
+        // - cos = 3 / 5, by the bits: 3 is 1.5 * 2, 25 is 1.5625 * 16, so its exponent is
+        //   128 + 63.5 - 131 / 2 = 126 and its fraction 0.5 - 0.5625 / 2 = 0.21875: 0.609375
+        // - Fresnel: (1 - 0.609375)^2 = 0.390625^2. 0.390625 is 1.5625 / 4: by the bits its square
+        //   has the exponent 2 * 125.5625 - 127 = 124.125, which is 1.125 / 8 = 0.140625, where
+        //   the square is 0.1526. Times 128 that is 18.
+        History history;
+        const Vertex v = vertex(flat, 4.0f, 0.0f, history);
+        CHECK(v.fromEye[0] == 4.0f && v.fromEye[1] == 0.0f && v.fromEye[2] == -3.0f);
+        CHECK(v.normal[0] == 0.0f && v.normal[1] == 0.0f && v.normal[2] == -1.0f);
+        CHECK(v.reflection[0] == 4.0f && v.reflection[1] == 0.0f && v.reflection[2] == 3.0f);
+        CHECK(v.divisor == 8.0f);
+        CHECK(v.cosView == 0.609375f);
+        CHECK(v.reflects == 0.140625f);
+        CHECK(v.rgba[0] == 18 && v.rgba[1] == 18 && v.rgba[2] == 18 && v.rgba[3] == 18);
+        CHECK(std::fabs(v.stq[0] / v.stq[2] - 0.7325f) < 1e-6f);
+        CHECK(std::fabs(v.stq[1] / v.stq[2] - 0.5f) < 1e-6f);
+        // Q is the divisor over w, and w the distance along the view: -3 sin(-0.5) = 1.438277.
+        CHECK(std::fabs(v.clip[3] - 1.438277f) < 1e-5f);
+        CHECK(std::fabs(v.stq[2] - 8.0f / 1.438277f) < 1e-4f);
+    }
+    {
+        // Straight down: the zenith is the middle of the map, and next to nothing is reflected.
+        // cos is 1; by the bits, 3 / sqrt(9) is 2^(128.5 + 63.5 - 130.125 / 2) = 0.96875.
+        History history;
+        const Vertex v = vertex(flat, 0.0f, 0.0f, history);
+        CHECK(v.reflection[0] == 0.0f && v.reflection[1] == 0.0f && v.reflection[2] == 3.0f);
+        CHECK(v.stq[0] / v.stq[2] == 0.5f && v.stq[1] / v.stq[2] == 0.5f);
+        CHECK(v.cosView == 0.96875f);
+        CHECK(v.rgba[0] == 0 && v.rgba[3] == 0);
+    }
+    {
+        // Far along +y, 100 away: the reflection is a hair above the horizon, which is the top of
+        // the map, 0.465 from its middle: t = 0.5 - 0.465 * 100 / (100.045 + 3) = 0.04874.
+        // Nearly all of it is reflected: cos = 3 / 100.045 = 0.03.
+        History history;
+        const Vertex v = vertex(flat, 0.0f, 100.0f, history);
+        CHECK(v.stq[0] / v.stq[2] == 0.5f);
+        CHECK(std::fabs(v.stq[1] / v.stq[2] - 0.04874f) < 1e-5f);
+        CHECK(std::fabs(v.cosView - 0.03f) < 0.002f);
+        CHECK(v.rgba[0] >= 116 && v.rgba[0] <= 122); // 128 * 0.97^2 = 120.4
+    }
+    {
+        // Where the reflection looks is clip space's business too: s grows with x, t falls as y
+        // grows, whichever way the camera faces.
+        const View turned = waterView(Vec3{0.0f, 0.0f, 3.0f}, 2.0f, -0.9f);
+        const water_vu1::Constants c = water_vu1::makeConstants(turned, 5.0, still);
+        History history;
+        const Vertex east = vertex(c, 4.0f, 0.0f, history);
+        const Vertex north = vertex(c, 0.0f, 4.0f, history);
+        CHECK(std::fabs(east.stq[0] / east.stq[2] - 0.7325f) < 1e-6f);
+        CHECK(std::fabs(east.stq[1] / east.stq[2] - 0.5f) < 1e-6f);
+        CHECK(std::fabs(north.stq[0] / north.stq[2] - 0.5f) < 1e-6f);
+        CHECK(std::fabs(north.stq[1] / north.stq[2] - 0.2675f) < 1e-6f);
+    }
+    {
+        // The other Fresnel, the cosine to a power: (0 + 1 cos)^1 is the cosine by the bits.
+        water_vu1::Water falling = still;
+        falling.fresnelFrom = 0.0f;
+        falling.fresnelBy = 1.0f;
+        falling.fresnelPower = 1.0f;
+        const water_vu1::Constants c = water_vu1::makeConstants(above, 5.0, falling);
+        History history;
+        const Vertex v = vertex(c, 4.0f, 0.0f, history);
+        CHECK(v.reflects == 0.609375f);
+        CHECK(v.rgba[0] == 78);
+    }
+    {
+        // The screen and the clip flags, the eye looking along +y, level, from 3 up.
+        // - (0, 10, 3) is the screen's middle, and (0, 10, 0) below it: 3 / 10 of the way to
+        //   where y = w, which is 256 pixels down at tan(22.5 degrees) = 0.414214: 185.4 pixels
+        // - z: with n = 0.25 and f = 160, z over w is (f + n) / (f - n) - 2 f n / ((f - n) w)
+        //   = 1.003130 - 0.500782 / 10 = 0.953052, so Z = 2^23 (1 - 0.953052) = 393826
+        const View level = waterView(Vec3{0.0f, 0.0f, 3.0f}, 0.0f, 0.0f);
+        const water_vu1::Constants c = water_vu1::makeConstants(level, 0.0, still);
+        History history;
+        const Vertex v = vertex(c, 0.0f, 10.0f, history);
+        CHECK(v.inside && v.flags == 0 && v.flagsCertain);
+        CHECK(std::fabs(v.clip[3] - 10.0f) < 1e-5f);
+        CHECK_EQ(v.xyz[0], 2048 * 16);
+        CHECK(std::abs(v.xyz[1] - (int32_t)((2048.0f + 0.3f / 0.414214f * 256.0f) * 16.0f)) <= 1);
+        CHECK(std::abs(v.xyz[2] - 393826) <= 16);
+        CHECK_EQ(v.adcWord, 0x7FFF);
+        CHECK(!v.adc);
+
+        // Behind the eye: beyond the near plane. It leaves out the triangle it completes and the
+        // two after.
+        History strip;
+        const Vertex ahead = vertex(c, 0.0f, 10.0f, strip);
+        const Vertex behind = vertex(c, 0.0f, -1.0f, strip);
+        const Vertex next = vertex(c, 1.0f, 10.0f, strip);
+        const Vertex after = vertex(c, 1.0f, 11.0f, strip);
+        const Vertex clear = vertex(c, 2.0f, 10.0f, strip);
+        CHECK(ahead.flags == 0 && !ahead.adc);
+        CHECK((behind.flags & near) != 0 && !behind.inside && behind.adc);
+        CHECK(next.flags == 0 && next.adc && after.flags == 0 && after.adc);
+        CHECK(!clear.adc);
+        CHECK_EQ(behind.adcWord, 0x8000);
+        // 40 to the side of a point 10 ahead: 4 w, where the clip volume's side is at 3.52082 w.
+        const Vertex aside = vertex(c, 40.0f, 10.0f, strip);
+        CHECK_EQ(aside.flags, right);
+        const Vertex other = vertex(c, -40.0f, 10.0f, strip);
+        CHECK_EQ(other.flags, left);
+        // 3 below the eye and 0.5 ahead: 6 w down, where the volume's floor is at 3.30078 w.
+        const Vertex under = vertex(c, 0.0f, 0.5f, strip);
+        CHECK_EQ(under.flags, below);
+        const Vertex beyond = vertex(c, 0.0f, 200.0f, strip);
+        CHECK_EQ(beyond.flags, far);
+        // On a plane to within rounding: nothing is said of it, or of the two after.
+        const Vertex onSide = vertex(c, 3.52082f * 2.0f, 2.0f, strip);
+        CHECK(!onSide.flagsCertain && !onSide.adcCertain);
+    }
+
+    // A STRIP, as the microprogram steps along it: four vertices a group, x a cell on each pair.
+    {
+        const water_vu1::Constants c = water_vu1::makeConstants(above, 0.0, still);
+        Strip s = strip(-16.0f, 7.5f);
+        CHECK(s.xs[0] == -16.0f && s.xs[1] == -16.0f && s.xs[2] == -15.5f && s.xs[3] == -15.5f);
+        CHECK(s.ys[0] == 7.5f && s.ys[1] == 8.0f && s.ys[2] == 7.5f && s.ys[3] == 8.0f);
+        nextGroup(s, c);
+        CHECK(s.xs[0] == -15.0f && s.xs[3] == -14.5f && s.ys[1] == 8.0f);
+    }
+
+    // THE WAVES, all over the grid from four cameras at four times, against waterExact().
+    // - Places: the cosine's polynomial is within 0.0014 and moves a vertex by up to 0.764 of
+    //   it, the sine's within 0.0003 of up to 0.495.
+    // - Normals: 0.353 of the cosine's error across, 0.6 of the sine's in z.
+    // - S and T: the reflection turns by twice the normal's error.
+    // - cos and Fresnel are the bits' approximations: piecewise linear in the fraction.
+    const water_vu1::Water water;
+    struct Shot
+    {
+        Vec3 eye;
+        float yaw;
+        float pitch;
+        double seconds;
+    };
+    const Shot shots[] = {
+        {{12.9f, -17.8f, 5.5f}, 0.45f, -0.25f, 2.5},
+        {{-20.0f, 6.0f, 1.5f}, 1.9f, -0.06f, 0.0},
+        {{0.0f, 0.0f, 30.0f}, 0.0f, -1.5f, 977.3},
+        {{31.0f, 31.0f, 0.8f}, -2.3f, -0.1f, 86400.0 * 30.0},
+    };
+    double worstPlace = 0.0;
+    double worstNormal = 0.0;
+    double worstST = 0.0;
+    double worstCos = 0.0;
+    double worstReflects = 0.0;
+    int worstXY = 0;
+    int worstZ = 0;
+    uint32_t insideCount = 0;
+    uint32_t outsideCount = 0;
+    uint32_t flagsWrong = 0;
+    bool colourInRange = true;
+    bool inTheDisc = true;
+    for (const Shot &shot : shots)
+    {
+        const View view = waterView(shot.eye, shot.yaw, shot.pitch);
+        const water_vu1::Constants c = water_vu1::makeConstants(view, shot.seconds, water);
+        const Mat4 whole = view.projection * view.worldToView;
+        for (uint32_t j = 0; j <= water_vu1::CELLS; ++j)
+            for (uint32_t i = 0; i <= water_vu1::CELLS; ++i)
+            {
+                const float x = -32.0f + 0.5f * (float)i;
+                const float y = -32.0f + 0.5f * (float)j;
+                History history;
+                const Vertex v = vertex(c, x, y, history);
+                const WaterExact e = waterExact(water, shot.eye, shot.seconds, x, y);
+                const double eye[3] = {shot.eye.x, shot.eye.y, shot.eye.z};
+                for (int a = 0; a < 3; ++a)
+                {
+                    worstPlace = std::fmax(worstPlace, std::fabs(v.fromEye[a] + eye[a] - e.place[a]));
+                    worstNormal = std::fmax(worstNormal, std::fabs(-v.normal[a] - e.normal[a]));
+                }
+                worstCos = std::fmax(worstCos, std::fabs(v.cosView - e.cosView));
+                worstReflects = std::fmax(worstReflects, std::fabs(v.reflects - e.reflects));
+                colourInRange = colourInRange && v.rgba[0] >= 0 && v.rgba[0] <= 128 && v.rgba[3] == v.rgba[0];
+
+                // S and T as the GS has them after its divide, and inside the sky's disc.
+                const double s = (double)v.stq[0] / (double)v.stq[2];
+                const double t = (double)v.stq[1] / (double)v.stq[2];
+                worstST = std::fmax(worstST, std::fmax(std::fabs(s - e.s), std::fabs(t - e.t)));
+                inTheDisc = inTheDisc && std::hypot(s - 0.5, t - 0.5) <= 0.465 * 1.0001;
+
+                // The screen, from the place the model has for it by the view's own matrices.
+                const Vec4 h =
+                    whole * Vec4{v.fromEye[0] + shot.eye.x, v.fromEye[1] + shot.eye.y, v.fromEye[2] + shot.eye.z, 1.0f};
+                const double px = (double)h.x / h.w * 320.0;
+                const double py = (double)h.y / h.w * 256.0;
+                const double pz = (double)h.z / h.w;
+                const bool want =
+                    h.w > 0.0f && std::fabs(px) <= 2040.0 && std::fabs(py) <= 2040.0 && std::fabs(pz) <= 1.0;
+                if (v.flagsCertain)
+                    flagsWrong += (v.flags == 0 && v.clip[3] > 0.0f) != want;
+                if (!v.inside)
+                {
+                    ++outsideCount;
+                    continue;
+                }
+                ++insideCount;
+                const int dx = std::abs(v.xyz[0] - (int32_t)((2048.0 + px) * 16.0));
+                const int dy = std::abs(v.xyz[1] - (int32_t)((2048.0 - py) * 16.0));
+                const int dz = std::abs(v.xyz[2] - (int32_t)(8388608.0 * (1.0 - pz)));
+                worstXY = std::max(worstXY, std::max(dx, dy));
+                worstZ = std::max(worstZ, dz);
+            }
+    }
+    std::printf(
+        "water model against the library's sin, cos and pow: place %.5f, normal %.5f, s or t %.5f, cos %.4f, "
+        "Fresnel %.4f; against the view's matrices: x or y %d, z %d; %u vertices inside the clip volume, %u outside\n",
+        worstPlace, worstNormal, worstST, worstCos, worstReflects, worstXY, worstZ, (unsigned)insideCount,
+        (unsigned)outsideCount);
+    CHECK(worstPlace < 0.0015);
+    CHECK(worstNormal < 0.001);
+    CHECK(worstST < 0.002);
+    CHECK(worstCos < 0.06);
+    CHECK(worstReflects < 0.08);
+    CHECK(worstXY <= 2);
+    CHECK(worstZ <= 64);
+    CHECK(insideCount > 20000 && outsideCount > 5000);
+    CHECK_EQ(flagsWrong, 0);
+    CHECK(colourInRange);
+    CHECK(inTheDisc);
+}
+
 void testCamera()
 {
     const auto close = [](const Vec3 &a, const Vec3 &b) {
@@ -3195,6 +3737,8 @@ int main()
     testClippingReach();
     testChessboardConstants();
     testChessboardModel();
+    testWaterConstants();
+    testWaterModel();
     testCamera();
     testTransform();
     testSphere();

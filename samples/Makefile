@@ -29,7 +29,8 @@ ELFS := $(BUILD)/s01_cube.elf $(BUILD)/s01_cube_vu1.elf $(BUILD)/s01_cube_vu1_ha
 	$(BUILD)/s02_clipping.elf \
 	$(BUILD)/s03_textured_cube.elf $(BUILD)/s03_textured_cube_vu1.elf \
 	$(BUILD)/s04_bunny.elf \
-	$(BUILD)/s05_chessboard.elf
+	$(BUILD)/s05_chessboard.elf \
+	$(BUILD)/s12_water.elf
 
 # The configuration the samples start with is a JSON file (../endgame/app/include/app/config.h):
 # the video standard and the layout of the GS's memory. src/config.S embeds it in every ELF, and
@@ -41,8 +42,10 @@ CONFIG_OBJ := $(BUILD)/config.o
 
 # Textures are .etx files from the Godot project's export (make assets at the top level, or make
 # -C ../tools/godot): a header and the texels as GS IMAGE packets. Where a texture goes in GS
-# memory is decided when it is loaded. s03_assets.S embeds them in the ELF as they are.
+# memory is decided when it is loaded. s03_assets.S and s12_assets.S embed them in the ELFs as
+# they are.
 UVMAPPING_ETX := $(ASSETS)/uvmapping.etx
+SKY_ETX := $(ASSETS)/sky.etx
 
 # Meshes are .ems files from the same export: a header and a DMA chain for VIF1 that unpacks the
 # mesh a packet at a time and runs a microprogram on each. Scenes are .esc files: JSON text that
@@ -158,16 +161,29 @@ $(BUILD)/s05_assets.o: src/s05_assets.S $(CHESS_ASSETS)
 $(BUILD)/s05_chessboard.elf: $(BUILD)/s05_chessboard.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s05_chessboard_vu1_prog.o $(BUILD)/s05_assets.o $(CONFIG_OBJ) $(LIB)
 	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s05_chessboard.o $(BUILD)/s02_clipping_vu1_prog.o $(BUILD)/s05_chessboard_vu1_prog.o $(BUILD)/s05_assets.o $(CONFIG_OBJ) $(EE_LIBS)
 
+# s12: the water, VU1 (PATH1) only, with the sky map embedded. The microprogram makes the vertices.
+$(BUILD)/s12_water.o: src/s12_water.cpp
+	@mkdir -p $(dir $@)
+	$(EE_CXX) $(EE_CXXFLAGS) -DWATER_MAX_FRAMES=$(MAX_FRAMES) -MMD -MP -c $< -o $@
+
+$(BUILD)/s12_assets.o: src/s12_assets.S $(SKY_ETX)
+	@mkdir -p $(dir $@)
+	$(EE_CXX) -DSKY_ETX=$(SKY_ETX) -c $< -o $@
+
+$(BUILD)/s12_water.elf: $(BUILD)/s12_water.o $(BUILD)/s12_water_vu1_prog.o $(BUILD)/s12_assets.o $(CONFIG_OBJ) $(LIB)
+	$(EE_CXX) $(EE_LDFLAGS) -O2 -o $@ $(BUILD)/s12_water.o $(BUILD)/s12_water_vu1_prog.o $(BUILD)/s12_assets.o $(CONFIG_OBJ) $(EE_LIBS)
+
 clean:
 	rm -rf $(BUILD)
 
 -include $(BUILD)/s01_cube.d $(BUILD)/s01_cube_vu1.d $(BUILD)/s01_cube_vu1_hand.d $(BUILD)/s02_clipping.d \
 	$(BUILD)/s03_textured_cube.d $(BUILD)/s03_textured_cube_vu1.d $(BUILD)/s04_bunny.d \
-	$(BUILD)/s05_chessboard.d
+	$(BUILD)/s05_chessboard.d $(BUILD)/s12_water.d
 
 .SECONDARY: $(BUILD)/s01_cube_vu1_prog.vsm $(BUILD)/s02_clipping_vu1_prog.vsm \
 	$(BUILD)/s03_textured_cube_vu1_prog.vsm \
-	$(BUILD)/s04_bunny_vu1_prog.vsm $(BUILD)/s05_chessboard_vu1_prog.vsm
+	$(BUILD)/s04_bunny_vu1_prog.vsm $(BUILD)/s05_chessboard_vu1_prog.vsm \
+	$(BUILD)/s12_water_vu1_prog.vsm
 
 FORCE:
 

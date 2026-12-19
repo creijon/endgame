@@ -7,9 +7,20 @@ using System.IO;
 
 namespace Endgame.Gs;
 
-/// <summary>What to make of an image: the same choices as png2gs.py's encode flags.</summary>
+/// <summary>
+/// What to make of an image: the same choices as png2gs.py's encode flags, and a size to resample
+/// it to first. The resampling is done where the image is loaded (AssetExporter.EncodeFile): the
+/// encoder takes the texels it is given.
+/// </summary>
 public sealed class EgTextureOptions
 {
+    /// <summary>The sizes an image can be resampled to, in texels a side: powers of two.</summary>
+    public static readonly int[] Sizes = [8, 16, 32, 64, 128, 256];
+
+    /// <summary>Texels across and down to resample to, each one of Sizes; 0 keeps the image's.</summary>
+    public int Width { get; init; }
+    public int Height { get; init; }
+
     public EgTextureFormat Format { get; init; } = EgTextureFormat.T4;
 
     /// <summary>CLUT entries to use; null means the format's full CLUT.</summary>
@@ -34,12 +45,17 @@ public sealed class EgTextureInfo
     public int Qwords { get; init; }
     public int Bytes { get; init; }
 
+    /// <summary>The image's size before it was resampled; 0 if it was not.</summary>
+    public int SourceWidth { get; set; }
+    public int SourceHeight { get; set; }
+
     public string Describe(
         string source,
         string destination)
     {
+        string resampled = SourceWidth > 0 ? $" (resampled from {SourceWidth}x{SourceHeight})" : "";
         string colours = Colours > 0 ? $", {Colours} colours ({How})" : "";
-        return $"{source}: {Width}x{Height} {Format.Name}, {Pages} pages{colours}, "
+        return $"{source}: {Width}x{Height}{resampled} {Format.Name}, {Pages} pages{colours}, "
              + $"{Qwords} qwords -> {destination} ({Bytes} bytes)";
     }
 }

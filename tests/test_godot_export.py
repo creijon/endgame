@@ -6,15 +6,18 @@
 the same command line the build uses. The same PNG through both must give the same bytes for every
 direct-colour format and for indexed images whose colours fit the CLUT; when the colours have to be
 reduced, the same header and data shape, no more colours than the CLUT, and a picture at least as
-close to the source as the Python tool's. Then
+close to the source as the Python tool's. Then the resampling, which png2gs.py does not have:
+the size asked for, and the picture Pillow's own resampling gives. Then
 the project export itself (every .tres under tools/godot/assets) is run into a temporary directory
 and read back.
 
 Needs the Godot 4 mono binary in GODOT (tests/Makefile finds it) and the plugin's assembly built
 (make -C tools/godot dll). Without GODOT the tests are skipped."""
 
+import glob
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,6 +46,15 @@ def gradient(width, height, alpha=None):
         for x in range(width):
             a = 255 if alpha is None else alpha(x, y)
             pixels += bytes(((x * 255) // max(1, width - 1), (y * 255) // max(1, height - 1), (x + y) & 0xFF, a))
+    return Image.frombytes("RGBA", (width, height), bytes(pixels))
+
+
+def smooth(width, height):
+    """An opaque RGBA image with nothing sharp in it: resampled two ways it is the same picture."""
+    pixels = bytearray()
+    for y in range(height):
+        for x in range(width):
+            pixels += bytes(((x * 255) // (width - 1), (y * 255) // (height - 1), 255 - (x * 255) // (width - 1), 255))
     return Image.frombytes("RGBA", (width, height), bytes(pixels))
 
 
@@ -149,6 +161,59 @@ class GodotExport(unittest.TestCase):
                 decoded = png2gs.decode(inp.read())
             self.assertLessEqual(len(decoded.getcolors(1 << 16)), options.get("colours", 256))
 
+    def resample(self, image, name, psm, *sizes):
+        """An image through the exporter with the size flags: (the file, what was printed)."""
+        png = os.path.join(self.tmp, name + ".png")
+        etx = os.path.join(self.tmp, name + ".etx")
+        image.save(png)
+        result = godot("encode", png, "-o", etx, "--psm", psm, *sizes)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with open(etx, "rb") as inp:
+            return inp.read(), result.stdout
+
+    def test_resampled_to_the_size_asked_for(self):
+        """Width and height each take the image to one of the sizes, down or up, and the one left
+        out stays the image's. The whole picture is there, as Pillow's resampling has it."""
+        image = smooth(256, 256)
+        for size in (8, 16, 32, 64, 128):
+            data, printed = self.resample(image, f"square_{size}", "ct32", "--width", str(size), "--height", str(size))
+            header = png2gs.Header.unpack(data)
+            self.assertEqual((header.width, header.height), (size, size))
+            self.assertIn(f"{size}x{size} (resampled from 256x256)", printed)
+            wanted = image.resize((size, size), Image.LANCZOS)
+            self.assertLess(mean_error(png2gs.decode(data), wanted), 1.5, size)
+
+        # Each way by itself, and up: 64x32 to 16x32, to 64x128, and to 256x8.
+        image = smooth(64, 32)
+        for sizes, wanted in ((("--width", "16"), (16, 32)), (("--height", "128"), (64, 128)),
+                              (("--width", "256", "--height", "8"), (256, 8))):
+            data, printed = self.resample(image, "sides_%dx%d" % wanted, "ct32", *sizes)
+            header = png2gs.Header.unpack(data)
+            self.assertEqual((header.width, header.height), wanted)
+            self.assertIn("%dx%d (resampled from 64x32)" % wanted, printed)
+            self.assertLess(mean_error(png2gs.decode(data), image.resize(wanted, Image.LANCZOS)), 3.0, wanted)
+
+        # The size it already is: nothing is resampled, and the bytes are png2gs.py's.
+        data, printed = self.resample(image, "as_it_is", "ct32", "--width", "64", "--height", "32")
+        self.assertNotIn("resampled", printed)
+        self.assertEqual(data, png2gs.encode(image, "ct32")[0])
+
+    def test_resampled_before_the_colours_are_reduced(self):
+        """The CLUT is made from the resampled picture, which is about as close to it as
+        png2gs.py's reduction of the same picture resampled by Pillow."""
+        image = Image.open(UVMAPPING).convert("RGBA")
+        wanted = image.resize((128, 64), Image.LANCZOS)
+        for psm, colours in (("t4", 16), ("t8", 256)):
+            data, _ = self.resample(image, "small_" + psm, psm, "--width", "128", "--height", "64")
+            header = png2gs.Header.unpack(data)
+            self.assertEqual((header.width, header.height, header.pages), (128, 64, 1))
+            decoded = png2gs.decode(data)
+            self.assertEqual(decoded.size, (128, 64))
+            self.assertLessEqual(len(decoded.getcolors(1 << 16)), colours)
+            # Two resamplers and two median cuts: the same picture to within a sixth.
+            reference = png2gs.decode(png2gs.encode(wanted, psm)[0])
+            self.assertLess(mean_error(decoded, wanted), mean_error(reference, wanted) * 1.15, psm)
+
     def test_errors_are_reported(self):
         png = os.path.join(self.tmp, "error.png")
         gradient(6, 4).save(png)
@@ -159,6 +224,10 @@ class GodotExport(unittest.TestCase):
         result = godot("encode", png, "-o", os.path.join(self.tmp, "error.etx"), "--psm", "ct32", "--colours", "16")
         self.assertEqual(result.returncode, 1)
         self.assertIn("direct colour", result.stderr)
+        for size in ("100", "4", "512", "-8"):
+            result = godot("encode", png, "-o", os.path.join(self.tmp, "error.etx"), "--psm", "ct32", "--width", size)
+            self.assertEqual(result.returncode, 1, size)
+            self.assertIn(f"{size} is not a size to resample to; they are 8, 16, 32, 64, 128, 256 texels", result.stderr)
         # [t103]: the file no longer says where the texture goes, so the flag that said it is gone.
         result = godot("encode", png, "-o", os.path.join(self.tmp, "error.etx"), "--psm", "ct32", "--page", "0")
         self.assertEqual(result.returncode, 1)
@@ -179,6 +248,28 @@ class GodotExport(unittest.TestCase):
         self.assertEqual(len(clut.data), 16 * 4, "sixteen colours as an 8x2 PSMCT32 image")
         decoded = png2gs.decode(data)
         self.assertLessEqual(len(decoded.getcolors(1 << 16)), 16)
+
+        # Every texture resource of the project: its file is the size its Width and Height say,
+        # and where they say nothing (0, Source) the size of its image.
+        resources = 0
+        for tres in sorted(glob.glob(os.path.join(PROJECT, "assets", "**", "*.tres"), recursive=True)):
+            with open(tres) as inp:
+                text = inp.read()
+            if 'script_class="EgTextureExport"' not in text:
+                continue
+            resources += 1
+            name = os.path.splitext(os.path.basename(tres))[0]
+            source = re.search(r'^Source = "res://(.*)"$', text, re.M).group(1)
+            with Image.open(os.path.join(PROJECT, source)) as image:
+                wanted = list(image.size)
+            for i, key in enumerate(("Width", "Height")):
+                asked = re.search(rf"^{key} = (\d+)$", text, re.M)
+                if asked and int(asked.group(1)):
+                    wanted[i] = int(asked.group(1))
+            with open(os.path.join(out, name + ".etx"), "rb") as inp:
+                header = png2gs.Header.unpack(inp.read())
+            self.assertEqual([header.width, header.height], wanted, name)
+        self.assertGreaterEqual(resources, 1)
 
 
 if __name__ == "__main__":

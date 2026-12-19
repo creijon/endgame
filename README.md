@@ -42,6 +42,7 @@ TBD
 | s03_textured_cube | A spinning textured cube.                                    | Pre-processing a PNG file into memory-ready format.  Uploading textures to GS over PATH2 and PATH3. | Done   |
 | s04_bunny         | The Stanford Bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. | Done   |
 | s05_chessboard    | A chess set at the start of a game, laid out in Godot: the board and 32 pieces in two colors.  Camera moves round it under player control. | JSON serialisation, scene graph, materials, scene exported from Godot into a custom format. | Done   |
+| s12_water         | A square of water under a sunset sky, the size of s02's board.  Camera moves over it under player control. | Geometry made on VU1 from two qwords a strip: Gerstner waves, a sky reflected by paraboloid mapping with projective texture coordinates, approximate Fresnel. | To review |
 
 ## AI Use
 
@@ -285,6 +286,7 @@ builds the libraries in `endgame/` (`libegcore.a`, `libeggraphics.a` and the res
 | s03_textured_cube_vu1.elf | the same file with VU1 transforming, running `samples/src/s03_textured_cube_vu1.vcl`; the texture is uploaded over PATH2 |
 | s04_bunny.elf        | `samples/src/s04_bunny.cpp`: VU1 transforms and lights the bunny over PATH1, running `samples/src/s04_bunny_vu1.vcl` on each packet of the mesh; a one-node scene, exported by the Godot project and embedded in the ELF as files |
 | s05_chessboard.elf   | `samples/src/s05_chessboard.cpp`: the chess scene, loaded as an `eg::scene::Scene` and flown round with s02's camera; the board is drawn by s02's microprogram and the pieces by `samples/src/s05_chessboard_vu1.vcl`, which lights them as s04's does and leaves out every triangle that is not wholly inside the GS's coordinate range; the scene and its seven meshes are the Godot project's export, embedded in the ELF as files |
+| s12_water.elf        | `samples/src/s12_water.cpp`: 64 by 64 units of water in 16 chunks, flown over with s02's camera; the EE sends two qwords a strip and `samples/src/s12_water_vu1.vcl` makes the vertices: four Gerstner waves, the view reflected in each normal and looked up in a paraboloid map of the sky (`tools/godot/assets/textures/sky.png`, exported as `sky.etx` and embedded), faded to black by an approximate Fresnel term |
 
 `make MAX_FRAMES=600` builds samples that stop after 600 frames, for emulator runs that end by themselves (`CUBE_MAX_FRAMES=600` does it for the cubes alone). `make clean` removes the build directory.
 
@@ -346,6 +348,7 @@ Currently I just support textures, meshes and scenes:
 Textures have an `EgTextureExport` a metadata resource beside them that defines:
 
 - source file
+- width and height to resample it to: 8, 16, 32, 64, 128 or 256 texels each, or the source's own
 - GS storage mode (PSMCT32, PSMCT24, PSMCT16, PSMT8 or PSMT4)
 - color reduction
 - dithering
@@ -423,7 +426,7 @@ godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -
 godot --headless --path tools/godot --script res://addons/endgame/ExportCli.cs -- export-scene res://assets/scenes/paddock.tscn -o paddock.esc
 ```
 
-`tools/png2gs.py` is the reference for the `.etx` format (its docstring describes the file) and the tool for looking inside one. Its `encode` takes the same flags as the line above; for direct-colour textures, and for indexed ones whose colours already fit the CLUT, the two write the same bytes.
+`tools/png2gs.py` is the reference for the `.etx` format (its docstring describes the file) and the tool for looking inside one. Its `encode` takes the same flags as the line above (the Godot one also has `--width` and `--height`, which resample the image first); for direct-colour textures, and for indexed ones whose colours already fit the CLUT, the two write the same bytes.
 
 ```bash
 tools/png2gs.py dump ../build/endgame/assets/uvmapping.etx
@@ -463,6 +466,7 @@ The bunny is the Stanford Bunny, from the Stanford Computer Graphics Laboratory'
 - `ee_bunny.elf`: s04's microprogram against a C++ model, `tests/bunny_model.h`.
 - `ee_clipping.elf`: s02's microprogram against `tests/clipping_model.h`.
 - `ee_chessboard.elf`: s05's microprogram against `tests/chessboard_model.h`.
+- `ee_water.elf`: s12's microprogram against `tests/water_model.h`.
 
 ### Running
 
@@ -487,9 +491,10 @@ openvcl --cost --cost-loop groupLoop=9 ../build/endgame/samples/s03_textured_cub
 openvcl --cost --cost-loop groupLoop=32 ../build/endgame/samples/s04_bunny_vu1_prog.vsm
 openvcl --cost --cost-loop groupLoop=24 ../build/endgame/samples/s02_clipping_vu1_prog.vsm
 openvcl --cost --cost-loop groupLoop=32 ../build/endgame/samples/s05_chessboard_vu1_prog.vsm
+openvcl --cost --cost-loop groupLoop=17 ../build/endgame/samples/s12_water_vu1_prog.vsm
 ```
 
-The report counts a block from its label to the next label, so a loop with no label after it is charged on every pass for the words that follow it: 3 cycles a pass too many for the two cube programs written in VCL, whose tickets give the figures with that taken off, and nothing for the other three.
+The report counts a block from its label to the next label, so a loop with no label after it is charged on every pass for the words that follow it: 3 cycles a pass too many for the two cube programs written in VCL, whose tickets give the figures with that taken off, and nothing for the other four.
 
 ## Formatting
 

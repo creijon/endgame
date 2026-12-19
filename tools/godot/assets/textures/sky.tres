@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="EgTextureExport" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/endgame/EgTextureExport.cs" id="1_gstex"]
+
+[resource]
+script = ExtResource("1_gstex")
+Source = "res://assets/textures/sky.png"
+Width = 256
+Height = 256
+Format = 3
+Colours = 0
+Quantizer = 0
+Dither = false

@@ -74,11 +74,8 @@ public static class AssetExporter
 
     // --- textures ---
 
-    /// <summary>Loads a PNG from an absolute path or a res:// path as RGBA bytes.</summary>
-    public static byte[] LoadRgba(
-        string path,
-        out int width,
-        out int height)
+    /// <summary>Loads a PNG from an absolute path or a res:// path as an RGBA image.</summary>
+    public static Image LoadImage(string path)
     {
         string absolute = path.StartsWith("res://") || path.StartsWith("user://") ? ProjectSettings.GlobalizePath(path) : path;
         if (!File.Exists(absolute))
@@ -89,19 +86,51 @@ public static class AssetExporter
         if (image.IsCompressed())
             image.Decompress();
         image.Convert(Image.Format.Rgba8);
+        return image;
+    }
+
+    /// <summary>Loads a PNG from an absolute path or a res:// path as RGBA bytes.</summary>
+    public static byte[] LoadRgba(
+        string path,
+        out int width,
+        out int height)
+    {
+        Image image = LoadImage(path);
         width = image.GetWidth();
         height = image.GetHeight();
         return image.GetData();
     }
 
-    /// <summary>Encodes one image file with the given options and writes the .etx.</summary>
+    /// <summary>
+    /// Encodes one image file with the given options and writes the .etx. With a width or a
+    /// height in the options the image is resampled to it first, by Lanczos, which filters on
+    /// the way down; each channel by itself, alpha included.
+    /// </summary>
     public static EgTextureInfo EncodeFile(
         string source,
         string destination,
         EgTextureOptions options)
     {
-        byte[] rgba = LoadRgba(source, out int width, out int height);
-        byte[] data = EgTextureEncoder.Encode(width, height, rgba, options, out EgTextureInfo info);
+        foreach (int size in (int[])[options.Width, options.Height])
+        {
+            if (size != 0 && Array.IndexOf(EgTextureOptions.Sizes, size) < 0)
+                throw new EgTextureException($"{source}: {size} is not a size to resample to; they are {string.Join(", ", EgTextureOptions.Sizes)} texels");
+        }
+        Image image = LoadImage(source);
+        int sourceWidth = image.GetWidth();
+        int sourceHeight = image.GetHeight();
+        int width = options.Width > 0 ? options.Width : sourceWidth;
+        int height = options.Height > 0 ? options.Height : sourceHeight;
+        bool resampled = width != sourceWidth || height != sourceHeight;
+        if (resampled)
+            image.Resize(width, height, Image.Interpolation.Lanczos);
+
+        byte[] data = EgTextureEncoder.Encode(width, height, image.GetData(), options, out EgTextureInfo info);
+        if (resampled)
+        {
+            info.SourceWidth = sourceWidth;
+            info.SourceHeight = sourceHeight;
+        }
         WriteFile(destination, data);
         return info;
     }

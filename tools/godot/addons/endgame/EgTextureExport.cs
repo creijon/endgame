@@ -12,6 +12,7 @@ namespace Endgame;
 /// the export walks the assets folder for these and writes a .etx for each, named after the
 /// resource file. Edit the values in the inspector; the build runs the same export headlessly.
 /// Where the texture goes in GS memory is not among them: that is decided when it is loaded.
+/// Width and Height are not png2gs.py's: the image is resampled to them before it is encoded.
 /// </summary>
 [Tool, GlobalClass]
 public partial class EgTextureExport : Resource
@@ -32,8 +33,19 @@ public partial class EgTextureExport : Resource
         Popular,   // the most frequent colours kept exactly, the rest mapped to the nearest
     }
 
+    // The choices of Width and Height: EgTextureOptions.Sizes, and the image's own size.
+    private const string SizeChoices = "Source:0,8:8,16:16,32:32,64:64,128:128,256:256";
+
     [Export(PropertyHint.File, "*.png")]
     public string Source { get; set; } = "";
+
+    /// <summary>Texels across to resample the image to; 0 (Source) keeps the image's.</summary>
+    [Export(PropertyHint.Enum, SizeChoices)]
+    public int Width { get; set; }
+
+    /// <summary>Texels down to resample the image to; 0 (Source) keeps the image's.</summary>
+    [Export(PropertyHint.Enum, SizeChoices)]
+    public int Height { get; set; }
 
     [Export]
     public TextureFormat Format { get; set; } = TextureFormat.T4;
@@ -62,6 +74,8 @@ public partial class EgTextureExport : Resource
     {
         return new EgTextureOptions
         {
+            Width = Width,
+            Height = Height,
             Format = GsFormat,
             Colours = Colours > 0 ? Colours : null,
             Quantizer = Quantizer switch

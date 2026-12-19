@@ -539,7 +539,7 @@ class GodotMesh(unittest.TestCase):
         out = os.path.join(self.tmp, "export")
         result = godot("export", "--out", out)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("1 texture, 10 meshes and 4 scenes exported", result.stdout)
+        self.assertIn("2 textures, 10 meshes and 4 scenes exported", result.stdout)
         read = vum.load(os.path.join(out, "stanford-bunny.ems"))
         header = read.header
 
