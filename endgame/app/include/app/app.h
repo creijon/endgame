@@ -62,6 +62,8 @@ protected:
     uint64_t frame() const { return m_frame; }
     // How many drawables the last cull found in the camera's view.
     uint32_t visible() const { return m_visible; }
+    // How many of those it flagged for clipping.
+    uint32_t clipped() const { return m_clipped; }
 
     // Loads the scene from m_files, and each mesh it names from "<name>.ems" into m_meshes. Before
     // run(). False, with the reason printed, if a file is missing or wrong.
@@ -96,6 +98,7 @@ private:
 
     uint32_t m_packetQwords;
     uint32_t m_visible = 0;
+    uint32_t m_clipped = 0;
     std::vector<std::string> m_meshNames; // m_meshes' names, for loadScene()
     uint64_t m_frame = 0;
     double m_time = 0.0;

@@ -11,14 +11,13 @@
 // mesh's own chain (s02_shaders.h). What is new is that the camera can be anywhere, so the board
 // reaches off the screen and behind the eye, and the GS can draw neither: it has no clipping, only
 // a scissor, and takes its coordinates in a range of 4096 pixels. The microprogram,
-// s02_clipping_vu1.vcl, therefore judges every vertex against a clip volume, leaves out the
-// triangles the GS must not be given and cuts the ones that cross the near plane.
-// s02_clipping_vu1.h holds what this file and the microprogram share, and says what the guard
-// band is.
+// s02_clipping_vu1.vcl, therefore judges every vertex against a clip volume whose sides are as
+// far out as the GS's coordinates reach, the guard band, and cuts the triangles that cross it
+// ([t109]). s02_clipping_vu1.h holds what this file and the microprogram share.
 //
-// A triangle that is wholly off one side of the guard band is left out. One that crosses the near
-// plane is cut there and what is left of it drawn as a fan: fly low and look down, and the squares
-// along the bottom of the screen end at the near plane.
+// A triangle that is wholly off one side of the clip volume is left out. One that crosses the
+// near plane or a side is cut there and what is left of it drawn as a fan. The side cuts are off
+// the screen; the near plane's show when the camera flies into the board.
 //
 // THE CONTROLS, on a DualShock:
 //     left stick            forwards and backwards, the way the camera looks; sideways
@@ -61,17 +60,13 @@ namespace {
 constexpr float FOV_Y = 45.0f * 3.14159265f / 180.0f;
 constexpr float ASPECT = 4.0f / 3.0f;
 
-// The board's squares are 1 across (tools/checkerboard.py), so its longest edge is a square's
-// diagonal, and the near plane is as close as the guard band lets it be for triangles that long:
-// see guardBandHolds() in s02_clipping_vu1.h, which the app asserts. The far plane is beyond
-// the whole board from anywhere near it.
-constexpr float LONGEST_EDGE = 1.41421356f;
-constexpr float NEAR_DISTANCE = 1.25f;
+// The near plane as close as Jak 1's ([t109]); the far plane beyond the whole board from anywhere
+// near it.
+constexpr float NEAR_DISTANCE = 0.25f;
 constexpr float FAR_DISTANCE = 160.0f;
 
 // The tour: round the middle of the board, rising and falling, looking in towards the middle and
-// nodding. At its lowest and steepest the near plane cuts into the board at the bottom of the
-// screen.
+// nodding.
 constexpr float TOUR_RADIUS = 22.0f;
 constexpr float TOUR_RATE = 0.25f; // radians a second round the board
 constexpr float TOUR_LOW = 1.5f;   // heights above the board
@@ -140,21 +135,15 @@ public:
         m_camera.aspect = ASPECT;
         m_camera.nearPlane = NEAR_DISTANCE;
         m_camera.farPlane = FAR_DISTANCE;
-        const Mat4 projection = m_camera.projection();
-        const Extent extent = m_presenter.extent();
-        EG_ASSERT(clipping_vu1::guardBandHolds(LONGEST_EDGE, NEAR_DISTANCE, projection, extent));
 
         std::printf(
             "clipping: %u triangles as %u strip vertices in %u packets of up to %u; a chain of %u qwords\n",
             (unsigned)mesh.triangleCount(), (unsigned)mesh.vertexCount(), (unsigned)mesh.packetCount(),
             (unsigned)mesh.packetVertices(), (unsigned)mesh.chainQwords());
+        const Extent extent = m_presenter.extent();
         std::printf(
-            "clipping: guard band %.0fx the screen; a drawn vertex is at most %.0f and %.0f pixels from the centre\n",
-            (double)clipping_vu1::GUARD_BAND,
-            (double)clipping_vu1::guardBandReach(
-                LONGEST_EDGE, NEAR_DISTANCE, projection.m[0][0], (float)extent.width * 0.5f),
-            (double)clipping_vu1::guardBandReach(
-                LONGEST_EDGE, NEAR_DISTANCE, projection.m[1][1], (float)extent.height * 0.5f));
+            "clipping: clip volume %.1fx the screen's width and %.1fx its height, near plane at %.2f\n",
+            (double)guardBandX(extent), (double)guardBandY(extent), (double)NEAR_DISTANCE);
     }
 
 protected:

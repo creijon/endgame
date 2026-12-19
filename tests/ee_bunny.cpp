@@ -243,7 +243,7 @@ void testFrames(
 }
 
 // Every packet through the microprogram by itself: the constants and the MSCAL, then the packet
-// where it lies in the file behind a ref tag that carries its ITOP and its UNPACK, then an MSCNT
+// where it lies in the file behind ref tags, as refPacket() sends it, then an MSCNT
 // and a FLUSH. That is the chain's own sequence for one packet, so the packet lands in the buffer
 // at BASE + OFFSET.
 void testPackets(
@@ -274,9 +274,7 @@ void testPackets(
         p.vif(vif::mscal(bunny_vu1::PROGRAM_START));
         p.alignQword(vif::nop());
         p.setQword(setUp, dma::tag(p.qwords() - setUp - 1, dma::Id::cnt), dword(vif::nop(), vif::nop()));
-        p.qword(
-            dma::tag(packet.qwords, dma::Id::ref, mem::physical(packet.data)),
-            dword(vif::itop(packet.vertices), vif::unpackV4_32(0, packet.qwords, true)));
+        refPacket(p, packet, packet.vertices);
         p.qword(dma::tag(0, dma::Id::end), dword(vif::mscnt(), vif::flush()));
         dma::wait(dma::Channel::vif1);
         dma::sendChain(dma::Channel::vif1, p.data(), true);

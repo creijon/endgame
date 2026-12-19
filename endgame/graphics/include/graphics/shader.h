@@ -43,6 +43,15 @@ inline View makeView(
     return View{camera.view(), camera.projection(), camera.transform, extent, depthMax};
 }
 
+// How far from the screen's centre, in pixels, a vertex sent to the GS can be ([t109]).
+// - X and Y are 12.4 numbers, 0 to 4095.9375, with the centre at 2048.
+// - A clipping shader's clip volume reaches this far: the guard band.
+constexpr float GS_REACH = 2040.0f;
+
+// The guard band over half the screen, across and up: for geo::Frustum::setGuardBand().
+inline float guardBandX(Extent extent) { return GS_REACH / (0.5f * (float)extent.width); }
+inline float guardBandY(Extent extent) { return GS_REACH / (0.5f * (float)extent.height); }
+
 // The game's state that shaders read: one directional light for now.
 struct Lighting final
 {

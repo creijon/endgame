@@ -2,19 +2,17 @@
 ; SPDX-License-Identifier: AFL-3.0
 ;
 ; s02_clipping_vu1: draws a .ems mesh (endgame/graphics/include/graphics/mesh.h) that has positions and
-; colours, one packet each time the mesh's chain continues it, and leaves out the triangles that
-; the GS could not draw properly: it transforms the vertices to clip space, judges each against
-; the clip volume with CLIP, and sets ADC on a vertex whose triangle is to be left out.
-;
-; A triangle that crosses the near plane is left out of the strip too, and drawn afterwards as a
-; fan of what is left of it on the far side of the plane: THE CLIPPER below.
+; colours, one packet each time the mesh's chain continues it ([t002], [t109]).
+; - The strip: every triangle wholly inside the clip volume, as the packet has it.
+; - THE CLIPPER, after the strip's kick: every triangle that crosses the clip volume, cut at the
+;   planes it crosses and drawn as a fan.
 ;
 ; HOW IT RUNS: as s04_bunny_vu1.vcl does. The frame's MSCAL starts it at the top, where it loads
 ; the frame's constants into registers and stops (--cont); every MSCNT in the mesh's chain then
 ; continues it at "packet" with the packet's address in XTOP and its vertex count in XITOP.
 ;
 ; VU MEM, in qwords, shared with s02_clipping_vu1.h:
-;   0..8             the constants, sent every frame:
+;   0..14            the constants, sent every frame:
 ;     0..3           object space to clip space, a column a qword
 ;     4              clip space to GS primitive space, the scale:  x y z, 0
 ;     5              and the offset, which is multiplied by w:     x y z, 0
@@ -23,84 +21,65 @@
 ;                    z the fan buffer the next fan goes to, w the two fan buffers' addresses
 ;                    added together. The clipper changes z after every fan.
 ;     8              the GIFtag of a fan: as 6, PRIM a Gouraud triangle fan
+;     9              integers: x polygon buffer A, y polygon buffers A and B added together
+;     10..14         the planes the clipper cuts at, near, right, left, top, bottom: (px py pz 1),
+;                    inside where w + px x + py y + pz z >= 0
 ;   BASE.., BASE+OFFSET..    the VIF's two buffers. Each is a packet as the VIF unpacked it, groups
 ;                    of four vertices in 8 qwords:
 ;                        [x0 x1 x2 x3] [y0..] [z0..] [k0 k1 k2 k3] (r g b a) (r g b a) (..) (..)
 ;                    and then, at the offset in constant 7, what this program writes and kicks:
 ;                    the GIFtag and (RGBAQ, XYZ2) for each vertex.
-;   above the two    two fan buffers of 9 qwords, each a GIFtag and (RGBAQ, XYZ2) for the three
-;                    or four vertices of one cut triangle
+;   above the two    two fan buffers of 17 qwords, each a GIFtag and (RGBAQ, XYZ2) for up to
+;                    eight vertices; then polygon buffers A and B, 8 qwords each
 ;
-; CLIP SPACE is where a vertex is inside the clip volume when -w <= x, y, z <= w, which is what
-; CLIP compares. In z that is the near plane (z = -w) to the far plane (z = w), as the framework's
-; perspective() makes it. In x and y it is not the screen but the guard band, twice the screen's
-; width and height: the EE has scaled x and y down by two in the matrix, and the scale in constant
-; 4 puts the two back on the way to the GS. So x = w is a screen's width to the right of the
-; screen's centre, not half of one.
+; CLIP SPACE: inside is -w <= x, y, z <= w, which is what CLIP compares.
+; - z: the near plane (z = -w) to the far plane (z = w), as perspective() makes it.
+; - x and y: GS_REACH (2040) pixels each way from the screen's centre, the most the GS's 12.4
+;   coordinates hold. The EE scales x and y down in the matrix; the scale in constant 4 is
+;   GS_REACH. So the clip volume's sides are the guard band, and every vertex inside it can be
+;   given to the GS.
 ;
-; WHAT IS DRAWN. CLIP leaves six flags for a vertex, one for each plane it is outside of, and the
-; clipping flag register keeps the last four vertices' in 24 bits, the newest in the low six:
+; WHAT THE STRIP DRAWS. CLIP leaves six flags for a vertex, one for each plane it is outside of;
+; the clipping flag register keeps the last four vertices' in 24 bits, the newest in the low six:
 ;     bit 0  x > w    1  x < -w    2  y > w    3  y < -w    4  z > w (far)    5  z < -w (near)
-; The triangle a vertex completes is that vertex and the two before it, so its flags are the low
-; 18 bits. It is left out, by setting ADC in its last vertex, when
-;   - any of the three vertices is beyond the near plane or the far plane: FCAND with the two z
-;     bits of each of the three. A triangle through the near plane has a vertex whose w is zero or
-;     negative, where the divide gives nothing useful, and one through the far plane would have a
-;     negative Z, which the GS takes for a large one;
-;   - or all three are outside the same plane of the guard band, where no part of the triangle
-;     can be on the screen (see below for how that is asked).
-; Every other triangle goes to the GS as it is. One that lies partly off the screen is cut by the
-; GS's scissor, which is cheap for the GS as long as the triangle is not much bigger than the
-; screen. One that crosses the guard band's edge is drawn too, and its far vertex must not leave
-; the GS's coordinate range (-2048 to 2047 pixels from the screen's centre in a 12.4 number): no
-; triangle may be much longer than the near plane is far. s02_clipping_vu1.h has the bound and
-; the sample checks its mesh against it.
-;
-; HOW THE SECOND QUESTION IS ASKED. FCOR can answer it, once for each of the four side planes
-; with every bit set but that plane's three. That is four flag tests a vertex that must all read
-; the register while the vertex's flags are the newest, between its CLIP's result and the next
-; vertex's, and the loop then goes no faster than they follow one another: 104 cycles a group.
-; Here the flags are taken out of the register instead, once, with FCGET, which gives the newest
-; two vertices' twelve bits, this vertex's low and the one before's above them. ANDed with the
-; same word as it was a vertex earlier, the low six bits are the planes this vertex and the one
-; before are both outside of, and the high six the same for the two before; that ANDed with
-; itself a vertex earlier has, in its low six bits, the planes all three are outside of. Those six
-; bits, plus the 1 or 0 that FCAND left in VI01, plus 0x7FFF, is a number with bit 15 set when
-; there is any reason not to draw. The vertex's kick word from the mesh (0x8000 for a vertex that
-; begins a strip, mesh.h) is ORed in, and MFIR puts the result into the XYZ2's fourth word, where
-; bit 15 is ADC and the GS reads nothing else. The two z bits are among the six, which changes
-; nothing: a triangle wholly beyond the near or the far plane is left out by either question.
-;
-; Only FCGET and FCAND read the register, and they have to do it while their vertex's flags are
-; the newest: no sooner than four words after its CLIP, and before the next vertex's CLIP has
-; taken effect. openvcl keeps to both. A packet starts with zeros for the two vertices before its
-; first, and FCAND there sees what the packet before left in the register; neither matters, since
-; a packet's first two vertices never draw (mesh.h).
+; - The triangle a vertex completes is that vertex and the two before it: the low 18 bits.
+; - It is drawn only if all three are inside all six planes (FCAND 0x3FFFF) and the mesh's kick
+;   word allows it. Otherwise ADC is set on its last vertex.
+; - FCAND leaves 1 or 0 in VI01. Plus 0x7FFF, ORed with the kick word (0x8000 for a vertex that
+;   draws nothing, mesh.h), that is bit 15 of the XYZ2's fourth word: ADC.
+; - FCAND must read the register while its vertex's flags are the newest: no sooner than four
+;   words after its CLIP, and before the next vertex's CLIP has taken effect. openvcl keeps to
+;   both. A packet's first two vertices never draw, so what the register holds before them
+;   does not matter.
 ;
 ; THE VERTICES are done one lane each, as in s04: the transform reads lane n of the position
 ; qwords through the broadcast field. Clip space to GS space is a multiply and an add on x, y and
 ; z (the offset by w, so that the divide still comes last), with Z left a sixteenth of its GS
-; value so that one FTOI4 converts all three. The clipper makes its new vertices in clip space
-; and sends them down the same path, so that a cut triangle's edge lands where the uncut one's
-; did. The colours are the mesh's, already the integers the GS wants, and are copied.
+; value so that one FTOI4 converts all three. The colours are the mesh's, already the integers
+; the GS wants, and are copied. The XYZ2 is stored as SQ.xyz and ISW.w: openvcl can pair an FTOI4
+; and an MFIR into one register and lose the MFIR.
 ;
-; THE CLIPPER runs after a packet's kick, and only if one of the packet's vertices was beyond the
-; near or the far plane. It goes through the packet a second time, a vertex at a time, and for
-; each triangle that crosses the near plane and is not left out for another reason:
-;   - turns the triangle until its first vertex is the one furthest from the camera;
-;   - goes round its three edges, keeping each vertex that is on the far side of the plane and
-;     adding the point where an edge crosses it: three vertices if two were cut off, four if one;
-;   - sends those as a triangle fan about the first, in the colour of the triangle's last vertex
-;     (a triangle of the board is all one colour; a mesh with shading would need the colours cut
-;     as the positions are).
+; THE CLIPPER runs after a packet's kick, and only if a vertex of the packet was outside any
+; plane. It goes through the packet a second time, a vertex at a time. A triangle is cut if the
+; mesh draws it, a vertex is outside, and it is not left out for good:
+; - left out for good: a vertex beyond the far plane, or all three outside one plane.
+; The cut is Sutherland-Hodgman:
+; - the planes are the ones a vertex is outside of, in the order near, right, left, top, bottom;
+; - all four sides too when the near plane is crossed: behind the eye CLIP compares with |w|,
+;   and its side flags say nothing about the part in front;
+; - round each plane, every edge of the polygon so far, from the vertex before;
+; - a crossing is always worked out from the inside vertex towards the outside one, so two
+;   triangles that share an edge get the same point, to the last bit;
+; - at most 3 + 5 = 8 vertices, sent as a triangle fan in the colour of the triangle's last
+;   vertex (a triangle of the board is all one colour; shading would need the colours cut too).
 ; A fan is kicked as soon as it is made, so the fans of a packet follow its strip to the GS.
 ;
-; Cost, from openvcl's report on what it scheduled, not measured on hardware: 78 cycles a group
-; of four with nothing stalled, under 20 a vertex; 29 more a packet, 17 before the loop and 12
-; for the kick; and 8 once a frame for the constants. The source is in the order one reads it, a vertex
-; at a time, and no other order has been tried. The clipper is written to be read, not to be
-; fast: about 24 cycles for every vertex of a packet it goes through, and some 270 more for
-; each triangle it cuts.
+; Cost, from openvcl's report on what it scheduled, not measured on hardware:
+; - the strip: 69 cycles a group of four, under 18 a vertex; 28 more a packet; 8 a frame for
+;   the constants;
+; - the clipper, written to be read, not to be fast: about 25 to 70 cycles for every vertex of a
+;   packet it goes through; some 550 for a triangle cut at one side, three times that for one
+;   through the near plane (all five planes).
 ;   openvcl --cost --cost-loop groupLoop=24 <build dir>/s02_clipping_vu1_prog.vsm
 ; (the label after the loop is there so that the report's figure for groupLoop is the loop's alone)
 
@@ -110,7 +89,7 @@
         ; openvcl allocates from these; the clipper uses the rest by name, since what it keeps
         ; from one pass of its loops to the next openvcl does not see as still in use.
         .init_vf vf01-vf18
-        .init_vi vi01-vi13
+        .init_vi vi01-vi09
 
         --enter
         --endenter
@@ -131,7 +110,6 @@ packet:
         xitop   verticesLeft
         ilw.x   outputOffset, 7(vi00)
         ilw.y   endOfPacket, 7(vi00)
-        iaddiu  sixBits, vi00, 0x3F
         iadd    tagAddress, vertexPtr, outputOffset
         iaddiu  outputPtr, tagAddress, 1
 
@@ -142,11 +120,7 @@ packet:
         sq      gifTag, 0(tagAddress)
         isw.x   tagWord, 0(tagAddress)
 
-        ; No flags yet for the two vertices before this packet's first. Whatever stood here, the
-        ; first two vertices of a packet draw nothing.
-        iadd    pair3, vi00, vi00
-        iadd    both3, vi00, vi00
-        iadd    anyNearOrFar, vi00, vi00        ; set by any vertex's FCAND below
+        iadd    anyOutside, vi00, vi00          ; set by any vertex's FCAND below
 
         ; The first group's positions. Every pass of the loop loads the next one's.
         lq      xs, 0(vertexPtr)
@@ -157,119 +131,103 @@ groupLoop:
         iaddiu  outputPtr, outputPtr, 8
         isubiu  verticesLeft, verticesLeft, 4
 
+        ; Each vertex's clip and GS positions are in vf20..vf23 and vf24..vf27, by name: the
+        ; clipper's registers, free until the kick. Given to openvcl, they all went to one
+        ; register and the four vertices ran one after another (85 cycles a group, not 69).
+
+        ; the colours, as they are
         lq      colour0, 4(vertexPtr)
         lq      colour1, 5(vertexPtr)
         lq      colour2, 6(vertexPtr)
         lq      colour3, 7(vertexPtr)
+        sq      colour0, -8(outputPtr)
+        sq      colour1, -6(outputPtr)
+        sq      colour2, -4(outputPtr)
+        sq      colour3, -2(outputPtr)
 
         ; ---- vertex 0 ----
         mul     acc, column0, xs[x]
         madd    acc, column1, ys[x]
         madd    acc, column2, zs[x]
-        madd    clip0, column3, vf00[w]
-        clipw.xyz clip0, clip0[w]
-        div     q, vf00[w], clip0[w]
-        mul.xyz acc, clip0, gsScale
-        madd.xyz screen0, gsOffset, clip0[w]
+        madd    vf20, column3, vf00[w]
+        clipw.xyz vf20, vf20[w]
+        div     q, vf00[w], vf20[w]
+        mul.xyz acc, vf20, gsScale
+        madd.xyz vf24, gsOffset, vf20[w]
 
-        fcget   pair0                           ; this vertex's flags, with the one before's above them
-        fcand   vi01, 0x030C30                  ; any of the three beyond near or far
-        iand    both0, pair0, pair3             ; planes this vertex and the one before are both outside of
-        iand    adc0, both0, both3              ; and the one before that: the low six bits
-        iand    adc0, adc0, sixBits
-        iadd    adc0, adc0, vi01
-        ior     anyNearOrFar, anyNearOrFar, vi01
-        iaddiu  adc0, adc0, 0x7FFF              ; bit 15 if there is a reason not to draw
+        fcand   vi01, 0x03FFFF                  ; any of the three outside any plane
+        ior     anyOutside, anyOutside, vi01
+        iaddiu  adc0, vi01, 0x7FFF              ; bit 15 if one is
         ilw.x   kick0, 3(vertexPtr)
         ior     adc0, adc0, kick0               ; or if the mesh says so
 
-        mul.xyz screen0, screen0, q
-        ftoi4.xyz screen0, screen0
-        mfir.w  screen0, adc0
+        mul.xyz vf24, vf24, q
+        ftoi4.xyz vf24, vf24
+        sq.xyz  vf24, -7(outputPtr)
+        isw.w   adc0, -7(outputPtr)
 
         ; ---- vertex 1 ----
         mul     acc, column0, xs[y]
         madd    acc, column1, ys[y]
         madd    acc, column2, zs[y]
-        madd    clip1, column3, vf00[w]
-        clipw.xyz clip1, clip1[w]
-        div     q, vf00[w], clip1[w]
-        mul.xyz acc, clip1, gsScale
-        madd.xyz screen1, gsOffset, clip1[w]
+        madd    vf21, column3, vf00[w]
+        clipw.xyz vf21, vf21[w]
+        div     q, vf00[w], vf21[w]
+        mul.xyz acc, vf21, gsScale
+        madd.xyz vf25, gsOffset, vf21[w]
 
-        fcget   pair1
-        fcand   vi01, 0x030C30
-        iand    both1, pair1, pair0
-        iand    adc1, both1, both0
-        iand    adc1, adc1, sixBits
-        iadd    adc1, adc1, vi01
-        ior     anyNearOrFar, anyNearOrFar, vi01
-        iaddiu  adc1, adc1, 0x7FFF
+        fcand   vi01, 0x03FFFF
+        ior     anyOutside, anyOutside, vi01
+        iaddiu  adc1, vi01, 0x7FFF
         ilw.y   kick1, 3(vertexPtr)
         ior     adc1, adc1, kick1
 
-        mul.xyz screen1, screen1, q
-        ftoi4.xyz screen1, screen1
-        mfir.w  screen1, adc1
+        mul.xyz vf25, vf25, q
+        ftoi4.xyz vf25, vf25
+        sq.xyz  vf25, -5(outputPtr)
+        isw.w   adc1, -5(outputPtr)
 
         ; ---- vertex 2 ----
         mul     acc, column0, xs[z]
         madd    acc, column1, ys[z]
         madd    acc, column2, zs[z]
-        madd    clip2, column3, vf00[w]
-        clipw.xyz clip2, clip2[w]
-        div     q, vf00[w], clip2[w]
-        mul.xyz acc, clip2, gsScale
-        madd.xyz screen2, gsOffset, clip2[w]
+        madd    vf22, column3, vf00[w]
+        clipw.xyz vf22, vf22[w]
+        div     q, vf00[w], vf22[w]
+        mul.xyz acc, vf22, gsScale
+        madd.xyz vf26, gsOffset, vf22[w]
 
-        fcget   pair2
-        fcand   vi01, 0x030C30
-        iand    both2, pair2, pair1
-        iand    adc2, both2, both1
-        iand    adc2, adc2, sixBits
-        iadd    adc2, adc2, vi01
-        ior     anyNearOrFar, anyNearOrFar, vi01
-        iaddiu  adc2, adc2, 0x7FFF
+        fcand   vi01, 0x03FFFF
+        ior     anyOutside, anyOutside, vi01
+        iaddiu  adc2, vi01, 0x7FFF
         ilw.z   kick2, 3(vertexPtr)
         ior     adc2, adc2, kick2
 
-        mul.xyz screen2, screen2, q
-        ftoi4.xyz screen2, screen2
-        mfir.w  screen2, adc2
+        mul.xyz vf26, vf26, q
+        ftoi4.xyz vf26, vf26
+        sq.xyz  vf26, -3(outputPtr)
+        isw.w   adc2, -3(outputPtr)
 
         ; ---- vertex 3 ----
         mul     acc, column0, xs[w]
         madd    acc, column1, ys[w]
         madd    acc, column2, zs[w]
-        madd    clip3, column3, vf00[w]
-        clipw.xyz clip3, clip3[w]
-        div     q, vf00[w], clip3[w]
-        mul.xyz acc, clip3, gsScale
-        madd.xyz screen3, gsOffset, clip3[w]
+        madd    vf23, column3, vf00[w]
+        clipw.xyz vf23, vf23[w]
+        div     q, vf00[w], vf23[w]
+        mul.xyz acc, vf23, gsScale
+        madd.xyz vf27, gsOffset, vf23[w]
 
-        fcget   pair3
-        fcand   vi01, 0x030C30
-        iand    both3, pair3, pair2
-        iand    adc3, both3, both2
-        iand    adc3, adc3, sixBits
-        iadd    adc3, adc3, vi01
-        ior     anyNearOrFar, anyNearOrFar, vi01
-        iaddiu  adc3, adc3, 0x7FFF
+        fcand   vi01, 0x03FFFF
+        ior     anyOutside, anyOutside, vi01
+        iaddiu  adc3, vi01, 0x7FFF
         ilw.w   kick3, 3(vertexPtr)
         ior     adc3, adc3, kick3
 
-        mul.xyz screen3, screen3, q
-        ftoi4.xyz screen3, screen3
-        mfir.w  screen3, adc3
-
-        sq      colour0, -8(outputPtr)
-        sq      screen0, -7(outputPtr)
-        sq      colour1, -6(outputPtr)
-        sq      screen1, -5(outputPtr)
-        sq      colour2, -4(outputPtr)
-        sq      screen2, -3(outputPtr)
-        sq      colour3, -2(outputPtr)
-        sq      screen3, -1(outputPtr)
+        mul.xyz vf27, vf27, q
+        ftoi4.xyz vf27, vf27
+        sq.xyz  vf27, -1(outputPtr)
+        isw.w   adc3, -1(outputPtr)
 
         ; the next group's positions
         lq      xs, 8(vertexPtr)
@@ -284,35 +242,39 @@ kick:
         ilw.x   outputOffset, 7(vi00)
         iadd    kickAddress, kickAddress, outputOffset
         xgkick  kickAddress
-        ibne    anyNearOrFar, vi00, clipPass
+        ibne    anyOutside, vi00, clipPass
 
 finished:
         --cont
         b       packet
 
-        ; ---- the clipper: only for a packet with a vertex beyond the near or the far plane ----
+        ; ---- the clipper: only for a packet with a vertex outside the clip volume ----
         ;
-        ; Goes through the packet again a vertex at a time and cuts the triangles that cross the
-        ; near plane, which the loop above left out. What it keeps from one vertex to the next is
-        ; in the registers that openvcl was not given (.init_vf, .init_vi at the top):
+        ; What it keeps from one pass of a loop to the next is in the registers that openvcl was
+        ; not given (.init_vf, .init_vi at the top):
         ;
         ;   vf20 vf21 vf22 vf23   the group's x, y, z and kick qwords, turned a lane a vertex
         ;                         (MR32) so that the vertex in turn is always in x
         ;   vf24 vf25 vf26        the last three vertices in clip space, the newest in vf26
-        ;   vf27 vf28 vf29        the triangle being cut, as P, N and O
-        ;   vf30                  a new vertex, where an edge crosses the plane
+        ;   vf19                  integers: x the plane's qword in the constants, y the
+        ;                         polygon's first vertex, z one past its last
+        ;   vf27 vf30             an edge: the vertex before, and this one
+        ;   vf28                  z how far the vertex before is inside the plane, w this one
+        ;   vf29                  the plane
         ;   vf31                  the triangle's colour
-        ;   vf19                  in x, as an integer, the edges still to do
-        ;   vi14                  the address of the next vertex's colour
-        ;   vi15                  the vertices of the packet still to come, padding too
-        ;   vi15                  the vertices in the fan so far, then those still to do
+        ;   vi10                  the address of the next vertex's colour
+        ;   vi11                  the vertices of the packet still to come, padding too
+        ;   vi12                  the planes to cut at, a bit each: near 1 ... bottom 16
+        ;   vi13                  the plane's bit; in the fan, one past the polygon's last vertex
+        ;   vi14                  the polygon's vertex in turn
+        ;   vi15                  where the next vertex goes: in the new polygon, then the fan
 clipPass:
-        xtop    vi13
-        xitop   vi14
-        iaddiu  vi14, vi14, 3             ; up to a whole group: the padding is never
+        xtop    vi10
+        xitop   vi11
+        iaddiu  vi11, vi11, 3                   ; up to a whole group: the padding is never
         iaddiu  three, vi00, 3                  ; a triangle (mesh.h)
-        iand    spare, vi14, three
-        isub    vi14, vi14, spare
+        iand    spare, vi11, three
+        isub    vi11, vi11, spare
         move    vf25, vf00
         move    vf26, vf00
         move    vf20, vf00                      ; loaded with the first group: these four only
@@ -323,13 +285,13 @@ clipPass:
 clipVertex:
         ; a new group every fourth vertex: its qwords, and on to its colours
         iaddiu  three, vi00, 3
-        iand    lane, vi14, three
+        iand    lane, vi11, three
         ibne    lane, vi00, sameGroup
-        lq      vf20, 0(vi13)
-        lq      vf21, 1(vi13)
-        lq      vf22, 2(vi13)
-        lq      vf23, 3(vi13)
-        iaddiu  vi13, vi13, 4
+        lq      vf20, 0(vi10)
+        lq      vf21, 1(vi10)
+        lq      vf22, 2(vi10)
+        lq      vf23, 3(vi10)
+        iaddiu  vi10, vi10, 4
 
 sameGroup:
         ; the loop's transform, instruction for instruction: the same position to the last bit
@@ -345,13 +307,13 @@ sameGroup:
         mr32    vf21, vf21
         mr32    vf22, vf22
         mr32    vf23, vf23
-        iaddiu  vi13, vi13, 1
-        isubiu  vi14, vi14, 1
+        iaddiu  vi10, vi10, 1
+        isubiu  vi11, vi11, 1
 
-        ; Is the triangle this vertex completes one to cut? It has a vertex beyond the near
-        ; plane, the mesh draws it, and it is not one that stays left out: a vertex beyond the
-        ; far plane, or all three outside the same plane, the near plane among them.
-        fcand   vi01, 0x020820
+        ; Is the triangle this vertex completes one to cut? A vertex is outside, the mesh draws
+        ; it, and it is not left out for good: a vertex beyond the far plane, or all three
+        ; outside the same plane.
+        fcand   vi01, 0x03FFFF
         ibeq    vi01, vi00, nextVertex
         ibne    kickWord, vi00, nextVertex
         fcand   vi01, 0x010410
@@ -367,115 +329,147 @@ sameGroup:
         fcor    vi01, 0xFF7DF7
         ibne    vi01, vi00, nextVertex
 
-        ; ---- cut the triangle at the near plane ----
-        move    vf27, vf24
-        move    vf28, vf25
-        move    vf29, vf26
-        lq      vf31, -1(vi13)
+        ; The planes a vertex is outside of: bottom, top, left, right, then near in bit 0.
+        fcand   vi01, 0x008208
+        iadd    vi12, vi01, vi00
+        fcand   vi01, 0x004104
+        iadd    vi12, vi12, vi12
+        iadd    vi12, vi12, vi01
+        fcand   vi01, 0x002082
+        iadd    vi12, vi12, vi12
+        iadd    vi12, vi12, vi01
+        fcand   vi01, 0x001041
+        iadd    vi12, vi12, vi12
+        iadd    vi12, vi12, vi01
+        fcand   vi01, 0x020820
+        iadd    vi12, vi12, vi12
+        iadd    vi12, vi12, vi01
+        ibeq    vi01, vi00, firstPolygon
+        iaddiu  vi12, vi00, 0x1F                ; through the near plane: all four sides too
 
-        ; Turn it until P is the vertex furthest from the camera, the one with the largest w,
-        ; where the fan starts: P - max(N, O) is negative in w while another is further. That
-        ; vertex is never beyond the near plane.
-furthest:
-        max.w   others, vf28, vf29
-        sub.w   others, vf27, others
-        iaddiu  signOfW, vi00, 0x0010           ; the MAC flag for a negative w
-        fmand   vi01, signOfW
-        ibeq    vi01, vi00, startFan
-        move    turned, vf27
-        move    vf27, vf28
-        move    vf28, vf29
-        move    vf29, turned
-        b       furthest
+firstPolygon:
+        ; the triangle, in polygon buffer A
+        ilw.x   polygon, 9(vi00)
+        sq      vf24, 0(polygon)
+        sq      vf25, 1(polygon)
+        sq      vf26, 2(polygon)
+        iaddiu  polygonEnd, polygon, 3
+        iaddiu  planeAt, vi00, 10
+        mfir.x  vf19, planeAt
+        mfir.y  vf19, polygon
+        mfir.z  vf19, polygonEnd
+        iaddiu  vi13, vi00, 1
 
-        ; Round the three edges, each P to N in its turn. How far a vertex is inside the plane
-        ; is z + w, negative beyond it: the same answer as CLIP's flag, so the clipper and the
-        ; loop above agree about every vertex. P goes into the fan if it is inside, and then the
-        ; point where the edge crosses the plane if N is on the other side. The fan's vertices
-        ; are written in clip space where their XYZ2s will be.
-startFan:
-        iadd    vi15, vi00, vi00
-        iaddiu  edgesLeft, vi00, 3
-        mfir.x  vf19, edgesLeft
+plane:
+        iand    cutHere, vi12, vi13
+        ibeq    cutHere, vi00, nextPlane
+        ; Round the polygon's edges, each from the vertex before, into the other buffer.
+        mtir    planeAt, vf19[x]
+        lq      vf29, 0(planeAt)
+        mtir    vi14, vf19[y]
+        mtir    polygonEnd, vf19[z]
+        ilw.y   bothPolygons, 9(vi00)
+        isub    vi15, bothPolygons, vi14
+        lq      vf27, -1(polygonEnd)            ; the last vertex comes before the first
+        mul.xyz along, vf27, vf29
+        add.w   along, vf27, along[x]
+        add.w   along, along, along[y]
+        add.w   vf28, along, along[z]
+        add.z   vf28, vf00, vf28[w]
 
 edge:
-        iaddiu  signOfW, vi00, 0x0010
-        add.w   insideP, vf27, vf27[z]
-        fmand   vi01, signOfW
-        iadd    outP, vi01, vi00
-        add.w   insideN, vf28, vf28[z]
-        fmand   vi01, signOfW
-        iadd    outN, vi01, vi00
+        ; How far this vertex is inside the plane, and which of the two are outside: the MAC
+        ; flags' signs of z (0x20, the vertex before) and w (0x10, this one).
+        lq      vf30, 0(vi14)
+        mul.xyz along, vf30, vf29
+        add.w   along, vf30, along[x]
+        add.w   along, along, along[y]
+        add.w   vf28, along, along[z]
+        add.zw  signs, vf28, vf00[x]
+        iaddiu  signBits, vi00, 0x30
+        fmand   outside, signBits
+        ibeq    outside, vi00, keep             ; both inside: this vertex
+        ibeq    outside, signBits, nextEdge     ; both outside: nothing
+        iaddiu  leavingBit, vi00, 0x10
+        ibeq    outside, leavingBit, leaving
 
-        ibne    outP, vi00, afterP
-        ilw.z   slot, 7(vi00)
-        iadd    slot, slot, vi15
-        iadd    slot, slot, vi15
-        sq      vf27, 2(slot)
+        ; Coming in: the crossing, from this vertex towards the one before, then this vertex.
+        sub.w   span, vf28, vf28[z]
+        div     q, vf28[w], span[w]
+        sub     step, vf27, vf30
+        mul     acc, vf30, vf00[w]
+        madd    crossing, step, q
+        sq      crossing, 0(vi15)
         iaddiu  vi15, vi15, 1
+        b       keep
 
-afterP:
-        ibeq    outP, outN, afterCrossing
-        ; Always from the inside vertex towards the outside one, so that two triangles that
-        ; share the edge get the same point whichever way round they meet it: the inside vertex
-        ; plus the part of the way to the other at which z + w reaches 0.
-        ibne    outP, vi00, inwards
-        sub.w   span, insideP, insideN
-        div     q, insideP[w], span[w]
-        sub     step, vf28, vf27
+leaving:
+        ; Going out: the crossing, from the vertex before towards this one.
+        sub.z   span, vf28, vf28[w]
+        div     q, vf28[z], span[z]
+        sub     step, vf30, vf27
         mul     acc, vf27, vf00[w]
-        madd    vf30, step, q
-        b       crossed
+        madd    crossing, step, q
+        sq      crossing, 0(vi15)
+        iaddiu  vi15, vi15, 1
+        b       nextEdge
 
-inwards:
-        sub.w   span, insideN, insideP
-        div     q, insideN[w], span[w]
-        sub     step, vf27, vf28
-        mul     acc, vf28, vf00[w]
-        madd    vf30, step, q
-
-crossed:
-        ilw.z   slot, 7(vi00)
-        iadd    slot, slot, vi15
-        iadd    slot, slot, vi15
-        sq      vf30, 2(slot)
+keep:
+        sq      vf30, 0(vi15)
         iaddiu  vi15, vi15, 1
 
-afterCrossing:
-        move    turned, vf27
-        move    vf27, vf28
-        move    vf28, vf29
-        move    vf29, turned
-        mtir    edgesLeft, vf19[x]
-        isubiu  edgesLeft, edgesLeft, 1
-        mfir.x  vf19, edgesLeft
-        ibne    edgesLeft, vi00, edge
+nextEdge:
+        move    vf27, vf30
+        add.z   vf28, vf00, vf28[w]
+        mtir    polygonEnd, vf19[z]
+        iaddiu  vi14, vi14, 1
+        ibne    vi14, polygonEnd, edge
 
-        ; The fan's GIFtag with its vertex count, and then its vertices to GS space, last to
-        ; first, by the loop's own instructions, each with the triangle's colour. ADC is clear:
-        ; a fan's first two vertices draw nothing by themselves.
+        ; The new polygon is the next plane's. Fewer than three vertices: nothing is left.
+        ilw.y   bothPolygons, 9(vi00)
+        mtir    polygon, vf19[y]
+        isub    polygon, bothPolygons, polygon
+        isub    count, vi15, polygon
+        isubiu  count, count, 3
+        ibltz   count, nextVertex
+        mfir.y  vf19, polygon
+        mfir.z  vf19, vi15
+
+nextPlane:
+        mtir    planeAt, vf19[x]
+        iaddiu  planeAt, planeAt, 1
+        mfir.x  vf19, planeAt
+        iadd    vi13, vi13, vi13
+        iaddiu  afterLast, vi00, 0x20
+        ibne    vi13, afterLast, plane
+
+        ; The fan's GIFtag with its vertex count, and then its vertices to GS space by the
+        ; loop's own instructions, each with the triangle's colour. ADC is clear: a fan's
+        ; first two vertices draw nothing by themselves.
+        mtir    vi14, vf19[y]
+        mtir    vi13, vf19[z]
+        isub    count, vi13, vi14
         lq      fanTag, 8(vi00)
         ilw.y   fanEnd, 7(vi00)
-        ilw.z   fan, 7(vi00)
-        ior     fanWord, vi15, fanEnd
-        sq      fanTag, 0(fan)
-        isw.x   fanWord, 0(fan)
+        ilw.z   vi15, 7(vi00)
+        ior     fanWord, count, fanEnd
+        sq      fanTag, 0(vi15)
+        isw.x   fanWord, 0(vi15)
+        lq      vf31, -1(vi10)
 
 fanVertex:
-        ilw.z   slot, 7(vi00)
-        iadd    slot, slot, vi15
-        iadd    slot, slot, vi15
-        lq      point, 0(slot)
+        lq      point, 0(vi14)
         mul.xyz acc, point, gsScale
         madd.xyz fanScreen, gsOffset, point[w]
         div     q, vf00[w], point[w]
         mul.xyz fanScreen, fanScreen, q
         ftoi4.xyz fanScreen, fanScreen
-        mfir.w  fanScreen, vi00
-        sq      vf31, -1(slot)
-        sq      fanScreen, 0(slot)
-        isubiu  vi15, vi15, 1
-        ibne    vi15, vi00, fanVertex
+        sq      vf31, 1(vi15)
+        sq.xyz  fanScreen, 2(vi15)
+        isw.w   vi00, 2(vi15)
+        iaddiu  vi14, vi14, 1
+        iaddiu  vi15, vi15, 2
+        ibne    vi14, vi13, fanVertex
 
         ; The kick, which waits for the kick before it. The next fan goes to the other fan
         ; buffer: this one is the GIF's until the kick after it has begun.
@@ -486,7 +480,7 @@ fanVertex:
         isw.z   otherFan, 7(vi00)
 
 nextVertex:
-        ibne    vi14, vi00, clipVertex
+        ibne    vi11, vi00, clipVertex
         b       finished
 
         --exit

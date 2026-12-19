@@ -26,8 +26,11 @@ public enum EgMeshAttributes : ushort
 public static class EgMeshFormat
 {
     public const int HeaderSize = 80;
-    /// <summary>2 since positions and normals are in endgame's axes, z up ([t107]); 1 had Godot's.</summary>
-    public const ushort Version = 2;
+    /// <summary>
+    /// 3 since colours are 4 bytes a vertex in the chain, UNPACK V4-8 ([t109]); 2 had them as V4-32.
+    /// 2 since positions and normals are in endgame's axes, z up ([t107]); 1 had Godot's.
+    /// </summary>
+    public const ushort Version = 3;
 
     /// <summary>VU1 data memory, in qwords: no packet can take more.</summary>
     public const int VuMemQwords = 1024;
@@ -56,6 +59,14 @@ public static class EgMeshFormat
     // VIFcodes (EE p.87, p.123): CMD in bits 30:24, NUM in 23:16, IMMEDIATE in 15:0.
     public const uint VifNop = 0x00000000;
     public const uint VifStcycl11 = 0x01000101; // CL 1, WL 1: every qword read is written
+
+    /// <summary>STCYCL: write WL qwords, then skip CL - WL (CL in bits 7:0, WL in 15:8).</summary>
+    public static uint VifStcycl(
+        int cycleLength,
+        int writeLength)
+    {
+        return 0x01000000u | (uint)(writeLength & 0xFF) << 8 | (uint)(cycleLength & 0xFF);
+    }
     public const uint VifMscnt = 0x17000000;
 
     /// <summary>ITOP: the value the microprogram reads with XITOP once it is next started.</summary>
@@ -67,6 +78,17 @@ public static class EgMeshFormat
         int count)
     {
         return 0x6C000000u | (uint)(count & 0xFF) << 16 | 0x8000u | (uint)(address & 0x3FF);
+    }
+
+    /// <summary>
+    /// UNPACK V4-8, unsigned (USN), of count qwords to TOPS + address (FLG set): four bytes of data
+    /// a qword, each widened to a word.
+    /// </summary>
+    public static uint VifUnpackV4_8(
+        int address,
+        int count)
+    {
+        return 0x6E000000u | (uint)(count & 0xFF) << 16 | 0x8000u | 0x4000u | (uint)(address & 0x3FF);
     }
 
     // DMAtag ids (EE p.59): the data follows the tag for both; cnt goes on to the tag after the

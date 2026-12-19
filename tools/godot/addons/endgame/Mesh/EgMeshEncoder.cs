@@ -534,6 +534,8 @@ public static class EgMeshEncoder
     /// image longer than one UNPACK carries goes on behind further UNPACKs. A last MSCNT runs the
     /// last packet. The DMAtags in front hold no addresses, so the file works wherever it is put:
     /// cnt while more follows, ret for the last, each with VIF NOPs in its upper half.
+    /// With colours the image goes in two parts (WriteColourPacket), and the last MSCNT has
+    /// STCYCL 1, 1 behind it.
     /// </summary>
     private static void WriteChain(
         Stream chain,
@@ -554,9 +556,19 @@ public static class EgMeshEncoder
             piece.SetLength(0);
         }
 
+        bool colours = attributes.HasFlag(EgMeshAttributes.Color);
         for (int p = 0; p < packets.Count; ++p)
         {
             uint[] image = PacketImage(packets[p], words, stride, vertexOf, attributes, groupQwords);
+            if (colours)
+            {
+                // The last MSCNT has to fit behind the last packet as well.
+                int lastRoom = p + 1 == packets.Count ? 1 : 0;
+                if (piece.Length / Qword + ColourPacketQwords(image.Length / 4, groupQwords) + lastRoom > EgMeshFormat.MaxTagQwords)
+                    EndPiece(false);
+                WriteColourPacket(piece, image, groupQwords, packets[p].Count, p == 0);
+                continue;
+            }
             int imageQwords = image.Length / 4;
             int unpacks = (imageQwords + EgMeshFormat.MaxUnpackQwords - 1) / EgMeshFormat.MaxUnpackQwords;
             // The last MSCNT has to fit behind the last packet as well.
@@ -576,8 +588,68 @@ public static class EgMeshEncoder
                     WriteWord(piece, image[i]);
             }
         }
-        WriteQword(piece, EgMeshFormat.VifMscnt, EgMeshFormat.VifNop, EgMeshFormat.VifNop, EgMeshFormat.VifNop);
+        WriteQword(piece, EgMeshFormat.VifMscnt, colours ? EgMeshFormat.VifStcycl11 : EgMeshFormat.VifNop, EgMeshFormat.VifNop, EgMeshFormat.VifNop);
         EndPiece(true);
+    }
+
+    // Groups per UNPACK of a packet with colours: NUM is eight bits, and each UNPACK starts on a
+    // group, where the write cycle starts again.
+    private static int MainGroupsPerUnpack(int groupQwords) => EgMeshFormat.MaxUnpackQwords / (groupQwords - 4);
+    private const int ColourGroupsPerUnpack = EgMeshFormat.MaxUnpackQwords / 4;
+
+    /// <summary>The chain qwords a packet with colours takes: VIFcode qwords and data.</summary>
+    private static int ColourPacketQwords(
+        int imageQwords,
+        int groupQwords)
+    {
+        int groups = imageQwords / groupQwords;
+        int mainUnpacks = (groups + MainGroupsPerUnpack(groupQwords) - 1) / MainGroupsPerUnpack(groupQwords);
+        int colourUnpacks = (groups + ColourGroupsPerUnpack - 1) / ColourGroupsPerUnpack;
+        return mainUnpacks + groups * (groupQwords - 4) + colourUnpacks + groups;
+    }
+
+    /// <summary>
+    /// A packet with colours ([t109]): the image without its colours as V4-32, writing
+    /// groupQwords - 4 qwords and skipping 4, then the colours as V4-8, a word a vertex, writing 4
+    /// qwords from groupQwords - 4 and skipping the rest. VU memory ends up as PacketImage has it.
+    /// </summary>
+    private static void WriteColourPacket(
+        Stream piece,
+        uint[] image,
+        int groupQwords,
+        int vertices,
+        bool first)
+    {
+        int groups = image.Length / 4 / groupQwords;
+        int mainQwords = groupQwords - 4;
+        int perMain = MainGroupsPerUnpack(groupQwords);
+        for (int g = 0; g < groups; g += perMain)
+        {
+            int count = Math.Min(perMain, groups - g);
+            uint unpack = EgMeshFormat.VifUnpackV4_32(g * groupQwords, count * mainQwords);
+            if (g == 0)
+                WriteQword(piece, first ? EgMeshFormat.VifNop : EgMeshFormat.VifMscnt, EgMeshFormat.VifItop(vertices), EgMeshFormat.VifStcycl(groupQwords, mainQwords), unpack);
+            else
+                WriteQword(piece, EgMeshFormat.VifNop, EgMeshFormat.VifNop, EgMeshFormat.VifNop, unpack);
+            for (int group = g; group < g + count; ++group)
+                for (int i = 0; i < mainQwords * 4; ++i)
+                    WriteWord(piece, image[group * groupQwords * 4 + i]);
+        }
+        for (int g = 0; g < groups; g += ColourGroupsPerUnpack)
+        {
+            int count = Math.Min(ColourGroupsPerUnpack, groups - g);
+            uint unpack = EgMeshFormat.VifUnpackV4_8(g * groupQwords + mainQwords, count * 4);
+            uint cycle = g == 0 ? EgMeshFormat.VifStcycl(groupQwords, 4) : EgMeshFormat.VifNop;
+            WriteQword(piece, EgMeshFormat.VifNop, EgMeshFormat.VifNop, cycle, unpack);
+            for (int group = g; group < g + count; ++group)
+            {
+                for (int lane = 0; lane < 4; ++lane)
+                {
+                    int at = (group * groupQwords + mainQwords + lane) * 4;
+                    WriteWord(piece, image[at] | image[at + 1] << 8 | image[at + 2] << 16 | image[at + 3] << 24);
+                }
+            }
+        }
     }
 
     /// <summary>

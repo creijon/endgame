@@ -142,9 +142,11 @@ void App::checkScene() const
 void App::cull()
 {
     graphics::Renderer &renderer = m_conductor->renderer();
-    const geo::Frustum frustum(
-        m_camera.transform, m_camera.fovY, m_camera.aspect, m_camera.nearPlane, m_camera.farPlane);
+    geo::Frustum frustum(m_camera.transform, m_camera.fovY, m_camera.aspect, m_camera.nearPlane, m_camera.farPlane);
+    const graphics::Extent extent = m_presenter.extent();
+    frustum.setGuardBand(graphics::guardBandX(extent), graphics::guardBandY(extent));
     m_visible = 0;
+    m_clipped = 0;
     for (const scene::Node &node : m_scene.staticNodes())
     {
         // A static node's sphere is in the world's space already.
@@ -152,16 +154,19 @@ void App::cull()
             (node.flags & (scene::Node::hidden | scene::Node::deleted)) != 0 || !frustum.contains(node.bound))
             continue;
         ++m_visible;
+        // Across the near plane or the guard band: the shader's clipped program ([t109]).
+        const uint32_t flags = frustum.needsClipping(node.bound) ? (uint32_t)graphics::DispatchList::clipped : 0u;
+        m_clipped += flags != 0;
         const uint32_t content = graphics::DispatchList::content(materialOf(node), scene::drawable::mesh(node));
         // Into the list of each bit of its dispatch mask, where there is one.
         for (uint32_t mask = node.dispatchMask; mask != 0; mask &= mask - 1)
         {
             graphics::DispatchList *list = renderer.dispatchList((size_t)std::countr_zero(mask));
             if (list)
-                list->add(node.transform, content);
+                list->add(node.transform, content, flags);
         }
     }
-    renderer.setView(graphics::makeView(m_camera, m_presenter.extent(), m_presenter.depthMax()), m_lighting);
+    renderer.setView(graphics::makeView(m_camera, extent, m_presenter.depthMax()), m_lighting);
 }
 
 } // namespace eg::app

@@ -15,6 +15,7 @@
 #include "graphics/hw.h"
 #include "graphics/mesh.h"
 #include "graphics/presenter.h"
+#include "graphics/shader.h"
 
 #include <cstdint>
 
@@ -49,7 +50,7 @@ constexpr int SHININESS = 16;
 // inside the volume, the near and the far plane included. So nothing that is drawn can be out of
 // the GS's range, whatever the mesh, and the GS's scissor cuts what is drawn at the screen's
 // edges. What that costs is in s05_chessboard_vu1.vcl.
-constexpr float REACH = 2040.0f;
+constexpr float REACH = eg::graphics::GS_REACH;
 
 // One of the two buffers for a mesh: its largest packet, and the GS packet made of it.
 inline uint32_t bufferQwords(const eg::graphics::Mesh &mesh)

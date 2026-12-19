@@ -233,8 +233,14 @@ class GodotMesh(unittest.TestCase):
         self.assertEqual(header.packet_vertices, packet_vertices or 64)
         self.assertEqual([ident for ident, _ in read.tags], [vum.DMA_CNT] * (len(read.tags) - 1) + [vum.DMA_RET])
         self.assertEqual(sum(1 + qwc for _, qwc in read.tags), header.chain_qwords)
-        self.assertEqual(read.codes[2], "stcycl", "after the tag's two NOPs")
-        self.assertEqual(read.codes.count("stcycl"), 1)
+        if header.attributes & vum.COLOR:
+            # V4-32 and V4-8 by skipping write, each with its STCYCL, and CL 1, WL 1 at the end ([t109])
+            self.assertEqual(read.codes[2:6], ["nop", "itop", "stcycl", "unpack"], "after the tag's two NOPs")
+            self.assertEqual(read.codes.count("stcycl"), 2 * len(read.packets) + 1)
+            self.assertEqual({f for f, _ in read.vif_formats}, {"V4-32", "V4-8"})
+        else:
+            self.assertEqual(read.codes[2], "stcycl", "after the tag's two NOPs")
+            self.assertEqual(read.codes.count("stcycl"), 1)
         self.assertEqual(read.codes.count("mscnt"), len(read.packets))
         self.assertEqual(read.codes.count("itop"), len(read.packets))
         for packet in read.packets:
@@ -262,7 +268,7 @@ class GodotMesh(unittest.TestCase):
         read, data, printed = self.encode(mesh, "one")
         no, one = 0x47008000, 0x3F800000
         radius = struct.unpack("<I", struct.pack("<f", math.sqrt(0.5)))[0] + 1  # rounded up
-        expected = struct.pack("<4sHHIHHHHIII", b"VUMS", 2, 80, 7, 1, 4, 64, 64, 1, 3, 1)
+        expected = struct.pack("<4sHHIHHHHIII", b"VUMS", 3, 80, 7, 1, 4, 64, 64, 1, 3, 1)
         expected += struct.pack("<4f4f3fI", 0, 0, 0, 1, 1, 1, 0, 1, 0.5, 0.5, 0, radius)
         expected += struct.pack(
             "<28I",
@@ -287,8 +293,8 @@ class GodotMesh(unittest.TestCase):
         # attributes, qwords a group, vertices a packet, qwords a packet
         self.assertEqual(struct.unpack_from("<4H", data, 12), (31, 15, 64, 240))
         self.assertEqual(struct.unpack_from("<8I", data, 80),
-                         (0x60000011, 0, 0, 0,                        # DMAtag ret of 17 qwords
-                          0x01000101, 0x04000003, 0, 0x6C0F8000))     # STCYCL; ITOP 3; NOP; UNPACK of 15 qwords
+                         (0x6000000F, 0, 0, 0,                        # DMAtag ret of 15 qwords
+                          0, 0x04000003, 0x01000B0F, 0x6C0B8000))     # NOP; ITOP 3; STCYCL CL 15 WL 11; UNPACK of 11 qwords
 
         def floats(*values):
             return struct.pack("<4f", *values)
@@ -302,12 +308,17 @@ class GodotMesh(unittest.TestCase):
             words(no, no, 0, no),                                                # kick
             floats(0, 0, 0, 0), floats(0, 0, 0, 0), floats(1, 1, 1, 1),          # nx, ny, nz
             floats(0.25, 0.75, 0.375, 0.375), floats(0.5, 0.125, 1, 1),          # s, t of the first set
-            floats(2, 4, 6, 6), floats(3, 5, 7, 7),                              # s, t of the second
-            words(255, 0, 0, 128), words(0, 255, 0, 128), words(0, 0, 255, 64),  # r g b a, a qword a vertex
-            words(0, 0, 255, 64)))
-        self.assertEqual(data[112:352].hex(), group.hex())
-        self.assertEqual(struct.unpack_from("<4I", data, 352), (0x17000000, 0, 0, 0))
-        self.assertEqual(len(data), 80 + 18 * 16)
+            floats(2, 4, 6, 6), floats(3, 5, 7, 7)))                             # s, t of the second
+        self.assertEqual(data[112:288].hex(), group.hex())
+        self.assertEqual(struct.unpack_from("<4I", data, 288),
+                         (0, 0, 0x0100040F, 0x6E04C00B))              # STCYCL CL 15 WL 4; UNPACK V4-8 USN of 4 to 11
+        self.assertEqual(struct.unpack_from("<4I", data, 304),       # r g b a, a word a vertex
+                         (0x800000FF, 0x8000FF00, 0x40FF0000, 0x40FF0000))
+        self.assertEqual(struct.unpack_from("<4I", data, 320), (0x17000000, 0x01000101, 0, 0))  # MSCNT; STCYCL 1, 1
+        self.assertEqual(len(data), 80 + 16 * 16)
+        # VU memory as before: the colours land in the group's last four qwords.
+        read = vum.parse(data)
+        self.assertEqual([v.color for v in read.packets[0].vertices], [(255, 0, 0, 128), (0, 255, 0, 128), (0, 0, 255, 64)])
 
     def test_every_choice_of_attributes(self):
         mesh = grid(5, 3)

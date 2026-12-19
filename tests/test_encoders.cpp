@@ -6,7 +6,7 @@
 // mesh header, and the cube's projection maths. Then s04_bunny's side of its microprogram: the
 // constants, the chain a frame that draws a mesh becomes, the model the EE test compares VU1 with
 // (bunny_model.h, tests/ee_bunny.cpp), and the orbit. Then s02_clipping's: its constants, clip
-// space and the guard band's bound, the model of its microprogram (clipping_model.h,
+// space and the GS's reach, the model of its microprogram (clipping_model.h,
 // tests/ee_clipping.cpp), and the camera and the controller's sticks. Then s05_chessboard's own
 // microprogram: its constants, its clip volume and its model (chessboard_model.h,
 // tests/ee_chessboard.cpp). And GS memory: the surfaces
@@ -534,7 +534,7 @@ void testMeshHeader()
     // clang-format off
     const uint8_t header[80] = {
         'V',  'U',  'M',  'S',                                                                          // magic
-        2,    0,                                                                                        // version
+        3,    0,                                                                                        // version
         0x50, 0x00,                                                                                     // chain at 80
         0x07, 0x00, 0x00, 0x00,                                                                         // of 7 qwords
         0x01, 0x00,                                                                                     // position only
@@ -1855,8 +1855,9 @@ void testBunnyOrbit()
 
 // The view the clipping checks use: the eye at the origin looking along -z, the near plane at 1
 // and the far plane at 3, on a 640 by 512 screen. With f = 1 / tan(22.5 degrees) = 2.41421, the
-// screen's right edge is where x = w * (4 / 3) / f = 0.55228 w and the guard band's at twice that;
-// the top edges are at y = 0.41421 w and 0.82843 w.
+// screen's right edge is where x = w * (4 / 3) / f = 0.55228 w and the clip volume's side
+// GS_REACH / 320 = 6.375 times that, 3.52082 w; the top edges are at y = 0.41421 w and
+// 0.41421 * 2040 / 256 = 3.30078 w.
 constexpr Extent CLIP_EXTENT{640, 512};
 
 Mat4 clipTestProjection(
@@ -1895,9 +1896,13 @@ void testClippingConstants()
     CHECK_EQ(offsetof(Constants, gifTag), 6 * 16);
     CHECK_EQ(offsetof(Constants, outputOffset), 7 * 16);    // x of qword 7
     CHECK_EQ(offsetof(Constants, endOfPacket), 7 * 16 + 4); // y
+    CHECK_EQ(offsetof(Constants, fanTag), 8 * 16);
+    CHECK_EQ(offsetof(Constants, polygonAddress), 9 * 16);       // x of qword 9
+    CHECK_EQ(offsetof(Constants, polygonAddresses), 9 * 16 + 4); // y
+    CHECK_EQ(offsetof(Constants, planes), 10 * 16);
 
     // VU memory for the checkerboard's packets of 96: the constants, then two buffers of 192
-    // qwords of vertices and the GS packet made of them, with room above for the clipper to come.
+    // qwords of vertices and the GS packet made of them, with room above for the clipper.
     const MeshFile file(Mesh::position | Mesh::color, 96);
     const Mesh mesh(file.bytes);
     CHECK(clipping_vu1::draws(mesh));
@@ -1907,32 +1912,34 @@ void testClippingConstants()
     CHECK(clipping_vu1::BUFFERS >= clipping_vu1::CONSTANTS + clipping_vu1::CONSTANT_QWORDS);
     CHECK_EQ(clipping_vu1::BUFFERS + 2 * clipping_vu1::bufferQwords(mesh), 786);
 
-    // It does not draw a mesh with other attributes, or one whose packets leave no room: at 120
-    // vertices the fan buffers end at qword 996, at 124 they would end at 1028.
+    // It does not draw a mesh with other attributes, or one whose packets leave no room: at 116
+    // vertices the polygon buffers end at qword 996, at 120 they would end at 1028.
     const MeshFile withNormals(Mesh::position | Mesh::normal | Mesh::color, 64);
     const MeshFile positionsOnly(Mesh::position, 96);
-    const MeshFile largest(Mesh::position | Mesh::color, 120);
-    const MeshFile tooLarge(Mesh::position | Mesh::color, 124);
+    const MeshFile largest(Mesh::position | Mesh::color, 116);
+    const MeshFile tooLarge(Mesh::position | Mesh::color, 120);
     CHECK(!clipping_vu1::draws(Mesh(withNormals.bytes)));
     CHECK(!clipping_vu1::draws(Mesh(positionsOnly.bytes)));
     CHECK(clipping_vu1::draws(Mesh(largest.bytes)));
+    CHECK_EQ(clipping_vu1::polygonBuffer(Mesh(largest.bytes), 2), 996);
     CHECK(!clipping_vu1::draws(Mesh(tooLarge.bytes)));
 
     const Qword tag = clipping_vu1::gifTag(96);
     CHECK_EQ(tag.lo, ref::gifTag(96, 1, 1, 0xC, 0, 2));
     CHECK_EQ(tag.hi, 0x51);
 
-    // Clip space is the projection's with x and y halved, which is the guard band, and the way to
-    // the GS doubles them again: 640 and 512 where gsViewport() has 320 and 256.
+    // Clip space is the projection's with x and y scaled so that w is GS_REACH pixels from the
+    // centre, and the way to the GS scales them back: 2040 where gsViewport() has 320 and 256.
     const Mat4 projection = clipTestProjection();
     const Constants c = clipping_vu1::makeConstants(projection, Mat4::identity(), CLIP_EXTENT, DEPTH_MAX_32, mesh);
+    const float scale[4] = {320.0f / 2040.0f, 256.0f / 2040.0f, 1.0f, 1.0f};
     bool clipSpaceAsDescribed = true;
     for (int column = 0; column < 4; ++column)
         for (int row = 0; row < 4; ++row)
-            clipSpaceAsDescribed = clipSpaceAsDescribed &&
-                                   c.objectToClip.m[column][row] == projection.m[column][row] * (row < 2 ? 0.5f : 1.0f);
+            clipSpaceAsDescribed =
+                clipSpaceAsDescribed && c.objectToClip.m[column][row] == projection.m[column][row] * scale[row];
     CHECK(clipSpaceAsDescribed);
-    CHECK(c.gsScale[0] == 640.0f && c.gsScale[1] == -512.0f && c.gsScale[2] == -524288.0f && c.gsScale[3] == 0.0f);
+    CHECK(c.gsScale[0] == 2040.0f && c.gsScale[1] == -2040.0f && c.gsScale[2] == -524288.0f && c.gsScale[3] == 0.0f);
     CHECK(c.gsOffset[0] == 2048.0f && c.gsOffset[1] == 2048.0f && c.gsOffset[2] == 524288.0f && c.gsOffset[3] == 0.0f);
     CHECK_EQ(c.outputOffset, 192);
     CHECK_EQ(c.endOfPacket, 0x8000);
@@ -1946,9 +1953,12 @@ void testClippingConstants()
                       want.lo >> 32 == c.gifTag.lo >> 32 && want.hi == c.gifTag.hi;
     }
     CHECK(tagsAsBuilt);
+    // The planes, inside where w + px x + py y + pz z >= 0: near, right, left, top, bottom.
+    const float planes[5][4] = {{0, 0, 1, 1}, {-1, 0, 0, 1}, {1, 0, 0, 1}, {0, -1, 0, 1}, {0, 1, 0, 1}};
+    CHECK(std::memcmp(c.planes, planes, sizeof planes) == 0);
 
     // The VIF codes of a frame that draws with it, in a frame as Conductor::beginChain() leaves
-    // one: the bunny's codes with these buffers and constants, ten qwords, then the call.
+    // one: the bunny's codes with these buffers and constants, seventeen qwords, then the call.
     FrameState frame(64);
     Packet &p = frame.packet();
     frame.copyTag = p.reserveQwords(1);
@@ -1957,17 +1967,17 @@ void testClippingConstants()
     frame.contentTag = p.reserveQwords(1);
     frame.contentStart = p.qwords();
     clipping_vu1::draw(frame, mesh, c);
-    uint32_t words[11 * 4];
+    uint32_t words[17 * 4];
     std::memcpy(words, p.data() + 4, sizeof words);
     CHECK_EQ(words[0], 0x10000000); // FLUSHE
     CHECK_EQ(words[1], 0x03000010); // BASE 16
     CHECK_EQ(words[2], 0x02000181); // OFFSET 385
     CHECK_EQ(words[3], 0x01000101); // STCYCL CL 1, WL 1
-    CHECK_EQ(words[4], 0x6C090000); // UNPACK V4-32 of 9 qwords to address 0
+    CHECK_EQ(words[4], 0x6C0F0000); // UNPACK V4-32 of 15 qwords to address 0
     CHECK(std::memcmp(words + 5, &c, sizeof c) == 0);
-    CHECK_EQ(words[41], 0x14000000); // MSCAL 0
-    CHECK(words[42] == 0 && words[43] == 0);
-    CHECK_EQ(p.data()[3].lo, dma::tag(11, dma::Id::call, mem::physical(mesh.chain())));
+    CHECK_EQ(words[65], 0x14000000); // MSCAL 0
+    CHECK(words[66] == 0 && words[67] == 0);
+    CHECK_EQ(p.data()[3].lo, dma::tag(17, dma::Id::call, mem::physical(mesh.chain())));
 }
 
 void testClippingModel()
@@ -1979,8 +1989,9 @@ void testClippingModel()
         clipping_vu1::makeConstants(clipTestProjection(), Mat4::identity(), CLIP_EXTENT, DEPTH_MAX_32, mesh);
 
     // One vertex at a time: where it lands, and its flags. Two units ahead w is 2, so the screen's
-    // right edge is at x = 1.10457 and the guard band's at 2.20914; the top edges are at y = 0.82843
-    // and 1.65685. z in clip space is 1 there, half way to w, which makes Z a quarter of its range.
+    // right edge is at x = 1.10457 and the clip volume's side at 7.04163; the top edges are at
+    // y = 0.82843 and 6.60155. z in clip space is 1 there, half way to w, which makes Z a quarter
+    // of its range.
     {
         const Group group = clipGroup({0, 0, -2}, {0.5f, 0, -2}, {1.10457f, 0, -2}, {0, 0.82843f, -2});
         History history;
@@ -1999,18 +2010,18 @@ void testClippingModel()
         CHECK(topEdge.flags == 0 && std::abs(topEdge.xyz[1] - (2048 - 256) * 16) <= 2);
     }
     {
-        // Inside the guard band but off the screen, and outside it on each of its four sides.
-        const Group group = clipGroup({2.0f, 0, -2}, {2.5f, 0, -2}, {-2.5f, 0, -2}, {0, 2.0f, -2});
+        // Inside the clip volume but off the screen, and outside it on each of its four sides,
+        // where the GS cannot hold it.
+        const Group group = clipGroup({2.0f, 0, -2}, {7.5f, 0, -2}, {-7.5f, 0, -2}, {0, 7.0f, -2});
         History history;
         const Vertex offScreen = vertex(c, group, 0, history);
         CHECK(offScreen.flags == 0 && offScreen.inRange);
         CHECK(std::abs(offScreen.xyz[0] - (int32_t)((2048 + 579.41f) * 16)) <= 2);
         const Vertex beyondRight = vertex(c, group, 1, history);
-        CHECK(beyondRight.flags == right && beyondRight.inRange);
-        CHECK(std::abs(beyondRight.xyz[0] - (int32_t)((2048 + 724.26f) * 16)) <= 2);
+        CHECK(beyondRight.flags == right && !beyondRight.inRange);
         CHECK(vertex(c, group, 2, history).flags == left);
         CHECK(vertex(c, group, 3, history).flags == above);
-        const Group more = clipGroup({0, -2.0f, -2}, {0, 0, -0.5f}, {0, 0, -4}, {0, 0, 1});
+        const Group more = clipGroup({0, -7.0f, -2}, {0, 0, -0.5f}, {0, 0, -4}, {0, 0, 1});
         CHECK(vertex(c, more, 0, history).flags == below);
         // nearer than the near plane, beyond the far plane, and behind the eye, where w is negative
         const Vertex tooNear = vertex(c, more, 1, history);
@@ -2020,7 +2031,7 @@ void testClippingModel()
         const Vertex behind = vertex(c, more, 3, history);
         CHECK((behind.flags & near) != 0 && !behind.inRange);
         // on the planes themselves the flags are not to be relied on
-        const Group onPlanes = clipGroup({2.20914f, 0, -2}, {0, 0, -1}, {0, 0, -3}, {0, 0, -2});
+        const Group onPlanes = clipGroup({7.04163f, 0, -2}, {0, 0, -1}, {0, 0, -3}, {0, 0, -2});
         CHECK(!vertex(c, onPlanes, 0, history).flagsCertain);
         CHECK(!vertex(c, onPlanes, 1, history).flagsCertain);
         CHECK(!vertex(c, onPlanes, 2, history).flagsCertain);
@@ -2047,25 +2058,24 @@ void testClippingModel()
         strip(group, adc);
         CHECK(adc[2] && !adc[3]);
     }
-    // Wholly right of the guard band: neither. The same to the left, above and below.
-    strip(clipGroup({2.5f, 0, -2}, {3.0f, 0, -2}, {2.5f, 0.5f, -2}, {3.0f, 0.5f, -2}), adc);
-    CHECK(adc[2] && adc[3]);
-    strip(clipGroup({-2.5f, 0, -2}, {-3.0f, 0, -2}, {-2.5f, 0.5f, -2}, {-3.0f, 0.5f, -2}), adc);
-    CHECK(adc[2] && adc[3]);
-    strip(clipGroup({0, 2.0f, -2}, {0.5f, 2.0f, -2}, {0, 2.5f, -2}, {0.5f, 2.5f, -2}), adc);
-    CHECK(adc[2] && adc[3]);
-    strip(clipGroup({0, -2.0f, -2}, {0.5f, -2.0f, -2}, {0, -2.5f, -2}, {0.5f, -2.5f, -2}), adc);
-    CHECK(adc[2] && adc[3]);
-    // Across the guard band's right side: the first triangle has one vertex inside and is drawn,
-    // the second has none and is not.
-    strip(clipGroup({2.0f, 0, -2}, {2.5f, 0, -2}, {2.5f, 0.5f, -2}, {3.0f, 0.5f, -2}), adc);
-    CHECK(!adc[2] && adc[3]);
-    // Every vertex outside the guard band, but not all on one side: it may cover the screen, and
-    // is drawn. The fourth vertex then makes a triangle that is wholly to the right.
-    strip(clipGroup({-2.5f, 0, -2}, {0, 2.0f, -2}, {2.5f, 0, -2}, {2.5f, 2.0f, -2}), adc);
+    // Off the screen but inside the clip volume: both drawn, the GS's scissor does the rest.
+    strip(clipGroup({5.0f, 0, -2}, {5.5f, 0, -2}, {5.0f, 0.5f, -2}, {5.5f, 0.5f, -2}), adc);
     CHECK(!adc[2] && !adc[3]);
-    strip(clipGroup({-2.5f, 0, -2}, {2.5f, 2.0f, -2}, {2.5f, 0, -2}, {3.0f, 0, -2}), adc);
-    CHECK(!adc[2] && adc[3]);
+    // Wholly right of the clip volume: neither. The same to the left, above and below.
+    strip(clipGroup({7.5f, 0, -2}, {8.0f, 0, -2}, {7.5f, 0.5f, -2}, {8.0f, 0.5f, -2}), adc);
+    CHECK(adc[2] && adc[3]);
+    strip(clipGroup({-7.5f, 0, -2}, {-8.0f, 0, -2}, {-7.5f, 0.5f, -2}, {-8.0f, 0.5f, -2}), adc);
+    CHECK(adc[2] && adc[3]);
+    strip(clipGroup({0, 7.0f, -2}, {0.5f, 7.0f, -2}, {0, 7.5f, -2}, {0.5f, 7.5f, -2}), adc);
+    CHECK(adc[2] && adc[3]);
+    strip(clipGroup({0, -7.0f, -2}, {0.5f, -7.0f, -2}, {0, -7.5f, -2}, {0.5f, -7.5f, -2}), adc);
+    CHECK(adc[2] && adc[3]);
+    // Across the right side, or every vertex outside but not all on one side: not drawn whole,
+    // and left to the clipper (testClippingFan).
+    strip(clipGroup({6.5f, 0, -2}, {7.5f, 0, -2}, {7.5f, 0.5f, -2}, {8.0f, 0.5f, -2}), adc);
+    CHECK(adc[2] && adc[3]);
+    strip(clipGroup({-7.5f, 0, -2}, {0, 7.0f, -2}, {7.5f, 0, -2}, {7.5f, 7.0f, -2}), adc);
+    CHECK(adc[2] && adc[3]);
     // One vertex nearer than the near plane spoils every triangle it is part of: here both.
     strip(clipGroup({0, 0, -2}, {0.5f, 0, -2}, {0, 0, -0.5f}, {0.5f, 0.5f, -2}), adc);
     CHECK(adc[2] && adc[3]);
@@ -2085,10 +2095,8 @@ void testClippingModel()
     }
 }
 
-// The guard band's bound, guardBandReach(), against triangles thrown at the model: whatever is
-// drawn must be within the GS's reach when guardBandHolds() says so.
 // The clipper's fans, on triangles cut by hand. With clipTestProjection() the near plane is one
-// unit ahead, so a cut vertex has z = -1 in eye space, w = 1, and Z the whole of its range.
+// unit ahead, so a vertex cut there has z = -1 in eye space, w = 1, and Z the whole of its range.
 void testClippingFan()
 {
     using namespace clipping_model;
@@ -2105,42 +2113,47 @@ void testClippingFan()
         return i < f.count && std::abs(f.xyz[i][0] - (int32_t)((2048 + pixelsRight) * 16)) <= 2 &&
                f.xyz[i][1] == 2048 * 16 && std::abs(f.xyz[i][2] - z) <= 32;
     };
+    const auto same = [](const Fan &f, uint32_t i, const Vertex &v) {
+        return i < f.count && f.xyz[i][0] == v.xyz[0] && f.xyz[i][1] == v.xyz[1] && f.xyz[i][2] == v.xyz[2];
+    };
     const int32_t nearZ = 16777216;
     Vertex v[4];
 
-    // The fan's memory: above both buffers, and inside VU1's.
+    // The fan and polygon buffers: above both VIF buffers, and inside VU1's memory.
     CHECK_EQ(clipping_vu1::fanBuffer(mesh, 0), clipping_vu1::BUFFERS + 2 * clipping_vu1::bufferQwords(mesh));
-    CHECK_EQ(clipping_vu1::fanBuffer(mesh, 1), clipping_vu1::fanBuffer(mesh, 0) + 9);
-    CHECK(clipping_vu1::fanBuffer(mesh, 2) <= clipping_vu1::VU_MEMORY_QWORDS);
+    CHECK_EQ(clipping_vu1::fanBuffer(mesh, 1), clipping_vu1::fanBuffer(mesh, 0) + 17);
+    CHECK_EQ(clipping_vu1::polygonBuffer(mesh, 0), clipping_vu1::fanBuffer(mesh, 2));
+    CHECK_EQ(clipping_vu1::polygonBuffer(mesh, 1), clipping_vu1::polygonBuffer(mesh, 0) + 8);
+    CHECK(clipping_vu1::polygonBuffer(mesh, 2) <= clipping_vu1::VU_MEMORY_QWORDS);
     CHECK_EQ(c.fanAddress, clipping_vu1::fanBuffer(mesh, 0));
     CHECK_EQ(c.fanAddresses - c.fanAddress, clipping_vu1::fanBuffer(mesh, 1));
+    CHECK_EQ(c.polygonAddress, clipping_vu1::polygonBuffer(mesh, 0));
+    CHECK_EQ(c.polygonAddresses - c.polygonAddress, clipping_vu1::polygonBuffer(mesh, 1));
     CHECK_EQ((uint32_t)c.fanTag.lo, 0x8000u); // the microprogram writes this word, NLOOP and EOP
-    CHECK_EQ((uint32_t)(clipping_vu1::fanTag(4).lo & 0xFFFF), 0x8004u);
-    CHECK_EQ((uint32_t)((clipping_vu1::fanTag(4).lo >> 47) & 0x7), 5u); // PRIM: a triangle fan
+    CHECK_EQ((uint32_t)(clipping_vu1::fanTag(8).lo & 0xFFFF), 0x8008u);
+    CHECK_EQ((uint32_t)((clipping_vu1::fanTag(8).lo >> 47) & 0x7), 5u); // PRIM: a triangle fan
 
-    // One vertex cut off, the last, half a unit behind the eye: the furthest comes first as it is,
-    // and four vertices are left. The cut on the second edge is two fifths of the way along it,
-    // 0.3 of a unit right at one unit ahead, where 0.552285 is the screen's edge, 320 pixels.
+    // One vertex cut off at the near plane, the last, half a unit behind the eye: every plane is
+    // tried. The fan starts where the last edge comes in, at 0 right, then the two kept, then
+    // where the second edge goes out, two fifths of the way: 0.3 right at one unit ahead, where
+    // 0.552285 is the screen's edge, 320 pixels.
     vertices(clipGroup({0, 0, -2.5f}, {0.5f, 0, -2}, {0, 0, 0.5f}, {0, 0, -2}), v);
     CHECK(cuts(v[0], v[1], v[2]));
     {
         const Fan f = fan(c, v[0], v[1], v[2]);
-        CHECK(f.count == 4 && f.certain);
-        CHECK(f.xyz[0][0] == v[0].xyz[0] && f.xyz[0][2] == v[0].xyz[2]);
-        CHECK(f.xyz[1][0] == v[1].xyz[0] && f.xyz[1][2] == v[1].xyz[2]);
-        CHECK(at(f, 2, 0.3f / 0.552285f * 320.0f, nearZ) && at(f, 3, 0, nearZ));
+        CHECK(f.count == 4 && f.certain && f.planes == 31);
+        CHECK(at(f, 0, 0, nearZ) && same(f, 1, v[0]) && same(f, 2, v[1]));
+        CHECK(at(f, 3, 0.3f / 0.552285f * 320.0f, nearZ));
         CHECK(f.rgba[0] == v[2].rgba[0] && f.rgba[1] == v[2].rgba[1] && f.rgba[3] == v[2].rgba[3]);
     }
 
-    // Two cut off, and the furthest vertex in the middle: the fan starts there and has three.
-    // The cuts are half way from it, at 0.25 and 0 right, one unit ahead.
+    // Two cut off, the middle vertex kept: three, half way from it, at 0 and 0.25 right.
     vertices(clipGroup({0, 0, 0.5f}, {0, 0, -2.5f}, {0.5f, 0, 0.5f}, {0, 0, -2}), v);
     CHECK(cuts(v[0], v[1], v[2]));
     {
         const Fan f = fan(c, v[0], v[1], v[2]);
         CHECK(f.count == 3 && f.certain);
-        CHECK(f.xyz[0][0] == v[1].xyz[0] && f.xyz[0][2] == v[1].xyz[2]);
-        CHECK(at(f, 1, 0.25f / 0.552285f * 320.0f, nearZ) && at(f, 2, 0, nearZ));
+        CHECK(at(f, 0, 0, nearZ) && same(f, 1, v[1]) && at(f, 2, 0.25f / 0.552285f * 320.0f, nearZ));
     }
 
     // Two triangles of a strip that share a cut edge get the same point on it, to the last bit,
@@ -2159,9 +2172,38 @@ void testClippingFan()
         CHECK(shared);
     }
 
-    // Two vertices as far away as each other: which comes first is not to be relied on.
-    vertices(clipGroup({0, 0, -2}, {0.5f, 0, -2}, {0, 0, 0.5f}, {0, 0, -2}), v);
-    CHECK(cuts(v[0], v[1], v[2]) && !fan(c, v[0], v[1], v[2]).certain);
+    // A vertex on the near plane: which side it is on is not to be relied on.
+    vertices(clipGroup({0, 0, -1}, {0.5f, 0, -2}, {0, 0, 0.5f}, {0, 0, -2}), v);
+    CHECK(!fan(c, v[0], v[1], v[2]).certain);
+
+    // Across the right side alone, two units ahead where it is at x = 7.04163: the side is the
+    // only plane, and the fan has the two kept vertices and two on the side, 2040 pixels right.
+    vertices(clipGroup({6, 0, -2}, {8, 0, -2}, {6, 0.5f, -2}, {0, 0, -2}), v);
+    CHECK(cuts(v[0], v[1], v[2]));
+    {
+        const Fan f = fan(c, v[0], v[1], v[2]);
+        CHECK(f.count == 4 && f.certain && f.planes == 2);
+        CHECK(same(f, 0, v[0]) && same(f, 3, v[2]));
+        CHECK(std::abs(f.xyz[1][0] - (2048 + 2040) * 16) <= 2 && std::abs(f.xyz[1][1] - 2048 * 16) <= 1);
+        CHECK(std::abs(f.xyz[2][0] - (2048 + 2040) * 16) <= 2 && f.xyz[2][1] < 2048 * 16); // up a little
+    }
+
+    // Across the right side and the top: five vertices, none beyond either.
+    vertices(clipGroup({6, 6, -2}, {8, 6, -2}, {6, 7, -2}, {0, 0, -2}), v);
+    CHECK(cuts(v[0], v[1], v[2]));
+    {
+        const Fan f = fan(c, v[0], v[1], v[2]);
+        CHECK(f.count == 5 && f.certain && f.planes == (2 | 8));
+        bool inside = true;
+        for (uint32_t i = 0; i < f.count; ++i)
+            inside = inside && f.xyz[i][0] <= (2048 + 2040) * 16 + 2 && f.xyz[i][1] >= (2048 - 2040) * 16 - 2;
+        CHECK(inside);
+    }
+
+    // Through the near plane, and what is in front of it wholly right of the side: nothing.
+    vertices(clipGroup({20, 0, -2}, {20, 0.5f, -2}, {0, 0, 0.5f}, {0, 0, -2}), v);
+    CHECK(cuts(v[0], v[1], v[2]));
+    CHECK(fan(c, v[0], v[1], v[2]).count == 0);
 
     // What is not cut: a triangle wholly inside; one the mesh does not draw; one with a vertex
     // beyond the far plane as well; one wholly nearer than the near plane; one wholly off a side.
@@ -2177,28 +2219,15 @@ void testClippingFan()
     CHECK(!cuts(v[0], v[1], v[2]));
     vertices(clipGroup({0, 0, -0.5f}, {0.5f, 0, -0.5f}, {0, 0, 0}, {0, 0, -2}), v);
     CHECK(!cuts(v[0], v[1], v[2]));
-    vertices(clipGroup({5, 0, -2}, {6, 0, -2}, {5, 0, -0.5f}, {0, 0, -2}), v);
+    vertices(clipGroup({15, 0, -2}, {16, 0, -2}, {15, 0, -0.5f}, {0, 0, -2}), v);
     CHECK(!cuts(v[0], v[1], v[2]));
 }
 
-void testClippingGuardBand()
+// Triangles of every size all round the eye: whatever is drawn, whole or cut, stays in the GS's
+// range, with the near plane as close as 0.25 and 0.05 ([t109]).
+void testClippingReach()
 {
     using namespace clipping_model;
-    // The sample's numbers: squares 1 across, the near plane at 1.25.
-    constexpr float LONGEST_EDGE = 1.41421356f;
-    constexpr float NEAR = 1.25f;
-    const Mat4 projection = clipTestProjection(NEAR, 160.0f);
-    const float reachX = clipping_vu1::guardBandReach(LONGEST_EDGE, NEAR, projection.m[0][0], 320.0f);
-    const float reachY = clipping_vu1::guardBandReach(LONGEST_EDGE, NEAR, projection.m[1][1], 256.0f);
-    // 640 + 320 * (1.81066 + 2) * 1.13137 and 512 + 256 * (2.41421 + 2) * 1.13137
-    CHECK(std::fabs(reachX - 2019.6f) < 0.5f);
-    CHECK(std::fabs(reachY - 1790.5f) < 0.5f);
-    CHECK(clipping_vu1::guardBandHolds(LONGEST_EDGE, NEAR, projection, Extent{640, 512}));
-    CHECK(clipping_vu1::guardBandHolds(LONGEST_EDGE, NEAR, projection, Extent{640, 448}));
-    // A near plane at 1 would be too close for squares this size, and so would squares of 1.1.
-    CHECK(!clipping_vu1::guardBandHolds(LONGEST_EDGE, 1.0f, clipTestProjection(1.0f, 160.0f), Extent{640, 512}));
-    CHECK(!clipping_vu1::guardBandHolds(1.1f * LONGEST_EDGE, NEAR, projection, Extent{640, 512}));
-
     const MeshFile file(Mesh::position | Mesh::color, 96);
     const Mesh mesh(file.bytes);
     uint32_t seed = 12345;
@@ -2206,51 +2235,47 @@ void testClippingGuardBand()
         seed = seed * 1664525u + 1013904223u;
         return low + (high - low) * (float)(seed >> 8) / 16777216.0f;
     };
-    // Counts, for a near plane, the triangles the model draws and how many of those have a vertex
-    // outside the guard band, and outside the GS's reach. The triangles are in eye space, all round
-    // the eye and close to it, with no edge longer than the board's longest.
-    struct Count
+    for (const float near : {0.25f, 0.05f})
     {
-        int drawn = 0, beyondGuardBand = 0, beyondReach = 0;
-    };
-    const auto count = [&](float near) {
         const clipping_vu1::Constants c = clipping_vu1::makeConstants(
             clipTestProjection(near, 160.0f), Mat4::identity(), CLIP_EXTENT, DEPTH_MAX_32, mesh);
-        Count result;
-        for (int i = 0; i < 200000; ++i)
+        int drawn = 0, nearCuts = 0, sideCuts = 0, empty = 0, beyond = 0;
+        for (int i = 0; i < 100000; ++i)
         {
-            Vec3 v[3];
-            v[0] = {random(-8, 8), random(-8, 8), random(-8, 2)};
+            const float size = random(0.1f, 40.0f);
+            Vec3 p[3];
+            p[0] = {random(-8, 8), random(-8, 8), random(-8, 2)};
             for (int n = 1; n < 3; ++n)
-            {
-                for (;;)
-                {
-                    v[n] = v[0] + Vec3{random(-1, 1), random(-1, 1), random(-1, 1)} * LONGEST_EDGE;
-                    const Vec3 a = v[n] - v[0], b = v[n] - v[n - 1];
-                    if (dot(a, a) <= LONGEST_EDGE * LONGEST_EDGE && dot(b, b) <= LONGEST_EDGE * LONGEST_EDGE)
-                        break;
-                }
-            }
-            const Group group = clipGroup(v[0], v[1], v[2], v[2]);
+                p[n] = p[0] + Vec3{random(-1, 1), random(-1, 1), random(-1, 1)} * size;
+            const Group group = clipGroup(p[0], p[1], p[2], p[2]);
             History history;
             Vertex out[3];
             for (int lane = 0; lane < 3; ++lane)
                 out[lane] = vertex(c, group, lane, history);
-            if (out[2].adc)
+            if (!out[2].adc)
+            {
+                ++drawn;
+                beyond += !(out[0].inRange && out[1].inRange && out[2].inRange);
                 continue;
-            ++result.drawn;
-            result.beyondGuardBand += (out[0].flags | out[1].flags | out[2].flags) != 0;
-            result.beyondReach += !(out[0].inRange && out[1].inRange && out[2].inRange);
+            }
+            if (!cuts(out[0], out[1], out[2]))
+                continue;
+            const Fan f = fan(c, out[0], out[1], out[2]);
+            if (!f.certain)
+                continue;
+            empty += f.count == 0;
+            nearCuts += f.count != 0 && (f.planes & 1) != 0;
+            sideCuts += f.count != 0 && (f.planes & 1) == 0;
+            for (uint32_t j = 0; j < f.count; ++j)
+                beyond += std::abs(f.xyz[j][0] - 2048 * 16) > 2047 * 16 ||
+                          std::abs(f.xyz[j][1] - 2048 * 16) > 2047 * 16 || f.xyz[j][2] < 0;
         }
-        return result;
-    };
-    const Count sample = count(NEAR);
-    CHECK(sample.drawn > 1000);
-    CHECK(sample.beyondGuardBand > 100); // the guard band's edge is being crossed
-    CHECK_EQ(sample.beyondReach, 0);     // and nothing that is drawn leaves the GS's range
-    // With the near plane four times as close the same triangles do leave it: the check can fail.
-    const Count tooClose = count(NEAR / 4.0f);
-    CHECK(tooClose.beyondReach > 0);
+        CHECK(drawn > 1000);
+        CHECK(nearCuts > 1000);
+        CHECK(sideCuts > 1000);
+        CHECK(empty > 0);
+        CHECK_EQ(beyond, 0);
+    }
 }
 
 // ---- s05_chessboard ----
@@ -2733,6 +2758,23 @@ void testFrustum()
     CHECK(turned.contains(Sphere{{0, 10, 0}, 1.0f}));
     CHECK(!turned.contains(Sphere{{0, -10, 0}, 1.0f}));
     CHECK(!turned.contains(Sphere{{0, 0, -10}, 1.0f}));
+
+    // needsClipping(): the guard band is the view itself until it is set.
+    Frustum guarded(Transform{}, right, 1.0f, 1.0f, 100.0f);
+    CHECK(!guarded.needsClipping(Sphere{{0, 0, -10}, 1.0f}));
+    CHECK(guarded.needsClipping(Sphere{{9.5f, 0, -10}, 1.0f})); // across the view's side
+    // Three times the tangent: the sides are at x = 30 ten units ahead.
+    guarded.setGuardBand(3.0f, 3.0f);
+    CHECK(!guarded.needsClipping(Sphere{{9.5f, 0, -10}, 1.0f}));
+    CHECK(!guarded.needsClipping(Sphere{{25, 0, -10}, 1.0f}));
+    CHECK(guarded.needsClipping(Sphere{{29.5f, 0, -10}, 1.0f}));
+    CHECK(guarded.needsClipping(Sphere{{-29.5f, 0, -10}, 1.0f}));
+    CHECK(!guarded.needsClipping(Sphere{{0, 25, -10}, 1.0f}));
+    CHECK(guarded.needsClipping(Sphere{{0, -29.5f, -10}, 1.0f}));
+    CHECK(guarded.needsClipping(Sphere{{0, 0, -1.5f}, 1.0f}));  // across the near plane
+    CHECK(!guarded.needsClipping(Sphere{{0, 0, -2.5f}, 1.0f})); // just inside it
+    CHECK(!guarded.needsClipping(Sphere{{0, 0, -100}, 1.0f}));  // across the far plane: not asked
+    CHECK(guarded.needsClipping(Sphere{{0, 0, -10}}));          // no sphere
 }
 
 // A shader's upload chain: an MPG of 256 instructions at most behind each cnt tag, the clipped
@@ -3132,7 +3174,7 @@ int main()
     testClippingConstants();
     testClippingModel();
     testClippingFan();
-    testClippingGuardBand();
+    testClippingReach();
     testChessboardConstants();
     testChessboardModel();
     testCamera();

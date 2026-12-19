@@ -55,6 +55,19 @@ Frustum::Frustum(
     sinX = tanX * cosX;
     cosY = 1.0f / std::sqrt(1.0f + tanY * tanY);
     sinY = tanY * cosY;
+    setGuardBand(1.0f, 1.0f);
+}
+
+void Frustum::setGuardBand(
+    float scaleX,
+    float scaleY)
+{
+    const float tanX = sinX / cosX * scaleX;
+    const float tanY = sinY / cosY * scaleY;
+    guardCosX = 1.0f / std::sqrt(1.0f + tanX * tanX);
+    guardSinX = tanX * guardCosX;
+    guardCosY = 1.0f / std::sqrt(1.0f + tanY * tanY);
+    guardSinY = tanY * guardCosY;
 }
 
 } // namespace eg::geo

@@ -4,7 +4,7 @@
 
 """Reads a .ems mesh (endgame/graphics/include/graphics/mesh.h) back on the host by doing what the PS2 does
 with one. The DMA chain is walked tag by tag as the DMAC walks a source chain; the VIFcodes go
-through as much of VIF1 as a mesh uses (STCYCL, ITOP, UNPACK V4-32, MSCNT, and the double buffer's
+through as much of VIF1 as a mesh uses (STCYCL, ITOP, UNPACK V4-32 and V4-8, MSCNT, and the double buffer's
 TOPS and TOP); and each time the microprogram would be started, the vertices it would find at TOP
 are taken out of VU memory. The triangles then follow from the kick words and the winding rule.
 
@@ -19,7 +19,7 @@ import struct
 import sys
 
 MAGIC = b"VUMS"
-VERSION = 2
+VERSION = 3
 HEADER = struct.Struct("<4sHHIHHHHIII4f4f4f")
 
 POSITION, NORMAL, ST0, ST1, COLOR = 1, 2, 4, 8, 16
@@ -29,7 +29,7 @@ VU_MEM_QWORDS = 1024
 
 # DMAtag ids (EE User's Manual 5.6) and VIFcode commands (6.4).
 DMA_CNT, DMA_RET = 1, 6
-VIF_NOP, VIF_STCYCL, VIF_ITOP, VIF_MSCNT, VIF_UNPACK_V4_32 = 0x00, 0x01, 0x04, 0x17, 0x6C
+VIF_NOP, VIF_STCYCL, VIF_ITOP, VIF_MSCNT, VIF_UNPACK_V4_32, VIF_UNPACK_V4_8 = 0x00, 0x01, 0x04, 0x17, 0x6C, 0x6E
 
 
 class Error(Exception):
@@ -97,8 +97,10 @@ class Vif1:
         self.on_start = None
         self.codes = []  # the names of the VIFcodes met, in order
         self.unpacks = []  # of each UNPACK: (address less TOPS, qwords, FLG, data on a qword boundary)
-        self.filled = []  # (address less TOPS, qwords) of the UNPACKs since the microprogram last started
-        self.pending = None  # an UNPACK still waiting for data: [address, qwords left, words so far]
+        self.formats = []  # of each UNPACK: "V4-32" or "V4-8", and the (CL, WL) it was written with
+        self.filled = []  # addresses less TOPS written since the microprogram last started
+        self.tops_at_unpack = 0  # what the UNPACK being filled adds to its address
+        self.pending = None  # an UNPACK still waiting for data: [address, qwords written, qwords left, words so far, words a qword, cycle]
 
     def start(self):
         """MSCAL, MSCALF or MSCNT: the buffers change over and the microprogram runs."""
@@ -121,12 +123,17 @@ class Vif1:
         at = 0
         while at < len(words):
             if self.pending:
-                address, left, got = self.pending
+                start, written, left, got, size, (cl, wl) = self.pending
                 got.append(words[at])
                 at += 1
-                if len(got) == 4:
+                if len(got) == size:
+                    if size == 1:  # V4-8, unsigned: a byte a field
+                        got = [got[0] >> shift & 0xFF for shift in (0, 8, 16, 24)]
+                    # Skipping write: WL qwords written, then CL - WL skipped (EE User's Manual 6.3.6).
+                    address = start + written // wl * cl + written % wl
                     self.memory[(address & 0x3FF) * 4:(address & 0x3FF) * 4 + 4] = got
-                    self.pending = [address + 1, left - 1, []] if left > 1 else None
+                    self.filled.append(address - self.tops_at_unpack)
+                    self.pending = [start, written + 1, left - 1, [], size, (cl, wl)] if left > 1 else None
                 continue
             code = words[at]
             at += 1
@@ -144,16 +151,23 @@ class Vif1:
             elif command == VIF_MSCNT:
                 self.codes.append("mscnt")
                 self.start()
-            elif command == VIF_UNPACK_V4_32:
-                if self.cycle != (1, 1):
-                    raise Error(f"UNPACK with CYCLE {self.cycle}: the mesh must set CL 1, WL 1 first")
+            elif command in (VIF_UNPACK_V4_32, VIF_UNPACK_V4_8):
+                if self.cycle is None:
+                    raise Error("UNPACK before any STCYCL")
+                cl, wl = self.cycle
+                if wl == 0 or cl < wl:
+                    raise Error(f"UNPACK with CYCLE {self.cycle}: a mesh writes WL of every CL qwords, WL <= CL")
+                v4_8 = command == VIF_UNPACK_V4_8
+                if v4_8 and not immediate & 0x4000:
+                    raise Error("UNPACK V4-8 without USN: colours are unsigned")
                 address = immediate & 0x3FF
                 relative = bool(immediate & 0x8000)  # FLG: the address is added to TOPS
                 count = num or 256
                 self.codes.append("unpack")
                 self.unpacks.append((address, count, relative, at % 4 == 0))
-                self.filled.append((address, count))
-                self.pending = [address + (self.tops if relative else 0), count, []]
+                self.formats.append(("V4-8" if v4_8 else "V4-32", (cl, wl)))
+                self.tops_at_unpack = self.tops if relative else 0
+                self.pending = [address + self.tops_at_unpack, 0, count, [], 1 if v4_8 else 4, (cl, wl)]
             else:
                 raise Error(f"VIFcode {code:08x} is none a mesh uses")
 
@@ -183,6 +197,7 @@ class Mesh:
         self.tags = tags  # (id, qwc) of each DMAtag
         self.codes = vif.codes
         self.unpacks = vif.unpacks
+        self.vif_formats = vif.formats  # of each UNPACK: its format and (CL, WL)
 
     def triangles(self):
         """The triangles drawn, each a tuple of three Vertex in the mesh's winding. The vertex that
@@ -265,14 +280,10 @@ def parse(data, base=0, offset=None):
         if count < 3 or count > header.packet_vertices:
             raise Error(f"a packet of {count} vertices")
         groups = (count + 3) // 4
-        # What was unpacked since the last start must be this packet, whole and nothing else.
-        at = 0
-        for address, qwords in vif.filled:
-            if address != at:
-                raise Error(f"packet {len(packets)}: an UNPACK to {address} where {at} was due")
-            at += qwords
-        if at != groups * header.group_qwords:
-            raise Error(f"packet {len(packets)}: {at} qwords unpacked for {count} vertices")
+        # What was unpacked since the last start must be this packet, whole, once, and nothing else.
+        if sorted(vif.filled) != list(range(groups * header.group_qwords)):
+            raise Error(f"packet {len(packets)}: the UNPACKs wrote {len(vif.filled)} qwords, not each of the "
+                        f"{groups * header.group_qwords} of {count} vertices once")
         slots = []
         for group in range(groups):
             q = vif.top + group * header.group_qwords
@@ -336,13 +347,16 @@ def parse(data, base=0, offset=None):
     if at != len(data):
         raise Error("data after the chain's last packet")
 
-    for address, count, relative, aligned in vif.unpacks:
+    for (address, count, relative, aligned), (_, (cl, wl)) in zip(vif.unpacks, vif.formats):
         if not relative:
             raise Error("an UNPACK to a fixed address: a mesh writes only to the buffer at TOPS")
-        if address + count > header.packet_qwords:
-            raise Error(f"an UNPACK to {address}..{address + count} of a {header.packet_qwords}-qword packet")
+        last = address + (count - 1) // wl * cl + (count - 1) % wl
+        if last >= header.packet_qwords:
+            raise Error(f"an UNPACK to {address}..{last + 1} of a {header.packet_qwords}-qword packet")
         if not aligned:
             raise Error("an UNPACK's data does not start on a qword")
+    if vif.cycle not in (None, (1, 1)):
+        raise Error(f"the chain leaves CYCLE {vif.cycle}, not CL 1, WL 1")
     if vif.filled:
         raise Error("data unpacked after the last MSCNT")
     return Mesh(header, packets, tags, vif)

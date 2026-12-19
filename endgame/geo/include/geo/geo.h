@@ -135,11 +135,33 @@ struct Frustum final
         return z + r >= nearPlane && z - r <= farPlane && x * cosX - z * sinX <= r && y * cosY - z * sinY <= r;
     }
 
+    // Widens the side planes needsClipping() asks about: the tangent of each half angle times
+    // these. 1 and 1 (the default) is the view itself.
+    void setGuardBand(
+        float scaleX,
+        float scaleY);
+
+    // True unless the sphere is wholly inside the near plane and the guard band's four sides
+    // ([t109]). The far plane is not asked. No sphere always needs clipping.
+    bool needsClipping(const Sphere &sphere) const
+    {
+        if (sphere.radius < 0.0f)
+            return true;
+        const Vec3 d = sphere.center - eye;
+        const float z = dot(d, ahead);
+        const float x = std::fabs(dot(d, right));
+        const float y = std::fabs(dot(d, up));
+        const float r = sphere.radius;
+        return z - r < nearPlane || x * guardCosX - z * guardSinX > -r || y * guardCosY - z * guardSinY > -r;
+    }
+
     Vec3 eye;
     Vec3 ahead, right, up; // unit vectors
     float nearPlane, farPlane;
-    float cosX, sinX; // of the half angle of the view, across
-    float cosY, sinY; // and up
+    float cosX, sinX;           // of the half angle of the view, across
+    float cosY, sinY;           // and up
+    float guardCosX, guardSinX; // of the guard band's half angles
+    float guardCosY, guardSinY;
 };
 
 } // namespace eg::geo

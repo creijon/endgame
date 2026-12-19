@@ -1,154 +1,49 @@
-[gd_scene load_steps=27 format=3]
+[gd_scene format=3 uid="uid://blasol385355r"]
 
-[ext_resource type="Script" path="res://labs/materials/MaterialLab.cs" id="1_lab"]
-[ext_resource type="Script" path="res://addons/endgame/EgMaterial.cs" id="2_material"]
-[ext_resource type="Texture2D" path="res://assets/textures/uvmapping.png" id="3_uv"]
-[ext_resource type="ArrayMesh" path="res://assets/models/pawn.obj" id="4_pawn"]
-[ext_resource type="ArrayMesh" path="res://assets/models/bishop.obj" id="5_bishop"]
-[ext_resource type="ArrayMesh" path="res://assets/models/knight.obj" id="6_knight"]
-[ext_resource type="ArrayMesh" path="res://assets/models/rook.obj" id="7_rook"]
-[ext_resource type="ArrayMesh" path="res://assets/models/queen.obj" id="8_queen"]
-[ext_resource type="ArrayMesh" path="res://assets/models/king.obj" id="9_king"]
-[ext_resource type="ArrayMesh" path="res://labs/materials/prelit_panel.obj" id="10_panel"]
+[ext_resource type="Script" uid="uid://6oj7k8j0gsd0" path="res://labs/materials/MaterialLab.cs" id="1_lab"]
+[ext_resource type="ArrayMesh" uid="uid://dcnpxj12e887t" path="res://assets/models/appleseed-shaderball-v5-lowpoly.obj" id="2_7jeew"]
+[ext_resource type="Script" uid="uid://dwj63m1jodyuj" path="res://addons/endgame/EgMaterial.cs" id="2_material"]
 
 [sub_resource type="Environment" id="Environment_lab"]
 background_mode = 1
 background_color = Color(0.0627, 0.0784, 0.1255, 1)
 
-[sub_resource type="SphereMesh" id="SphereMesh_lab"]
-radius = 2.5
-height = 5.0
-radial_segments = 24
-rings = 12
-
-[sub_resource type="BoxMesh" id="BoxMesh_lab"]
-size = Vector3(4, 4, 4)
-
-[sub_resource type="ShaderMaterial" id="Material_d"]
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ag2mg"]
 script = ExtResource("2_material")
-Diffuse = Color(0.62, 0.42, 0.22, 1)
-
-[sub_resource type="ShaderMaterial" id="Material_ds_4"]
-script = ExtResource("2_material")
-Diffuse = Color(0.62, 0.42, 0.22, 1)
-SpecularPower = 4
-
-[sub_resource type="ShaderMaterial" id="Material_ds_16"]
-script = ExtResource("2_material")
-Diffuse = Color(0.62, 0.42, 0.22, 1)
+Diffuse = Color(1, 0.32, 0.32, 1)
 SpecularPower = 16
+metadata/_custom_type_script = "uid://dwj63m1jodyuj"
 
-[sub_resource type="ShaderMaterial" id="Material_ds_16_f"]
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_trkh3"]
 script = ExtResource("2_material")
-Diffuse = Color(0.62, 0.42, 0.22, 1)
-SpecularPower = 16
-FresnelFalloff = 1.0
+metadata/_custom_type_script = "uid://dwj63m1jodyuj"
 
-[sub_resource type="ShaderMaterial" id="Material_ds_64"]
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_5wsaf"]
 script = ExtResource("2_material")
-Diffuse = Color(0.28, 0.15, 0.08, 1)
-SpecularPower = 64
+metadata/_custom_type_script = "uid://dwj63m1jodyuj"
 
-[sub_resource type="ShaderMaterial" id="Material_ds_64_f"]
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_3lpqk"]
 script = ExtResource("2_material")
-Diffuse = Color(0.28, 0.15, 0.08, 1)
-SpecularPower = 64
-FresnelFalloff = 1.0
+metadata/_custom_type_script = "uid://dwj63m1jodyuj"
 
-[sub_resource type="ShaderMaterial" id="Material_dt"]
-script = ExtResource("2_material")
-Texture = ExtResource("3_uv")
-
-[sub_resource type="ShaderMaterial" id="Material_dts_16"]
-script = ExtResource("2_material")
-Texture = ExtResource("3_uv")
-SpecularPower = 16
-
-[sub_resource type="ShaderMaterial" id="Material_dts_16_f"]
-script = ExtResource("2_material")
-Texture = ExtResource("3_uv")
-SpecularPower = 16
-FresnelFalloff = 1.0
-
-[sub_resource type="ShaderMaterial" id="Material_v"]
-script = ExtResource("2_material")
-EgShader = 1
-
-[sub_resource type="ShaderMaterial" id="Material_vt"]
-script = ExtResource("2_material")
-EgShader = 1
-Texture = ExtResource("3_uv")
-
-[node name="MaterialLab" type="Node3D"]
+[node name="MaterialLab" type="Node3D" unique_id=985367018]
 script = ExtResource("1_lab")
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=419767373]
 environment = SubResource("Environment_lab")
 
-[node name="Camera3D" type="Camera3D" parent="."]
+[node name="Camera3D" type="Camera3D" parent="." unique_id=1808197109]
 transform = Transform3D(1, 0, 0, 0, 0.8995082, 0.436904, 0, -0.436904, 0.8995082, 0, 20, 34)
 fov = 50.0
 
-[node name="Sun" type="DirectionalLight3D" parent="."]
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=387294953]
 transform = Transform3D(0.8192319, -0.4559292, 0.3478328, 0, 0.6065486, 0.7950464, -0.5734623, -0.6513274, 0.496904, 0, 20, 0)
 light_energy = 0.75
 
-[node name="D" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15, 0, -8)
-mesh = ExtResource("4_pawn")
-surface_material_override/0 = SubResource("Material_d")
-
-[node name="DS4" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, -8)
-mesh = ExtResource("5_bishop")
-surface_material_override/0 = SubResource("Material_ds_4")
-
-[node name="DS16" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -8)
-mesh = ExtResource("6_knight")
-surface_material_override/0 = SubResource("Material_ds_16")
-
-[node name="DS16Fresnel" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, -8)
-mesh = ExtResource("7_rook")
-surface_material_override/0 = SubResource("Material_ds_16_f")
-
-[node name="DS64" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, -8)
-mesh = ExtResource("8_queen")
-surface_material_override/0 = SubResource("Material_ds_64")
-
-[node name="DS64Fresnel" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15, 0, -8)
-mesh = ExtResource("9_king")
-surface_material_override/0 = SubResource("Material_ds_64_f")
-
-[node name="DT" type="MeshInstance3D" parent="."]
-transform = Transform3D(0.7071068, 0, 0.7071068, 0, 1, 0, -0.7071068, 0, 0.7071068, -15, 2.5, 6)
-mesh = SubResource("SphereMesh_lab")
-surface_material_override/0 = SubResource("Material_dt")
-
-[node name="DTS16" type="MeshInstance3D" parent="."]
-transform = Transform3D(0.7071068, 0, 0.7071068, 0, 1, 0, -0.7071068, 0, 0.7071068, -9.5, 2.5, 6)
-mesh = SubResource("SphereMesh_lab")
-surface_material_override/0 = SubResource("Material_dts_16")
-
-[node name="DTS16Fresnel" type="MeshInstance3D" parent="."]
-transform = Transform3D(0.7071068, 0, 0.7071068, 0, 1, 0, -0.7071068, 0, 0.7071068, -4, 2.5, 6)
-mesh = SubResource("SphereMesh_lab")
-surface_material_override/0 = SubResource("Material_dts_16_f")
-
-[node name="V" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 6)
-mesh = ExtResource("10_panel")
-surface_material_override/0 = SubResource("Material_v")
-
-[node name="VT" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.5, 0, 6)
-mesh = ExtResource("10_panel")
-surface_material_override/0 = SubResource("Material_vt")
-
-[node name="T" type="MeshInstance3D" parent="."]
-transform = Transform3D(0.8660254, 0, 0.5, 0, 1, 0, -0.5, 0, 0.8660254, 15, 2, 6)
-mesh = SubResource("BoxMesh_lab")
-surface_material_override/0 = SubResource("Material_vt")
+[node name="T" type="MeshInstance3D" parent="." unique_id=1553426785]
+transform = Transform3D(4.330127, 0, 2.5, 0, 5, 0, -2.5, 0, 4.330127, -0.2591095, 3.4700546, 1.9490776)
+mesh = ExtResource("2_7jeew")
+surface_material_override/0 = SubResource("ShaderMaterial_ag2mg")
+surface_material_override/1 = SubResource("ShaderMaterial_trkh3")
+surface_material_override/2 = SubResource("ShaderMaterial_5wsaf")
+surface_material_override/3 = SubResource("ShaderMaterial_3lpqk")

@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <span>
 
 namespace ee_mesh {
@@ -116,13 +117,81 @@ inline void waitForIdle()
     EG_ASSERT(!"VIF1, VU1 or the GIF never stopped");
 }
 
-// A packet of the mesh where it lies in the file.
+// An UNPACK of a packet as the chain has it: the STCYCL in force, the UNPACK, and its data.
+struct MeshUnpack
+{
+    uint32_t stcycl;
+    uint32_t unpack;
+    const uint32_t *data;
+    uint32_t dataQwords; // what follows the UNPACK in the chain
+};
+
+// A packet of the mesh: what the chain puts in ITOP for it, the UNPACKs that write it, and the
+// image they leave in VU memory.
 struct MeshPacket
 {
-    uint32_t vertices;    // what the chain puts in ITOP for it
-    const uint32_t *data; // its image, qwords * 4 words
+    static constexpr uint32_t MAX_UNPACKS = 8;
+
+    uint32_t vertices;
+    const uint32_t *data; // the image, qwords * 4 words: the file's data when one V4-32 writes it
     uint32_t qwords;
+    MeshUnpack unpacks[MAX_UNPACKS];
+    uint32_t unpackCount;
+    std::unique_ptr<uint32_t[]> image; // the image, where it is not the file's own data
 };
+
+// The packet's UNPACKs as the chain sends them, for the first so many of its vertices: ITOP, then
+// each UNPACK behind a ref tag to its data in the file, with its STCYCL.
+inline void refPacket(
+    Packet &p,
+    const MeshPacket &packet,
+    uint32_t vertices)
+{
+    p.qword(dma::tag(1, dma::Id::cnt), dword(vif::nop(), vif::nop()));
+    p.qword(dword(vif::itop(vertices), vif::nop()), dword(vif::nop(), vif::nop()));
+    for (uint32_t i = 0; i < packet.unpackCount; ++i)
+    {
+        const MeshUnpack &u = packet.unpacks[i];
+        p.qword(dma::tag(u.dataQwords, dma::Id::ref, mem::physical(u.data)), dword(u.stcycl, u.unpack));
+    }
+}
+
+// What VIF1 writes for the packet's UNPACKs: V4-32, or V4-8 unsigned, with WL of every CL qwords
+// written (EE p.104).
+inline void buildImage(
+    MeshPacket &packet,
+    const Mesh &mesh)
+{
+    packet.qwords = (packet.vertices + 3) / 4 * mesh.groupQwords();
+    const MeshUnpack &only = packet.unpacks[0];
+    if (packet.unpackCount == 1 && only.stcycl == vif::stcycl(1, 1) && (only.unpack & 0x3FF) == 0 &&
+        only.unpack >> 24 == vif::unpackV4_32(0, 0, true) >> 24 && only.dataQwords == packet.qwords)
+    {
+        packet.data = only.data;
+        return;
+    }
+    packet.image = std::make_unique<uint32_t[]>(packet.qwords * 4);
+    uint32_t *image = packet.image.get();
+    for (uint32_t i = 0; i < packet.unpackCount; ++i)
+    {
+        const MeshUnpack &u = packet.unpacks[i];
+        const uint32_t cl = u.stcycl & 0xFF;
+        const uint32_t wl = (u.stcycl >> 8) & 0xFF;
+        const bool v4_8 = ((u.unpack >> 24) & 0x7F) == 0x6E;
+        uint32_t count = (u.unpack >> 16) & 0xFF;
+        if (count == 0)
+            count = 256;
+        const uint32_t address = u.unpack & 0x3FF;
+        for (uint32_t n = 0; n < count; ++n)
+        {
+            const uint32_t at = address + n / wl * cl + n % wl;
+            EG_ASSERT(at < packet.qwords);
+            for (uint32_t f = 0; f < 4; ++f)
+                image[at * 4 + f] = v4_8 ? (u.data[n] >> (8 * f)) & 0xFF : u.data[n * 4 + f];
+        }
+    }
+    packet.data = image;
+}
 
 // Follows the mesh's chain as the DMAC and VIF1 do, from mesh.h's description of it, and lists the
 // packets. Returns how many there are.
@@ -133,9 +202,10 @@ inline uint32_t walk(
 {
     const Qword *tag = mesh.chain();
     uint32_t count = 0;
-    uint32_t vertices = 0;
+    uint32_t stcycl = 0;
     uint32_t runs = 0;
     uint32_t chainQwords = 0;
+    bool open = false; // packets[count] has had its ITOP, and its MSCNT is still to come
     bool codesKnown = true;
     bool tagsKnown = true;
     for (;;)
@@ -149,21 +219,39 @@ inline uint32_t walk(
         {
             const uint32_t code = *word++;
             const uint32_t command = (code >> 24) & 0x7F;
-            if (command == vif::NOP || command == vif::STCYCL)
+            const bool relative = (code & 0x8000) != 0;
+            if (command == vif::NOP)
                 continue;
-            if (command == vif::ITOP)
-                vertices = code & 0x3FF;
-            else if (command == vif::MSCNT)
-                ++runs;
-            else if (code >> 24 == vif::unpackV4_32(0, 0, true) >> 24 && (code & 0xFFFF) == 0x8000)
+            if (command == vif::STCYCL)
+                stcycl = code;
+            else if (command == vif::ITOP)
             {
-                // UNPACK V4-32 to TOPS + 0: a whole packet, for meshes whose packets are 256 qwords or less
-                uint32_t qwords = (code >> 16) & 0xFF;
-                if (qwords == 0)
-                    qwords = 256;
-                EG_ASSERT(count < capacity && word + qwords * 4 <= end);
-                packets[count++] = MeshPacket{vertices, word, qwords};
-                word += qwords * 4;
+                EG_ASSERT(!open && count < capacity);
+                packets[count].vertices = code & 0x3FF;
+                packets[count].unpackCount = 0;
+                open = true;
+            }
+            else if (command == vif::MSCNT)
+            {
+                ++runs;
+                if (open)
+                {
+                    buildImage(packets[count++], mesh);
+                    open = false;
+                }
+            }
+            else if (open && relative && (command == 0x6C || (command == 0x6E && (code & 0x4000) != 0)))
+            {
+                // UNPACK V4-32, or V4-8 unsigned, to TOPS + ADDR; its data starts on a qword
+                uint32_t num = (code >> 16) & 0xFF;
+                if (num == 0)
+                    num = 256;
+                const uint32_t words = command == 0x6C ? num * 4 : num;
+                MeshPacket &packet = packets[count];
+                EG_ASSERT(packet.unpackCount < MeshPacket::MAX_UNPACKS && words % 4 == 0 && word + words <= end);
+                EG_ASSERT((reinterpret_cast<uintptr_t>(word) & 15) == 0);
+                packet.unpacks[packet.unpackCount++] = MeshUnpack{stcycl, code, word, words / 4};
+                word += words;
             }
             else
                 codesKnown = false;
@@ -174,7 +262,9 @@ inline uint32_t walk(
         tag = reinterpret_cast<const Qword *>(end);
     }
     check(tagsKnown, "the chain's tags are cnt and then ret, with no address and two VIF NOPs");
-    check(codesKnown, "the chain holds only STCYCL, ITOP, MSCNT, NOP and UNPACK V4-32 to TOPS");
+    check(codesKnown, "the chain holds only STCYCL, ITOP, MSCNT, NOP and UNPACK V4-32 or V4-8 to TOPS");
+    check(!open, "every packet's ITOP has an MSCNT after it");
+    check(stcycl == 0 || stcycl == vif::stcycl(1, 1), "the chain leaves CL 1, WL 1");
     checkEq(chainQwords, mesh.chainQwords(), "the chain is as long as the header says");
     checkEq(count, mesh.packetCount(), "packets in the chain");
     checkEq(runs, mesh.packetCount(), "MSCNTs in the chain, one a packet");

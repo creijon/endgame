@@ -32,13 +32,19 @@ namespace eg::graphics {
 // matching Godot; strip triangle winding alternates by vertex, and continued strips repeat their
 // previous two vertices without drawing them.
 //
-// For each packet, VIF1 sets the vertex count with ITOP and UNPACKs the packet as V4-32 data into
-// VU memory. MSCNT continues the VU1 microprogram between packets; the final MSCNT starts its last
-// run. The count excludes padding. See the renderer and exporter for implementation details.
+// For each packet, VIF1 sets the vertex count with ITOP and UNPACKs the packet into VU memory.
+// MSCNT continues the VU1 microprogram between packets; the final MSCNT starts its last run. The
+// count excludes padding. See the renderer and exporter for implementation details.
+// - Without color: one block of V4-32 data, CL 1, WL 1.
+// - With color ([t109]): the colours are 4 bytes a vertex in the chain, V4-8 unsigned. Skipping
+//   write (STCYCL) puts them where the layout above has them:
+//   - V4-32, CL groupQwords, WL groupQwords - 4: everything but the colours;
+//   - V4-8, CL groupQwords, WL 4, from qword groupQwords - 4: the colours;
+//   - the chain's last qword sets CL 1, WL 1 again.
 struct MeshHeader
 {
     char magic[4];           // "VUMS"
-    uint16_t version;        // 2: 1 had positions and normals in Godot's axes, y up
+    uint16_t version;        // 3: 2 had colours as V4-32, 1 positions and normals in Godot's axes
     uint16_t chainOffset;    // from the start of the file, in bytes; a multiple of 16
     uint32_t chainQwords;    // length of the chain, tags included
     uint16_t attributes;     // Mesh::Attribute bits
@@ -78,8 +84,9 @@ public:
     };
 
     // The version of the format this reads, and no other: a file of version 1 has its positions
-    // and normals in Godot's axes and would be drawn lying on its side.
-    static constexpr uint16_t VERSION = 2;
+    // and normals in Godot's axes and would be drawn lying on its side; version 2 has colours that
+    // VIF1 would read as V4-32.
+    static constexpr uint16_t VERSION = 3;
 
     // The kick words. NO_KICK has ADC, bit 15, set both as it is and after FTOI0.
     static constexpr uint32_t KICK = 0;

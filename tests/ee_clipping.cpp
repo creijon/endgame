@@ -10,15 +10,16 @@
 // vertex with tests/clipping_model.h: the colour, which must be the mesh's; X, Y and Z, for the
 // vertices the GS could be given; and ADC, the microprogram's verdict on the triangle the vertex
 // completes. The cameras are chosen so that between them the board crosses every plane of the clip
-// volume, and the test says how many triangles each one drew and why it left out the others.
+// volume, and the test says how many triangles each one drew, how many it cut and why it left out
+// the others.
 //
 // The clipper's fans are checked the same way. Only the last two are still in VU memory after a
 // packet, one in each fan buffer, so a packet with cut triangles is sent again cut short after
 // each group that has one, and the last two fans compared each time: every fan of a mesh with no
 // more than two cut triangles to a group, which a mesh of separate quads is.
 //
-// It also checks the guard band's promise on the real mesh: no vertex of a triangle that is drawn
-// lies outside the GS's coordinate range.
+// It also checks the clip volume's promise on the real mesh ([t109]): no vertex that is drawn,
+// whole or cut, lies outside the GS's coordinate range.
 
 #include "clipping_model.h"
 #include "ee_mesh.h"
@@ -51,7 +52,7 @@ namespace {
 // The sample's view (s02_clipping.cpp).
 constexpr float FOV_Y = 45.0f * 3.14159265f / 180.0f;
 constexpr float ASPECT = 4.0f / 3.0f;
-constexpr float NEAR_DISTANCE = 1.25f;
+constexpr float NEAR_DISTANCE = 0.25f;
 constexpr float FAR_DISTANCE = 160.0f;
 
 // A VU does not round as the EE does (and an emulator's VU not quite as a VU), so the last unit of
@@ -59,18 +60,18 @@ constexpr float FAR_DISTANCE = 160.0f;
 constexpr int XY_TOLERANCE = 1; // sixteenths of a pixel
 constexpr int Z_TOLERANCE = 32; // of 16,777,216
 
-// A fan's new vertices come out of a divide and a multiply more than the others.
-constexpr int FAN_XY_TOLERANCE = 2;
-constexpr int FAN_Z_TOLERANCE = 64;
+// A fan's new vertices come out of a divide and a multiply more than the others, once a plane.
+constexpr int FAN_XY_TOLERANCE = 4;
+constexpr int FAN_Z_TOLERANCE = 128;
 
 // What a camera's pass over the mesh found.
 struct Tally
 {
     uint32_t vertices = 0;
-    uint32_t drawn = 0;          // triangles sent to the GS
-    uint32_t crossingGuard = 0;  // of those, with a vertex outside the guard band
-    uint32_t leftOutNearFar = 0; // with a vertex beyond the near or the far plane
-    uint32_t leftOutOutside = 0; // wholly outside one side of the guard band
+    uint32_t drawn = 0;          // triangles sent to the GS in the strip, wholly inside
+    uint32_t cut = 0;            // left to the clipper: a vertex outside, not left out for good
+    uint32_t leftOutFar = 0;     // with a vertex beyond the far plane
+    uint32_t leftOutOutside = 0; // wholly outside one plane
     uint32_t uncertain = 0;      // a vertex too near a plane for the model to say
     uint32_t outOfReach = 0;     // drawn, with a vertex the GS cannot hold
     int worstXy = 0;
@@ -78,6 +79,7 @@ struct Tally
 
     uint32_t fans = 0;          // cut triangles compared
     uint32_t fanVertices = 0;   // their vertices
+    uint32_t nearFans = 0;      // of those, cut at the near plane
     uint32_t fansUncertain = 0; // not compared: the model cannot say what the fan is, or where
     uint32_t fansOutOfReach = 0;
     int worstFanXy = 0;
@@ -111,7 +113,14 @@ uint32_t modelFans(
         if (!v.noKick && !certain)
             known = false; // cut or not, there is no telling
         else if (clipping_model::cuts(before[1], before[0], v))
-            fans[count++] = {index, clipping_model::fan(constants, before[1], before[0], v), known};
+        {
+            // A cut that leaves nothing is not kicked: it takes no fan buffer.
+            const clipping_model::Fan f = clipping_model::fan(constants, before[1], before[0], v);
+            if (f.count >= 3)
+                fans[count++] = {index, f, known};
+            else if (!f.certain)
+                known = false;
+        }
         before[1] = before[0];
         before[0] = v;
     }
@@ -143,12 +152,14 @@ uint32_t compareFan(
             wrong += d > (i < 2 ? FAN_XY_TOLERANCE : FAN_Z_TOLERANCE);
         }
         wrong += vuWord(at + 1, 3) != 0; // ADC clear
-        const float reach = clipping_vu1::GS_REACH * 16.0f;
-        tally.fansOutOfReach += std::fabs((float)want.xyz[j][0] - 2048.0f * 16.0f) > reach ||
-                                std::fabs((float)want.xyz[j][1] - 2048.0f * 16.0f) > reach || want.xyz[j][2] < 0;
+        // What VU1 wrote, against the GS's 12.4 range
+        const int32_t x = (int32_t)vuWord(at + 1, 0);
+        const int32_t y = (int32_t)vuWord(at + 1, 1);
+        tally.fansOutOfReach += x < 0 || x >= 4096 * 16 || y < 0 || y >= 4096 * 16 || (int32_t)vuWord(at + 1, 2) < 0;
     }
     ++tally.fans;
     tally.fanVertices += want.count;
+    tally.nearFans += (want.planes & 1) != 0;
     return wrong;
 }
 
@@ -217,13 +228,14 @@ uint32_t compareBuffer(
                 if (!want.adc)
                 {
                     ++tally.drawn;
-                    tally.crossingGuard += any != 0;
                     tally.outOfReach += !(want.inRange && before[0].inRange && before[1].inRange);
                 }
-                else if (any & (clipping_model::near | clipping_model::far))
-                    ++tally.leftOutNearFar;
+                else if (any & clipping_model::far)
+                    ++tally.leftOutFar;
                 else if (all != 0)
                     ++tally.leftOutOutside;
+                else
+                    ++tally.cut;
             }
             before[1] = before[0];
             before[0] = want;
@@ -243,7 +255,7 @@ clipping_vu1::Constants constantsFor(
 }
 
 // Every packet through the microprogram by itself: the constants and the MSCAL, then the packet
-// where it lies in the file behind a ref tag that carries its ITOP and its UNPACK, then an MSCNT
+// where it lies in the file behind ref tags, as refPacket() sends it, then an MSCNT
 // and a FLUSH. That is the chain's own sequence for one packet, so the packet lands in the buffer
 // at BASE + OFFSET.
 // The first so many vertices of a packet through the microprogram by itself.
@@ -265,9 +277,7 @@ void sendPacket(
     p.vif(vif::mscal(clipping_vu1::PROGRAM_START));
     p.alignQword(vif::nop());
     p.setQword(setUp, dma::tag(p.qwords() - setUp - 1, dma::Id::cnt), dword(vif::nop(), vif::nop()));
-    p.qword(
-        dma::tag(packet.qwords, dma::Id::ref, mem::physical(packet.data)),
-        dword(vif::itop(vertices), vif::unpackV4_32(0, packet.qwords, true)));
+    refPacket(p, packet, vertices);
     p.qword(dma::tag(0, dma::Id::end), dword(vif::mscnt(), vif::flush()));
     dma::wait(dma::Channel::vif1);
     dma::sendChain(dma::Channel::vif1, p.data(), true);
@@ -304,9 +314,9 @@ Tally testPackets(
             const uint32_t group = fans[f].vertex / 4;
             if (f + 1 < fanCount && fans[f + 1].vertex / 4 == group)
                 continue; // not the group's last
+            // Sent again even when whole: an earlier group's send, cut short, is what VU memory has.
             const uint32_t sent = (group + 1) * 4 < packet.vertices ? (group + 1) * 4 : packet.vertices;
-            if (sent != packet.vertices)
-                sendPacket(p, mesh, packet, sent, constants);
+            sendPacket(p, mesh, packet, sent, constants);
             for (uint32_t back = 0; back < 2 && back <= f; ++back)
             {
                 const PacketFan &want = fans[f - back];
@@ -340,23 +350,21 @@ Tally testPackets(
     checkEq(tally.fansOutOfReach, 0, "fan vertices outside the GS's coordinate range");
     checkEq(tally.outOfReach, 0, "drawn triangles with a vertex outside the GS's coordinate range");
     checkEq(
-        tally.drawn + tally.leftOutNearFar + tally.leftOutOutside + tally.uncertain, mesh.triangleCount(),
+        tally.drawn + tally.cut + tally.leftOutFar + tally.leftOutOutside + tally.uncertain, mesh.triangleCount(),
         "triangles accounted for");
     check((read32(vif1::STAT) & STAT_ER1) == 0, "VIF1 met no VIFcode it did not know");
     if (!report)
         return tally;
     std::printf(
-        "ee_clipping: %s: %u vertices; %u triangles drawn (%u across the guard band's edge), %u left out at the near "
-        "or far plane, %u outside the guard band, %u too close to a plane to check; worst difference from the model: "
-        "x or y %d, z %d\n",
-        name, (unsigned)tally.vertices, (unsigned)tally.drawn, (unsigned)tally.crossingGuard,
-        (unsigned)tally.leftOutNearFar, (unsigned)tally.leftOutOutside, (unsigned)tally.uncertain, tally.worstXy,
-        tally.worstZ);
+        "ee_clipping: %s: %u vertices; %u triangles drawn whole, %u cut, %u left out beyond the far plane, %u wholly "
+        "outside one plane, %u too close to a plane to check; worst difference from the model: x or y %d, z %d\n",
+        name, (unsigned)tally.vertices, (unsigned)tally.drawn, (unsigned)tally.cut, (unsigned)tally.leftOutFar,
+        (unsigned)tally.leftOutOutside, (unsigned)tally.uncertain, tally.worstXy, tally.worstZ);
     std::printf(
-        "ee_clipping: %s: %u triangles cut at the near plane into fans of %u vertices, %u more not compared; worst "
-        "difference from the model: x or y %d, z %d\n",
-        name, (unsigned)tally.fans, (unsigned)tally.fanVertices, (unsigned)tally.fansUncertain, tally.worstFanXy,
-        tally.worstFanZ);
+        "ee_clipping: %s: fans of %u triangles compared (%u cut at the near plane), %u vertices, %u more not "
+        "compared; worst difference from the model: x or y %d, z %d\n",
+        name, (unsigned)tally.fans, (unsigned)tally.nearFans, (unsigned)tally.fanVertices,
+        (unsigned)tally.fansUncertain, tally.worstFanXy, tally.worstFanZ);
     return tally;
 }
 
@@ -399,25 +407,26 @@ int main()
     }
     const Extent extent = presenter.extent();
 
-    // High above the middle, looking down at the whole board's middle: everything drawn or off
-    // the sides, nothing near.
+    // High above the middle, looking down at the whole board's middle: all of it inside the clip
+    // volume, which reaches GS_REACH pixels from the screen's centre.
     const clipping_vu1::Constants high = constantsFor(mesh, extent, cameraAt({0, -0.5f, 40}, 0.3f, -1.5f));
     const Tally highTally = testPackets(mesh, packets.get(), packetCount, high, "from high above");
-    check(
-        highTally.drawn > 0 && highTally.leftOutOutside > 0, "from high above some is drawn and some is off the sides");
-    checkEq(highTally.leftOutNearFar, 0, "from high above nothing is near or far");
+    check(highTally.drawn > 0, "from high above some is drawn");
+    checkEq(highTally.cut + highTally.leftOutFar, 0, "from high above nothing is cut or far");
 
-    // Low over the board and looking down, as the tour's lowest point: the near plane cuts squares.
+    // Low over the board and looking down, as the tour's lowest point.
     const clipping_vu1::Constants low = constantsFor(mesh, extent, cameraAt({3.3f, -7.7f, 1.5f}, 0.7f, -0.65f));
     const Tally lowTally = testPackets(mesh, packets.get(), packetCount, low, "low, looking down");
-    check(lowTally.leftOutNearFar > 0, "low down some triangles cross the near plane");
-    check(lowTally.fans > 0 && lowTally.fanVertices > 3 * lowTally.fans, "low down some are cut, some into four");
+    check(
+        lowTally.fans > 0 && lowTally.fanVertices > 3 * lowTally.fans, "low down some are cut, some into four or more");
+    check(lowTally.leftOutOutside > 0, "low down some triangles are wholly off one side");
     checkEq(highTally.fans + highTally.fansUncertain, 0, "from high above nothing is cut");
-    check(lowTally.crossingGuard > 0, "low down some drawn triangles cross the guard band's edge");
 
     // Standing on the board, level: the board goes through the eye, behind it and to both sides.
     const clipping_vu1::Constants standing = constantsFor(mesh, extent, cameraAt({0.4f, -0.2f, 0.3f}, 2.0f, 0.0f));
-    testPackets(mesh, packets.get(), packetCount, standing, "standing on the board");
+    const Tally standingTally = testPackets(mesh, packets.get(), packetCount, standing, "standing on the board");
+    check(standingTally.nearFans > 0, "standing, some triangles are cut at the near plane");
+    check(standingTally.fans > standingTally.nearFans, "standing, some are cut at a side and not the near plane");
 
     // Under the board, looking up through it.
     const clipping_vu1::Constants under = constantsFor(mesh, extent, cameraAt({-5.2f, -9.1f, -3.0f}, -1.0f, 1.2f));
@@ -426,11 +435,11 @@ int main()
     // Far off one corner, looking back along the diagonal: the far corner is beyond the far plane.
     const clipping_vu1::Constants distant = constantsFor(mesh, extent, cameraAt({110, -110, 8}, -0.785398f, -0.05f));
     const Tally distantTally = testPackets(mesh, packets.get(), packetCount, distant, "from far off a corner");
-    check(distantTally.leftOutNearFar > 0, "from far off some triangles are beyond the far plane");
+    check(distantTally.leftOutFar > 0, "from far off some triangles are beyond the far plane");
 
     // Skimming the board from a dozen places, for the clipper: the near plane meets only a few
     // squares at a time, and different ones each time.
-    uint32_t skimFans = 0, skimVertices = 0, skimUncertain = 0;
+    uint32_t skimFans = 0, skimNear = 0, skimVertices = 0, skimUncertain = 0;
     int skimXy = 0, skimZ = 0;
     for (int i = 0; i < 12; ++i)
     {
@@ -440,16 +449,18 @@ int main()
         const Tally tally =
             testPackets(mesh, packets.get(), packetCount, constantsFor(mesh, extent, camera), "skimming", false);
         skimFans += tally.fans;
+        skimNear += tally.nearFans;
         skimVertices += tally.fanVertices;
         skimUncertain += tally.fansUncertain;
         skimXy = tally.worstFanXy > skimXy ? tally.worstFanXy : skimXy;
         skimZ = tally.worstFanZ > skimZ ? tally.worstFanZ : skimZ;
     }
     std::printf(
-        "ee_clipping: skimming, 12 cameras: %u triangles cut at the near plane into fans of %u vertices, %u more not "
-        "compared; worst difference from the model: x or y %d, z %d\n",
-        (unsigned)skimFans, (unsigned)skimVertices, (unsigned)skimUncertain, skimXy, skimZ);
+        "ee_clipping: skimming, 12 cameras: fans of %u triangles compared (%u cut at the near plane), %u vertices, "
+        "%u more not compared; worst difference from the model: x or y %d, z %d\n",
+        (unsigned)skimFans, (unsigned)skimNear, (unsigned)skimVertices, (unsigned)skimUncertain, skimXy, skimZ);
     check(skimFans >= 50 && skimVertices > 3 * skimFans, "skimming, many triangles are cut");
+    check(skimNear >= 20, "skimming, many at the near plane");
 
     // The comparison has to be able to fail: the last packet is still in its buffer as the last
     // camera left it, which is not what the model makes of it with the first.

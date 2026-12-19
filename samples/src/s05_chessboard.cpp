@@ -22,9 +22,9 @@
 // TWO SHADERS (s02_shaders.h, s05_shaders.h) draw the materials. A list uploads each when it changes to it, so
 // the pieces' is uploaded twice a frame, once for each side's list:
 //   - the board has vertex colours and is drawn by s02's microprogram, s02_clipping_vu1.vcl,
-//     which cuts its triangles at the near plane. That microprogram needs triangles that are
-//     short beside the near plane's distance, which is why a square of the board is 6 x 6 quads
-//     (tools/checkerboard.py);
+//     which cuts its triangles at the near plane and the clip volume's sides. A square of the
+//     board is 6 x 6 quads (tools/checkerboard.py), which that microprogram no longer needs
+//     ([t109]);
 //   - the pieces have normals and are drawn by s05_chessboard_vu1.vcl, which lights them as s04's
 //     does and leaves out every triangle that is not wholly inside the GS's coordinate range and
 //     between the near and the far plane. Nothing is cut: fly into a piece and it opens along its
@@ -49,7 +49,6 @@
 #include "graphics/mesh.h"
 #include "input/controller.h"
 #include "io/files.h"
-#include "s02_clipping_vu1.h"
 #include "s02_shaders.h"
 #include "s05_shaders.h"
 #include "scene/scene.h"
@@ -88,12 +87,9 @@ enum Dispatch : uint16_t
 constexpr float FOV_Y = 45.0f * 3.14159265f / 180.0f;
 constexpr float ASPECT = 4.0f / 3.0f;
 
-// The board's quads are 1 across (tools/checkerboard.py --divide), so its longest edge is a
-// quad's diagonal, and the near plane is as close as s02's guard band lets it be for triangles
-// that long: guardBandHolds() in s02_clipping_vu1.h, which the app asserts. The far plane is
-// beyond the whole board from anywhere near it.
-constexpr float LONGEST_EDGE = 1.41421356f;
-constexpr float NEAR_DISTANCE = 1.25f;
+// The near plane as close as Jak 1's ([t109]); the far plane beyond the whole board from anywhere
+// near it.
+constexpr float NEAR_DISTANCE = 0.25f;
 constexpr float FAR_DISTANCE = 160.0f;
 
 // The light: from above, towards white's side and to its right, fixed in the world.
@@ -200,11 +196,6 @@ public:
             if (node.type != scene::Node::Type::drawable)
                 continue;
             const graphics::Mesh &mesh = m_meshes[scene::drawable::mesh(node)];
-            if (materialOf(node) == boardMaterial)
-                EG_ASSERT(
-                    clipping_vu1::guardBandHolds(
-                        LONGEST_EDGE * node.transform.scale, NEAR_DISTANCE, m_camera.projection(),
-                        m_presenter.extent()));
             ++m_drawables;
             triangles += mesh.triangleCount();
         }
@@ -235,8 +226,8 @@ protected:
     {
         if (frame() > 0 && frame() % 100 == 0)
             std::printf(
-                "chessboard: frame %llu drew %u of %u drawables\n", (unsigned long long)frame(), (unsigned)visible(),
-                (unsigned)m_drawables);
+                "chessboard: frame %llu drew %u of %u drawables, %u of them clipped\n", (unsigned long long)frame(),
+                (unsigned)visible(), (unsigned)m_drawables, (unsigned)clipped());
 
         m_controller.poll();
         if (m_controller.pressed(Controller::start))
