@@ -19,10 +19,33 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 namespace eg::graphics {
 
 class Material;
+
+// A material names its shader by slot ([t006]). The numbers are EgShader's in the Godot plugin,
+// the names a scene file's.
+constexpr uint32_t SHADER_DTS = 0;     // "dts": (diffuse * texture) + specular
+constexpr uint32_t SHADER_VT = 1;      // "vt": vertex colour * texture
+constexpr uint32_t SHADER_CUSTOM = 16; // "shader00" to "shader0f": the game's own
+constexpr uint32_t SHADER_SLOTS = 32;
+
+// The slot of that name, or false if there is none.
+bool shaderSlot(
+    std::string_view name,
+    uint32_t &slot);
+
+// What a scene says of a material: EgMaterial's properties ([t006]).
+struct MaterialDesc final
+{
+    Vec3 diffuse{1.0f, 1.0f, 1.0f};
+    float specularPower = 0.0f; // the highlight's exponent: 0 for no highlight
+    float fresnelFalloff = 0.0f;
+    std::string_view texture{}; // a texture's name, or none
+    float custom[8][4] = {};    // P0 to P7, for a custom shader
+};
 
 // What the shaders take of the camera, and the surface a dispatch list is drawn for. The camera
 // itself is the app's.
@@ -81,6 +104,10 @@ public:
 
     // Whether this shader can draw the mesh: its attributes, and room in VU memory.
     virtual bool draws(const Mesh &mesh) const = 0;
+
+    // A material of this shader's, from what a scene says of it. By default one with no chain:
+    // the shader takes nothing from it.
+    virtual Material makeMaterial(const MaterialDesc &desc);
 
     // The start of a run of this shader in a list, just after its upload.
     virtual void begin(

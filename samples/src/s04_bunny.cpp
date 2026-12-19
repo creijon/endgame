@@ -75,9 +75,6 @@ constexpr float ORBIT_NOD_RATE = 0.23f;  // radians a second
 // The light: from above and to one side, fixed in the world.
 constexpr Vec3 TO_LIGHT{0.35f, -0.50f, 0.80f}; // normalised where it is used
 
-// The material under that light, in GS colour units: the three sum to 255 at most.
-constexpr bunny::BunnyShader::Colours BUNNY{{48.0f, 38.0f, 32.0f}, {143.0f, 113.0f, 90.0f}, {64.0f, 64.0f, 64.0f}};
-
 // Draws the app's dispatch list: the bunny is the one node of the scene.
 class BunnyRenderer : public Renderer
 {
@@ -107,20 +104,18 @@ public:
         : App("s04_bunny",
               config)
     {
+        // The bunny's material is the scene's: this shader makes its colours of it.
+        m_shaders[SHADER_DTS] = std::make_unique<bunny::BunnyShader>();
         m_files = std::make_unique<io::EmbeddedFiles>();
         if (!loadScene("bunny.esc"))
             EG_ASSERT(!"the scene did not load");
-        EG_ASSERT(m_meshes.size() == 1);
+        EG_ASSERT(m_meshes.size() == 1 && m_materials.size() == 1);
         const Mesh &mesh = m_meshes.front();
         // The bunny's sphere in the world, which the orbit goes round.
         for (const scene::Node &node : m_scene.staticNodes())
             if (node.type == scene::Node::Type::drawable)
                 m_bound = node.bound;
         EG_ASSERT(m_bound.radius > 0.0f);
-
-        auto shader = std::make_unique<bunny::BunnyShader>();
-        m_materials.push_back(shader->makeMaterial(BUNNY));
-        m_shaders.push_back(std::move(shader));
 
         m_camera.fovY = FOV_Y;
         m_camera.aspect = ASPECT;

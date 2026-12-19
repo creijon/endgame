@@ -3,7 +3,8 @@
 
 // The scene: three trees of nodes.
 //  - static:  baked when the scene loads. Transforms and spheres are in world space and a node's
-//             sphere encloses everything below it.
+//             sphere encloses everything below it. Its instances are flattened: each is replaced
+//             by a copy of its prefab's nodes, in the instance's material if it has one.
 //  - dynamic: transforms and spheres are local, and a sphere is the node's own. Nodes are added,
 //             moved and removed as the game runs, within a budget fixed at the start.
 //  - prefab:  the subtrees that instance nodes of all three trees draw. Local, and never changed.
@@ -41,12 +42,30 @@ public:
         geo::Sphere bound{}; // the mesh's sphere, in its own space
     };
 
+    // A material as the file has it ([t006]). The strings are the file's: good during the call.
+    struct Material final
+    {
+        std::string_view name{};
+        std::string_view shader = "dts"; // a shader slot's name
+        float diffuse[3] = {1.0f, 1.0f, 1.0f};
+        float specularPower = 0.0f; // 0 for no highlight
+        float fresnelFalloff = 0.0f;
+        std::string_view texture{}; // a texture's name, or none
+        float custom[8][4] = {};    // P0 to P7, for a custom shader
+    };
+
     virtual ~Resolver() = default;
 
     // The mesh of that name, or false if there is none.
     virtual bool findMesh(
         std::string_view name,
         Mesh &mesh) = 0;
+
+    // Makes the material: id is its index in the material table, 0 to 0xFFFE, which a drawable's
+    // or an instance's content then holds. False if there is no shader of that name to make it.
+    virtual bool addMaterial(
+        const Material &material,
+        uint32_t &id) = 0;
 };
 
 class Scene
@@ -78,6 +97,19 @@ public:
     // The prefab tree, and the node of it that an instance node draws.
     std::span<const Node> prefabNodes() const { return m_prefabNodes; }
     const Node &prefab(const Node &instance) const;
+
+    // As walk(), and on into the prefab of every instance it meets, placed by the instance.
+    // visit(node, world, material):
+    // - material is the instance's, which replaces a drawable's own (drawable::contentUnder()),
+    //   or NO_MATERIAL outside any. Of instances inside instances the outermost one's counts.
+    // - an instance's own children are not its prefab's: they do not take its material.
+    // - returning false keeps the walk out of an instance's prefab. Children are always visited.
+    template <typename Visit>
+    void walkWithPrefabs(
+        const Node &root,
+        const Transform &parent,
+        Visit &&visit,
+        uint32_t material = NO_MATERIAL) const;
 
     // The dynamic tree. Its array has holes where nodes were removed, so it is reached from its
     // root with walk(). A node is moved by writing its transform.
@@ -162,6 +194,20 @@ void walk(
             levels[++depth] = {node->child(), world};
         }
     }
+}
+
+template <typename Visit>
+void Scene::walkWithPrefabs(
+    const Node &root,
+    const Transform &parent,
+    Visit &&visit,
+    uint32_t material) const
+{
+    walk(root, parent, [&](const Node &node, const Transform &world) {
+        if (visit(node, world, material) && node.type == Node::Type::instance)
+            walkWithPrefabs(prefab(node), world, visit, material != NO_MATERIAL ? material : instance::material(node));
+        return true;
+    });
 }
 
 } // namespace eg::scene

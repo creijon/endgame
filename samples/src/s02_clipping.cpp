@@ -120,16 +120,14 @@ public:
         : App("s02_clipping",
               config)
     {
+        // The board has vertex colours: the scene's material names this shader, which takes
+        // nothing from it.
+        m_shaders[SHADER_VT] = std::make_unique<clipping::ClippingShader>();
         m_files = std::make_unique<io::EmbeddedFiles>();
         if (!loadScene("clipping.esc"))
             EG_ASSERT(!"the scene did not load");
-        EG_ASSERT(m_meshes.size() == 1);
+        EG_ASSERT(m_meshes.size() == 1 && m_materials.size() == 1);
         const Mesh &mesh = m_meshes.front();
-
-        // The board has vertex colours: its material takes nothing.
-        auto shader = std::make_unique<clipping::ClippingShader>();
-        m_materials.emplace_back(*shader);
-        m_shaders.push_back(std::move(shader));
 
         m_camera.fovY = FOV_Y;
         m_camera.aspect = ASPECT;

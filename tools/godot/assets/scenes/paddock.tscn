@@ -1,12 +1,15 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="ArrayMesh" path="res://assets/models/checkerboard.obj" id="1_floor"]
 [ext_resource type="PackedScene" path="res://assets/scenes/cow.tscn" id="2_cow"]
 [ext_resource type="ArrayMesh" path="res://assets/models/stanford-bunny.obj" id="3_bunny"]
+[ext_resource type="ShaderMaterial" path="res://assets/materials/board.tres" id="4_board"]
+[ext_resource type="ShaderMaterial" path="res://assets/materials/bunny.tres" id="5_bunny"]
 
 [node name="Paddock" type="Node3D"]
 
 [node name="Floor" type="MeshInstance3D" parent="."]
+material_override = ExtResource("4_board")
 mesh = ExtResource("1_floor")
 
 [node name="Herd" type="Node3D" parent="."]
@@ -26,6 +29,7 @@ transform = Transform3D(-0.4698463, 0, 0.1710101, 0, 0.5, 0, -0.1710101, 0, -0.4
 
 [node name="Bunny" type="MeshInstance3D" parent="." groups=["dynamic"]]
 transform = Transform3D(23.49232, 0, 8.550504, 0, 25, 0, -8.550504, 0, 23.49232, -6, -0.825, 10)
+material_override = ExtResource("5_bunny")
 mesh = ExtResource("3_bunny")
 
 [node name="Camera" type="Camera3D" parent="."]

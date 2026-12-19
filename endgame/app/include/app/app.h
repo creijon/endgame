@@ -16,6 +16,7 @@
 #include "scene/node.h"
 #include "scene/scene.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -26,7 +27,7 @@ namespace eg::app {
 
 // Owns the Foundry, the Presenter, the scene with what draws it, the camera and the Conductor,
 // and drives the frame loop: update(), the cull, then a frame. Subclasses implement
-// createRenderer() and update(), load the scene and fill its tables. The Config says which video
+// createRenderer() and update(), set the shaders and load the scene. The Config says which video
 // standard it runs in and what buffers the display takes from GS memory (config.h); a renderer
 // takes its textures' pages from the same place, the Foundry's MemoryManager.
 class App
@@ -48,8 +49,6 @@ protected:
         graphics::Foundry &foundry,
         const graphics::Presenter &presenter) = 0;
     virtual void update() {}
-    // A drawable's material: its place in m_materials. By default the node's index.
-    virtual uint32_t materialOf(const scene::Node &node) const { return scene::drawable::index(node); }
 
     template <class T>
     T &renderer()
@@ -65,8 +64,9 @@ protected:
     // How many of those it flagged for clipping.
     uint32_t clipped() const { return m_clipped; }
 
-    // Loads the scene from m_files, and each mesh it names from "<name>.ems" into m_meshes. Before
-    // run(). False, with the reason printed, if a file is missing or wrong.
+    // Loads the scene from m_files: each mesh it names from "<name>.ems" into m_meshes, and each
+    // of its materials into m_materials, made by the shader it names. After the shaders are set
+    // and before run(). False, with the reason printed, if a file is missing or wrong.
     bool loadScene(std::string_view file);
 
     const char *m_name;
@@ -77,12 +77,13 @@ protected:
     std::unique_ptr<io::Files> m_files;
 
     // The scene and its tables ([t005]), which outlive the renderer:
-    // - a drawable's mesh indexes m_meshes, and materialOf() m_materials;
-    // - the materials are in shader order, and use m_shaders;
+    // - m_shaders is by slot (graphics::SHADER_DTS and so on): a scene's materials name them;
+    // - a drawable's content indexes m_materials and m_meshes, as a dispatch list's does;
+    // - a scene file has its materials in shader order;
     // - the shaders, materials and camera are to become part of the scene.
     scene::Scene m_scene;
     std::vector<graphics::Mesh> m_meshes;
-    std::vector<std::unique_ptr<graphics::Shader>> m_shaders;
+    std::array<std::unique_ptr<graphics::Shader>, graphics::SHADER_SLOTS> m_shaders;
     std::vector<graphics::Material> m_materials;
 
     // What update() moves. The renderer sees only the View made of it.

@@ -1,0 +1,7 @@
+[gd_resource type="ShaderMaterial" script_class="EgMaterial" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/endgame/EgMaterial.cs" id="1_egmaterial"]
+
+[resource]
+script = ExtResource("1_egmaterial")
+Diffuse = Color(0.8, 0.74, 0.66, 1)

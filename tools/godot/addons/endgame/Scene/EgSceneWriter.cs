@@ -10,20 +10,24 @@ namespace Endgame.Eg;
 
 /// <summary>
 /// Writes a scene as the JSON text of a .esc file, to the schema in [t005], which
-/// eg::scene::Scene::load() reads. A key at its default is left out, a node is one line, and its
-/// children follow one space further in:
+/// eg::scene::Scene::load() reads. A key at its default is left out, a material or a node is one
+/// line, and a node's children follow one space further in:
 ///
 ///     {
+///     "material": [
+///      {"nme": "brass", "dif": [0.8, 0.6, 0.2], "spp": 16},
+///      {"nme": "green", "dif": [0.1, 0.5, 0.2]}
+///     ],
 ///     "prefab": {"chl": [
-///      {"nme": "lamp", "typ": "drawable", "msh": "lamp", "dsp": 1}
+///      {"nme": "lamp", "typ": "drawable", "msh": "lamp", "mat": "brass", "dsp": 1}
 ///     ]},
 ///     "static": {"nme": "Yard", "chl": [
-///      {"nme": "Lamp", "typ": "instance", "ref": "lamp", "pos": [1.5, 0, 0]}
+///      {"nme": "Lamp", "typ": "instance", "ref": "lamp", "mat": "green", "pos": [1.5, 0, 0]}
 ///     ]}
 ///     }
 ///
 /// What the loader would refuse is refused here first, with the same path to the node in the
-/// message, so a file that is written loads, given the meshes it names.
+/// message, so a file that is written loads, given the meshes and the shaders it names.
 /// </summary>
 public static class EgSceneWriter
 {
@@ -38,8 +42,22 @@ public static class EgSceneWriter
     {
         var text = new StringBuilder();
         var prefabs = new HashSet<string>(StringComparer.Ordinal); // the prefab nodes that are complete
+        var materials = new HashSet<string>(StringComparer.Ordinal);
         text.Append('{');
         bool first = true;
+
+        // The materials first, as the loader reads them: the nodes name them.
+        if (file.Materials.Count > 0)
+        {
+            text.Append("\n\"material\": [");
+            for (int i = 0; i < file.Materials.Count; ++i)
+            {
+                text.Append(i == 0 ? "\n " : ",\n ");
+                Material(text, file.Materials[i], materials);
+            }
+            text.Append("\n]");
+            first = false;
+        }
 
         int Tree(
             string key,
@@ -53,7 +71,7 @@ public static class EgSceneWriter
             text.Append(first ? "\n" : ",\n");
             first = false;
             text.Append('"').Append(key).Append("\": ");
-            return Node(text, root, key, 0, key == "prefab", prefabs);
+            return Node(text, root, key, 0, key == "prefab", prefabs, materials);
         }
 
         int prefabNodes = Tree("prefab", file.Prefab, false);
@@ -62,8 +80,61 @@ public static class EgSceneWriter
         text.Append("\n}\n");
 
         string result = text.ToString();
-        info = new EgSceneInfo(staticNodes, dynamicNodes, prefabNodes, prefabs.Count, Encoding.UTF8.GetByteCount(result));
+        info = new EgSceneInfo(staticNodes, dynamicNodes, prefabNodes, prefabs.Count, materials.Count, Encoding.UTF8.GetByteCount(result));
         return result;
+    }
+
+    /// <summary>Writes a material, and adds its name to those the nodes may use.</summary>
+    private static void Material(
+        StringBuilder text,
+        EgSceneMaterial material,
+        HashSet<string> materials)
+    {
+        if (string.IsNullOrEmpty(material.Name))
+            throw new EgSceneException("material: a material with no name");
+        string where = $"material/{material.Name}";
+        if (!materials.Add(material.Name))
+            throw new EgSceneException($"{where}: there are two materials of that name");
+        if (Array.IndexOf(EgSceneMaterial.Shaders, material.Shader) < 0)
+            throw new EgSceneException($"{where}: there is no shader named \"{material.Shader}\"");
+        if (material.Diffuse.Length != 3 || material.Custom.Length != 8)
+            throw new EgSceneException($"{where}: a diffuse colour is 3 numbers, and there are 8 custom parameters");
+
+        text.Append('{');
+        StringBuilder Key(string key)
+        {
+            return text.Append(", \"").Append(key).Append("\": ");
+        }
+
+        String(text.Append("\"nme\": "), material.Name);
+        if (material.Shader != "dts")
+            String(Key("shd"), material.Shader);
+        foreach (float channel in material.Diffuse)
+        {
+            if (!(channel >= 0 && channel <= 1))
+                throw new EgSceneException($"{where}: the diffuse colour is from 0 to 1");
+        }
+        if (material.Diffuse[0] != 1 || material.Diffuse[1] != 1 || material.Diffuse[2] != 1)
+            Numbers(Key("dif"), where, material.Diffuse);
+        if (!(material.SpecularPower >= 0 && material.SpecularPower <= 255))
+            throw new EgSceneException($"{where}: the specular power is from 0 to 255");
+        if (material.SpecularPower != 0)
+            Key("spp").Append(Number(material.SpecularPower, where));
+        if (!(material.FresnelFalloff >= 0 && material.FresnelFalloff <= 1))
+            throw new EgSceneException($"{where}: the Fresnel falloff is from 0 to 1");
+        if (material.FresnelFalloff != 0)
+            Key("frs").Append(Number(material.FresnelFalloff, where));
+        if (!string.IsNullOrEmpty(material.Texture))
+            String(Key("tex"), material.Texture);
+        for (int i = 0; i < 8; ++i)
+        {
+            float[] p = material.Custom[i];
+            if (p.Length != 4)
+                throw new EgSceneException($"{where}: a custom parameter is 4 numbers");
+            if (p[0] != 0 || p[1] != 0 || p[2] != 0 || p[3] != 0)
+                Numbers(Key($"p{i}"), where, p);
+        }
+        text.Append('}');
     }
 
     private static bool IsDefault(EgSceneNode node)
@@ -79,7 +150,8 @@ public static class EgSceneWriter
         string where,
         int depth,
         bool inPrefabTree,
-        HashSet<string> prefabs)
+        HashSet<string> prefabs,
+        HashSet<string> materials)
     {
         if (depth >= MaxDepth)
             throw new EgSceneException($"{where}: deeper than {MaxDepth} levels, which is the most a scene's tree may have");
@@ -101,12 +173,10 @@ public static class EgSceneWriter
             case EgSceneNodeType.Drawable:
                 if (string.IsNullOrEmpty(node.Mesh))
                     throw new EgSceneException($"{where}: a drawable with no mesh");
-                if (node.Drawable < 0 || node.Drawable > Mask16)
-                    throw new EgSceneException($"{where}: the Drawable index is {node.Drawable}, and it has 16 bits");
+                if (string.IsNullOrEmpty(node.Material))
+                    throw new EgSceneException($"{where}: a drawable with no material");
                 Key("typ").Append("\"drawable\"");
                 String(Key("msh"), node.Mesh);
-                if (node.Drawable != 0)
-                    Key("drw").Append(node.Drawable.ToString(CultureInfo.InvariantCulture));
                 break;
             case EgSceneNodeType.Instance:
                 if (string.IsNullOrEmpty(node.Prefab))
@@ -117,10 +187,18 @@ public static class EgSceneWriter
                 String(Key("ref"), node.Prefab);
                 break;
         }
-        if (node.Type != EgSceneNodeType.Drawable && (node.Mesh != null || node.Drawable != 0))
-            throw new EgSceneException($"{where}: only a drawable has a mesh and a Drawable index");
+        if (node.Type != EgSceneNodeType.Drawable && node.Mesh != null)
+            throw new EgSceneException($"{where}: only a drawable has a mesh");
         if (node.Type != EgSceneNodeType.Instance && node.Prefab != null)
             throw new EgSceneException($"{where}: only an instance names a prefab");
+        if (node.Material != null)
+        {
+            if (node.Type == EgSceneNodeType.Empty)
+                throw new EgSceneException($"{where}: only a drawable or an instance has a material");
+            if (!materials.Contains(node.Material))
+                throw new EgSceneException($"{where}: there is no material named \"{node.Material}\"");
+            String(Key("mat"), node.Material);
+        }
 
         if (node.Dispatch < 0 || node.Dispatch > Mask16)
             throw new EgSceneException($"{where}: the dispatch mask is 0x{node.Dispatch:X}, and it has 16 bits");
@@ -153,7 +231,7 @@ public static class EgSceneWriter
             {
                 EgSceneNode child = node.Children[i];
                 text.Append(i == 0 ? "\n" : ",\n").Append(' ', depth + 1);
-                count += Node(text, child, $"{where}/{child.Name ?? $"[{i}]"}", depth + 1, inPrefabTree, prefabs);
+                count += Node(text, child, $"{where}/{child.Name ?? $"[{i}]"}", depth + 1, inPrefabTree, prefabs, materials);
             }
             text.Append('\n').Append(' ', depth).Append(']');
         }

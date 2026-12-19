@@ -7,20 +7,27 @@
 // The scene is tools/godot/assets/scenes/chess.tscn, which the Godot project exports as chess.esc
 // with the seven meshes it names (the board and the six pieces, .ems files). s05_assets.S embeds
 // all eight in the ELF as files. The App loads chess.esc, and each mesh it names from
-// "<name>.ems", and bakes it: 36 nodes, all static, each with its place in the world and a sphere
-// round what it draws ([t005]).
+// "<name>.ems", and bakes its static tree: 48 nodes, each with its place in the world and a
+// sphere round what it draws ([t005]).
 //
-// A FRAME is the App's cull, one pass along the scene's static nodes, which adds each drawable
-// whose sphere is in the camera's view to the renderer's dispatch list for its dispatch mask:
-// board, white, black. Each list sorts its drawables by material and draws them: 33 meshes at
-// most, 33,392 triangles. The sixteen pawns are one mesh called sixteen times.
+// A FRAME is the App's cull, which adds each drawable whose sphere is in the camera's view to the
+// renderer's dispatch list:
+//   - one pass along the scene's static nodes;
+//   - a walk of its dynamic tree, and on into the prefab of each instance in it.
+// The list sorts its drawables by material and draws them: 33 meshes at most, 33,392 triangles.
 //
-// HOW A NODE IS DRAWN is its material's to say. The scene has no materials yet, so this sample
-// picks one from three bits of the dispatch mask (Dispatch below), which the exporter makes of
-// the node's render layers in Godot.
+// HOW A NODE IS DRAWN is its material's to say ([t005]). The scene has three, made in Godot as
+// EgMaterials and exported with it: the board's, white's and black's. A piece's material is its
+// node's, so one mesh is drawn in either.
 //
-// TWO SHADERS (s02_shaders.h, s05_shaders.h) draw the materials. A list uploads each when it changes to it, so
-// the pieces' is uploaded twice a frame, once for each side's list:
+// THE PAWNS are sixteen instances of one prefab, pawn.tscn, whose pawn is white. A black pawn is
+// an instance with a material of its own, which replaces the prefab's ([t005]):
+//   - fourteen are static, and the load put the prefab's nodes in their place;
+//   - the two on the e file are dynamic. They step two squares out and back, and are the
+//     instances the cull walks.
+//
+// TWO SHADERS (s02_shaders.h, s05_shaders.h) draw the materials, each in the slot the materials
+// name it by. The list uploads each when it changes to it, once a frame:
 //   - the board has vertex colours and is drawn by s02's microprogram, s02_clipping_vu1.vcl,
 //     which cuts its triangles at the near plane and the clip volume's sides. A square of the
 //     board is 6 x 6 quads (tools/checkerboard.py), which that microprogram no longer needs
@@ -57,6 +64,7 @@
 #include <cstdio>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #ifndef CHESSBOARD_MAX_FRAMES
 #define CHESSBOARD_MAX_FRAMES 0 // 0 runs forever
@@ -76,14 +84,6 @@ using namespace eg::app;
 
 namespace {
 
-// The dispatch masks this sample knows, and the render layers they are in chess.tscn.
-enum Dispatch : uint16_t
-{
-    board = 1 << 0, // layer 1: vertex colours, s02's microprogram
-    white = 1 << 1, // layer 2: lit, in white's material
-    black = 1 << 2, // layer 3: lit, in black's material
-};
-
 constexpr float FOV_Y = 45.0f * 3.14159265f / 180.0f;
 constexpr float ASPECT = 4.0f / 3.0f;
 
@@ -95,20 +95,6 @@ constexpr float FAR_DISTANCE = 160.0f;
 // The light: from above, towards white's side and to its right, fixed in the world.
 constexpr Vec3 TO_LIGHT{0.35f, -0.50f, 0.80f}; // normalised where it is used
 
-// The pieces' materials under that light.
-constexpr chessboard::PiecesShader::Colours WHITE_PIECES{
-    {72.0f, 70.0f, 62.0f}, {150.0f, 146.0f, 132.0f}, {32.0f, 32.0f, 32.0f}};
-constexpr chessboard::PiecesShader::Colours BLACK_PIECES{
-    {14.0f, 14.0f, 16.0f}, {44.0f, 44.0f, 50.0f}, {110.0f, 110.0f, 120.0f}};
-
-// The materials, in shader order: the board's shader first, then the pieces'.
-enum MaterialId : uint32_t
-{
-    boardMaterial = 0,
-    whiteMaterial = 1,
-    blackMaterial = 2,
-};
-
 // The tour: round the board, looking at its middle. It starts above white's side with the whole
 // set in view, comes down to the height of the pieces and in close to them, and goes back up.
 constexpr Vec3 TOUR_TARGET{0.0f, 0.0f, 2.0f};
@@ -119,6 +105,10 @@ constexpr float TOUR_RADIUS_RATE = 0.37f; // radians a second
 constexpr float TOUR_HIGH = 34.0f;        // heights above the board
 constexpr float TOUR_LOW = 4.0f;          // a pawn is 6.4 high
 constexpr float TOUR_HEIGHT_RATE = 0.31f; // radians a second
+
+// The dynamic pawns: two squares of 6 along their file, out and back.
+constexpr float PAWN_REACH = 12.0f;
+constexpr float PAWN_SPEED = 1.0f; // radians a second
 
 // Puts the camera's controller where the tour is at time t.
 void tour(
@@ -134,7 +124,7 @@ void tour(
     camera.pitch = std::atan2(TOUR_TARGET.z - height, radius);
 }
 
-// Draws the app's dispatch lists, one for each dispatch mask the scene has.
+// Draws the app's dispatch list: the whole scene is on render layer 1, which is list 0.
 class ChessboardRenderer : public Renderer
 {
 public:
@@ -150,9 +140,6 @@ public:
                   24,
                   36})
     {
-        // The board's is slot 0, the base class's.
-        setDispatchList(1, std::make_unique<DispatchList>()); // white
-        setDispatchList(2, std::make_unique<DispatchList>()); // black
     }
 
 protected:
@@ -166,23 +153,17 @@ public:
         : App("s05_chessboard",
               config)
     {
+        // The shaders the scene's materials name: the pieces' are lit, the board's has vertex
+        // colours.
+        m_shaders[SHADER_DTS] = std::make_unique<chessboard::PiecesShader>();
+        m_shaders[SHADER_VT] = std::make_unique<clipping::ClippingShader>();
         m_files = std::make_unique<io::EmbeddedFiles>();
         if (!loadScene("chess.esc"))
             EG_ASSERT(!"the scene did not load");
-        // The app culls the static tree and nothing else.
-        EG_ASSERT(m_scene.prefabNodes().size() == 1 && m_scene.dynamicRoot().firstChild == 0);
-
-        // In MaterialId's order.
-        auto board = std::make_unique<clipping::ClippingShader>();
-        auto pieces = std::make_unique<chessboard::PiecesShader>();
-        m_materials.emplace_back(*board);
-        m_materials.push_back(pieces->makeMaterial(WHITE_PIECES));
-        m_materials.push_back(pieces->makeMaterial(BLACK_PIECES));
         std::printf(
-            "chessboard: shaders of %u (board) and %u (pieces) instructions\n", (unsigned)board->instructions(),
-            (unsigned)pieces->instructions());
-        m_shaders.push_back(std::move(board));
-        m_shaders.push_back(std::move(pieces));
+            "chessboard: %u materials; shaders of %u (pieces) and %u (board) instructions\n",
+            (unsigned)m_materials.size(), (unsigned)m_shaders[SHADER_DTS]->instructions(),
+            (unsigned)m_shaders[SHADER_VT]->instructions());
 
         m_camera.fovY = FOV_Y;
         m_camera.aspect = ASPECT;
@@ -191,18 +172,26 @@ public:
         m_lighting.toLight = normalize(TO_LIGHT);
 
         uint32_t triangles = 0;
-        for (const scene::Node &node : m_scene.staticNodes())
-        {
+        const auto count = [&](const scene::Node &node) {
             if (node.type != scene::Node::Type::drawable)
-                continue;
-            const graphics::Mesh &mesh = m_meshes[scene::drawable::mesh(node)];
+                return;
             ++m_drawables;
-            triangles += mesh.triangleCount();
-        }
+            triangles += m_meshes[scene::drawable::mesh(node)].triangleCount();
+        };
+        for (const scene::Node &node : m_scene.staticNodes())
+            count(node);
+        const uint32_t fixed = m_drawables;
+        m_scene.walkWithPrefabs(
+            m_scene.dynamicRoot(), Transform{}, [&](const scene::Node &node, const Transform &, uint32_t) {
+                count(node);
+                return true;
+            });
+        for (const scene::Node *pawn = m_scene.dynamicRoot().child(); pawn; pawn = pawn->sibling())
+            m_pawnHomes.push_back(pawn->transform.position.y);
         std::printf(
-            "chessboard: %u static nodes, %u of them drawables of %u meshes, %u triangles in all\n",
-            (unsigned)m_scene.staticNodes().size(), (unsigned)m_drawables, (unsigned)m_meshes.size(),
-            (unsigned)triangles);
+            "chessboard: %u static nodes, %u static and %u dynamic drawables of %u meshes, %u triangles in all\n",
+            (unsigned)m_scene.staticNodes().size(), (unsigned)fixed, (unsigned)(m_drawables - fixed),
+            (unsigned)m_meshes.size(), (unsigned)triangles);
     }
 
 protected:
@@ -213,21 +202,21 @@ protected:
         return std::make_unique<ChessboardRenderer>(foundry, presenter);
     }
 
-    // From the dispatch mask: stands in for the scene naming a material.
-    uint32_t materialOf(const scene::Node &node) const override
-    {
-        if (node.dispatchMask & Dispatch::board)
-            return boardMaterial;
-        EG_ASSERT((node.dispatchMask & (Dispatch::white | Dispatch::black)) != 0);
-        return node.dispatchMask & Dispatch::white ? whiteMaterial : blackMaterial;
-    }
-
     void update() override
     {
         if (frame() > 0 && frame() % 100 == 0)
             std::printf(
                 "chessboard: frame %llu drew %u of %u drawables, %u of them clipped\n", (unsigned long long)frame(),
                 (unsigned)visible(), (unsigned)m_drawables, (unsigned)clipped());
+
+        // The dynamic pawns, each towards the other side of the board and back.
+        const float advance = 0.5f * PAWN_REACH * (1.0f - std::cos(PAWN_SPEED * (float)time()));
+        size_t moved = 0;
+        for (scene::Node *pawn = m_scene.dynamicRoot().child(); pawn; pawn = pawn->sibling())
+        {
+            const float home = m_pawnHomes[moved++];
+            pawn->transform.position.y = home < 0.0f ? home + advance : home - advance;
+        }
 
         m_controller.poll();
         if (m_controller.pressed(Controller::start))
@@ -247,6 +236,7 @@ private:
     FreeCameraController m_freeCamera;
     bool m_touring = true;
     uint32_t m_drawables = 0;
+    std::vector<float> m_pawnHomes; // where each dynamic pawn stands on its file, in the tree's order
 };
 
 } // namespace

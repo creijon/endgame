@@ -17,6 +17,7 @@
 #include "graphics/material.h"
 #include "graphics/shader.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -64,6 +65,31 @@ public:
         chain.bytes(block, sizeof block);
         chain.qword(dma::tag(0, dma::Id::ret), dword(vif::nop(), vif::nop()));
         return material;
+    }
+
+    // The scene's light, as the Godot project's eg_light_color and eg_ambient_color have it.
+    static constexpr float LIGHT = 0.75f;
+    static constexpr float AMBIENT = 0.25f;
+
+    // A scene's material ([t005]) as this microprogram's three colours:
+    // - ambient and diffuse: its diffuse colour under the ambient and under the light;
+    // - specular: white, as much as leaves the brightest channel under 255, if it has a highlight;
+    // - the highlight's exponent is the microprogram's, whatever the material's.
+    eg::graphics::Material makeMaterial(const eg::graphics::MaterialDesc &desc) override
+    {
+        const float diffuse[3] = {desc.diffuse.x, desc.diffuse.y, desc.diffuse.z};
+        Colours colours{};
+        float brightest = 0.0f;
+        for (int i = 0; i < 3; ++i)
+        {
+            colours.ambient[i] = diffuse[i] * AMBIENT * 255.0f;
+            colours.diffuse[i] = diffuse[i] * LIGHT * 255.0f;
+            brightest = std::fmax(brightest, colours.ambient[i] + colours.diffuse[i]);
+        }
+        const float highlight = desc.specularPower > 0.0f ? std::fmax(254.0f - brightest, 0.0f) : 0.0f;
+        for (float &channel : colours.specular)
+            channel = highlight;
+        return makeMaterial(colours);
     }
 
     bool draws(const eg::graphics::Mesh &mesh) const override { return bunny_vu1::draws(mesh); }

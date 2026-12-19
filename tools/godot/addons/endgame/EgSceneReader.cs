@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Endgame.Eg;
+using Endgame.Vu;
 using Godot;
 
 namespace Endgame;
@@ -18,12 +19,15 @@ public sealed class EgMeshNames
 {
     private readonly Dictionary<ulong, SortedSet<string>> m_byObject = new();
     private readonly Dictionary<string, SortedSet<string>> m_byPath = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, EgMeshAttributes> m_attributes = new(StringComparer.Ordinal); // by mesh name
 
-    /// <summary>Records that the export resource at exportPath exports mesh.</summary>
+    /// <summary>Records that the export resource at exportPath exports mesh, with those attributes.</summary>
     public void Add(
         Mesh mesh,
-        string exportPath)
+        string exportPath,
+        EgMeshAttributes attributes)
     {
+        m_attributes[Path.GetFileNameWithoutExtension(exportPath)] = attributes;
         static void Put<TKey>(
             Dictionary<TKey, SortedSet<string>> map,
             TKey key,
@@ -60,6 +64,12 @@ public sealed class EgMeshNames
             throw new EgSceneException($"{where}: the mesh is kept inside the scene, where no EgMeshExport resource can name it; save it as a file of its own and make a EgMeshExport for it under {AssetExporter.AssetRoot}");
         throw new EgSceneException($"{where}: {path} has no EgMeshExport resource under {AssetExporter.AssetRoot}, which is what exports the mesh and names it; make one");
     }
+
+    /// <summary>The vertex attributes the mesh of that name is exported with.</summary>
+    public EgMeshAttributes Attributes(string name)
+    {
+        return m_attributes[name];
+    }
 }
 
 /// <summary>
@@ -74,6 +84,14 @@ public sealed class EgMeshNames
 ///   render layers are the dispatch mask. An instanced scene is an instance. Every other node is
 ///   empty, and one of those that is neither a plain Node3D nor has anything under it is left out
 ///   (a camera or a light, say).
+/// - A drawable's material is the one Godot draws it with: its Material Override, else its
+///   Surface Material Override, else the mesh's own. It must be an EgMaterial, and its shader one
+///   that the mesh's exported attributes are enough for.
+/// - An instance whose scene's root is an EgPrefab takes that node's Material, if it has one: it
+///   replaces the material of every drawable of the prefab. Of prefabs inside prefabs the
+///   outermost one's counts.
+/// - The materials used are written into the file, in shader order and then by name. A material
+///   is named by its Resource Name, else by its file, else by its id in the scene it is kept in.
 /// - A node that is not visible is hidden. Names are written unless asked not to be.
 ///
 /// eg::Transform is a position, one scale and a rotation, so a node scaled differently along its
@@ -103,6 +121,11 @@ public sealed class EgSceneReader
     private readonly HashSet<string> m_reading = new(StringComparer.Ordinal);
     private readonly SortedDictionary<string, int> m_leftOut = new(StringComparer.Ordinal);
     private readonly SortedDictionary<string, int> m_madeEmpty = new(StringComparer.Ordinal);
+    private readonly Dictionary<ulong, string> m_materialNames = new(); // by the EgMaterial's instance id
+    private readonly Dictionary<string, (EgMaterial Source, EgSceneMaterial Material)> m_materials = new(StringComparer.Ordinal);
+    // The meshes each prefab draws, its prefabs' included, and those of the prefabs being read.
+    private readonly Dictionary<string, SortedSet<string>> m_prefabMeshes = new(StringComparer.Ordinal);
+    private readonly Stack<SortedSet<string>> m_drawing = new();
 
     private EgSceneReader(
         EgMeshNames meshes,
@@ -128,7 +151,7 @@ public sealed class EgSceneReader
         Node root = Instantiate(path, path);
         try
         {
-            EgSceneNode? converted = reader.Convert(root, root, $"{path}: {root.Name}", Transform3D.Identity, Tree.Static, true);
+            EgSceneNode? converted = reader.Convert(root, root, $"{path}: {root.Name}", Transform3D.Identity, Tree.Static, true, null);
             if (converted != null)
                 reader.m_file.Static = converted;
         }
@@ -136,6 +159,12 @@ public sealed class EgSceneReader
         {
             root.Free();
         }
+
+        // In shader order, so that the loader's numbers keep each shader's materials together.
+        reader.m_file.Materials.AddRange(reader.m_materials.Values
+            .OrderBy(m => (int)m.Source.EgShader)
+            .ThenBy(m => m.Material.Name, StringComparer.Ordinal)
+            .Select(m => m.Material));
 
         if (reader.m_uses.Count > 0)
             log($"{path}: prefabs {string.Join(", ", reader.m_file.Prefab.Children.Select(p => $"{p.Name} x{reader.m_uses[p.Name!]}"))}");
@@ -172,7 +201,8 @@ public sealed class EgSceneReader
     /// A node and all under it as a node of the file, or null if it is not to be one. top is the
     /// root of the scene the node was made from, which is the node itself when isTop; toParent
     /// takes the parent's space to that of the scene's root, for a node that leaves its parent
-    /// for the dynamic tree.
+    /// for the dynamic tree. material is that of an EgPrefab above whose nodes are exported in
+    /// place, which this node is drawn in if it is one of that prefab's.
     /// </summary>
     private EgSceneNode? Convert(
         Node node,
@@ -180,7 +210,8 @@ public sealed class EgSceneReader
         string where,
         Transform3D toParent,
         Tree tree,
-        bool isTop)
+        bool isTop,
+        EgMaterial? material)
     {
         Node3D? spatial = node as Node3D;
         if (spatial == null && !isTop)
@@ -203,7 +234,7 @@ public sealed class EgSceneReader
         bool isDynamic = node.IsInGroup(DynamicGroup);
         if (isDynamic && tree == Tree.Static)
         {
-            EgSceneNode? moved = Fill(node, top, where, toNode, toNode, Tree.Dynamic, isTop);
+            EgSceneNode? moved = Fill(node, top, where, toNode, toNode, Tree.Dynamic, isTop, material);
             if (moved != null)
                 m_file.Dynamic.Children.Add(moved);
             return null;
@@ -211,7 +242,7 @@ public sealed class EgSceneReader
         if (isDynamic && tree == Tree.Prefab && !isTop)
             m_log($"warning: {where} is in the group \"{DynamicGroup}\" inside a prefab, where nothing is dynamic; exported as the rest of the prefab is");
 
-        return Fill(node, top, where, local, toNode, tree, isTop);
+        return Fill(node, top, where, local, toNode, tree, isTop, material);
     }
 
     /// <summary>Convert()'s second half: the node with the transform it is to have.</summary>
@@ -222,7 +253,8 @@ public sealed class EgSceneReader
         Transform3D transform,
         Transform3D toNode,
         Tree tree,
-        bool isTop)
+        bool isTop,
+        EgMaterial? material)
     {
         var result = new EgSceneNode();
         bool isPrefabRoot = tree == Tree.Prefab && isTop;
@@ -238,10 +270,22 @@ public sealed class EgSceneReader
         }
 
         bool isInstance = !isTop && !string.IsNullOrEmpty(node.SceneFilePath) && !top.IsEditableInstance(node);
+        // An EgPrefab's material is its instance's. As a prefab's own root it has no instance
+        // here: each node that instances the scene has the material, and says so itself.
+        EgPrefab? prefabRoot = isPrefabRoot ? null : node as EgPrefab;
+        EgMaterial? below = material ?? prefabRoot?.Material;
         if (isInstance)
         {
             result.Type = EgSceneNodeType.Instance;
             result.Prefab = PrefabOf(node.SceneFilePath, where);
+            if (below != null)
+            {
+                result.Material = MaterialOf(below, where);
+                foreach (string mesh in m_prefabMeshes[result.Prefab])
+                    CheckShader(below, result.Material, mesh, where);
+            }
+            foreach (SortedSet<string> drawing in m_drawing)
+                drawing.UnionWith(m_prefabMeshes[result.Prefab]);
         }
         else if (node is MeshInstance3D drawable)
         {
@@ -257,6 +301,11 @@ public sealed class EgSceneReader
                 result.Type = EgSceneNodeType.Drawable;
                 result.Mesh = m_meshes.Find(drawable.Mesh, where);
                 result.Dispatch = (int)layers;
+                EgMaterial drawn = material ?? ActiveMaterial(drawable, where);
+                result.Material = MaterialOf(drawn, where);
+                CheckShader(drawn, result.Material, result.Mesh, where);
+                foreach (SortedSet<string> drawing in m_drawing)
+                    drawing.Add(result.Mesh);
             }
         }
 
@@ -265,7 +314,9 @@ public sealed class EgSceneReader
             // An instance's nodes are the prefab's; what the scene added under it is the scene's.
             if (isInstance && child.Owner == node)
                 continue;
-            EgSceneNode? converted = Convert(child, top, $"{where}/{child.Name}", toNode, tree, false);
+            // An EgPrefab's material is for its own nodes, not for what a scene added under it.
+            EgMaterial? given = prefabRoot != null && material == null && !prefabRoot.Owns(child) ? null : below;
+            EgSceneNode? converted = Convert(child, top, $"{where}/{child.Name}", toNode, tree, false, given);
             if (converted != null)
                 result.Children.Add(converted);
         }
@@ -300,24 +351,119 @@ public sealed class EgSceneReader
             throw new EgSceneException($"{where}: {scenePath} and {other} would both be the prefab \"{name}\"; rename one");
 
         Node root = Instantiate(scenePath, where);
+        var meshes = new SortedSet<string>(StringComparer.Ordinal);
+        m_drawing.Push(meshes);
         try
         {
             // The prefabs it instances are exported, and so added to the tree, before it is: an
             // instance in the prefab tree can only name a prefab that ends before it.
-            EgSceneNode prefab = Convert(root, root, $"{scenePath}: {root.Name}", Transform3D.Identity, Tree.Prefab, true)!;
+            EgSceneNode prefab = Convert(root, root, $"{scenePath}: {root.Name}", Transform3D.Identity, Tree.Prefab, true, null)!;
             prefab.Name = name;
             m_file.Prefab.Children.Add(prefab);
         }
         finally
         {
+            m_drawing.Pop();
             root.Free();
         }
+        m_prefabMeshes.Add(name, meshes);
 
         m_reading.Remove(scenePath);
         m_prefabOfScene.Add(scenePath, name);
         m_sceneOfPrefab.Add(name, scenePath);
         m_uses.Add(name, 1);
         return name;
+    }
+
+    /// <summary>The material Godot draws a mesh instance with, which has to be an EgMaterial.</summary>
+    private EgMaterial ActiveMaterial(
+        MeshInstance3D drawable,
+        string where)
+    {
+        int surfaces = drawable.Mesh.GetSurfaceCount();
+        Material? active = surfaces > 0 ? drawable.GetActiveMaterial(0) : null;
+        for (int surface = 1; surface < surfaces; ++surface)
+        {
+            if (drawable.GetActiveMaterial(surface) != active)
+            {
+                m_log($"warning: {where}: its mesh's surfaces have different materials; the mesh is exported as one and drawn in the first surface's");
+                break;
+            }
+        }
+        if (active is EgMaterial material)
+            return material;
+        string has = active == null ? "has no material" : $"has a {active.GetClass()} for its material";
+        throw new EgSceneException($"{where}: {has}; a drawable needs an EgMaterial, as its Material Override, a Surface Material Override or the mesh's own");
+    }
+
+    /// <summary>The name a material has in the file, adding it to the file's at its first use.</summary>
+    private string MaterialOf(
+        EgMaterial material,
+        string where)
+    {
+        if (m_materialNames.TryGetValue(material.GetInstanceId(), out string? known))
+            return known;
+
+        // Its Resource Name, else its file's name, else its id in the scene that holds it.
+        string path = material.ResourcePath;
+        int inScene = path.IndexOf("::", StringComparison.Ordinal);
+        string name = !string.IsNullOrEmpty(material.ResourceName) ? material.ResourceName
+            : inScene >= 0 ? path[(inScene + 2)..]
+            : Path.GetFileNameWithoutExtension(path);
+        if (string.IsNullOrEmpty(name))
+            throw new EgSceneException($"{where}: its material has no name; give it one (Resource > Name) or save it as a file");
+        if (m_materials.TryGetValue(name, out var other))
+        {
+            string from = string.IsNullOrEmpty(other.Source.ResourcePath) ? "another" : other.Source.ResourcePath;
+            throw new EgSceneException($"{where}: its material and {from} would both be the material \"{name}\"; rename one (Resource > Name)");
+        }
+
+        Color diffuse = material.Diffuse;
+        if (!(diffuse.R >= 0 && diffuse.R <= 1 && diffuse.G >= 0 && diffuse.G <= 1 && diffuse.B >= 0 && diffuse.B <= 1))
+            throw new EgSceneException($"{where}: the material \"{name}\" has a diffuse colour outside 0 to 1");
+        int shader = Array.IndexOf(Enum.GetValues<EgShader>(), material.EgShader);
+        if (shader < 0)
+            throw new EgSceneException($"{where}: the material \"{name}\" has no shader (Eg Shader is {(int)material.EgShader})");
+        var converted = new EgSceneMaterial
+        {
+            Name = name,
+            Shader = EgSceneMaterial.Shaders[shader],
+            Diffuse = [diffuse.R, diffuse.G, diffuse.B],
+            SpecularPower = material.SpecularPower,
+            FresnelFalloff = material.FresnelFalloff,
+            Texture = material.Texture == null ? null : material.TextureName,
+        };
+        Vector4[] custom = [material.P0, material.P1, material.P2, material.P3, material.P4, material.P5, material.P6, material.P7];
+        for (int i = 0; i < 8; ++i)
+            converted.Custom[i] = [custom[i].X, custom[i].Y, custom[i].Z, custom[i].W];
+
+        m_materialNames.Add(material.GetInstanceId(), name);
+        m_materials.Add(name, (material, converted));
+        return name;
+    }
+
+    /// <summary>
+    /// Refuses a material whose shader reads a vertex attribute the mesh is exported without:
+    /// - ShaderDTS lights by the normal, and with a texture reads the texture coordinates;
+    /// - ShaderVT reads the texture coordinates with a texture and the vertex colours without.
+    /// A custom shader's needs are not known here.
+    /// </summary>
+    private void CheckShader(
+        EgMaterial material,
+        string name,
+        string mesh,
+        string where)
+    {
+        EgMeshAttributes has = m_meshes.Attributes(mesh);
+        (EgMeshAttributes Attribute, string What)? needs = material.EgShader switch
+        {
+            EgShader.ShaderDTS when !has.HasFlag(EgMeshAttributes.Normal) => (EgMeshAttributes.Normal, "normals"),
+            EgShader.ShaderDTS or EgShader.ShaderVT when material.Texture != null && !has.HasFlag(EgMeshAttributes.ST0) => (EgMeshAttributes.ST0, "texture coordinates (ST0)"),
+            EgShader.ShaderVT when material.Texture == null && !has.HasFlag(EgMeshAttributes.Color) => (EgMeshAttributes.Color, "vertex colours"),
+            _ => null,
+        };
+        if (needs != null)
+            throw new EgSceneException($"{where}: the material \"{name}\" is {material.EgShader}, which needs {needs.Value.What}, and the mesh \"{mesh}\" is exported without them; tick them in {mesh}.tres or use another shader");
     }
 
     // A node's transform as the file has it: in endgame's axes (z up), not Godot's (EgAxes). It

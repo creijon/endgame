@@ -8,7 +8,8 @@ the file is, and through esc_dump, which is the engine's own loader (eg::scene::
 command. What is checked is that a mesh ends up where Godot would draw it: this file works out
 each node's place in the world from the numbers it wrote into the .tscn, with matrices, and the
 loader's nodes must be there. Then the rules for the three trees (the "dynamic" group, instanced
-scenes as prefabs), what is left out, and the scenes the exporter must refuse.
+scenes as prefabs), the materials (a drawable's own, an EgPrefab instance's over its prefab's,
+[t005]), what is left out, and the scenes the exporter must refuse.
 
 A .tscn is in Godot's axes, which have y up, and a .esc in endgame's, which have z up ([t107]):
 endgame() below is the turn between them, and "where Godot would draw it" is that place turned.
@@ -36,6 +37,17 @@ ESC_DUMP = os.environ.get("ESC_DUMP")
 
 # The meshes of the project that have an EgMeshExport resource, by the name that gives them.
 MESHES = {"pawn": "res://assets/models/pawn.obj", "chessboard": "res://assets/models/chessboard.obj"}
+
+# The project's materials that the scenes here use, by name, which is their file's: white and
+# black are ShaderDTS, which the pawn's normals are for, and board is ShaderVT, which the
+# chessboard's vertex colours are for.
+MATERIALS = {name: f"res://assets/materials/{name}.tres" for name in ("white", "black", "board")}
+OWN = {"pawn": "white", "chessboard": "board"}  # what a mesh node here is drawn in unless it says
+WHITE = {"nme": "white", "dif": [0.871, 0.847, 0.761], "spp": 16}
+BLACK = {"nme": "black", "dif": [0.227, 0.227, 0.259], "spp": 16}
+BOARD = {"nme": "board", "shd": "vt"}
+EG_MATERIAL = "res://addons/endgame/EgMaterial.cs"
+EG_PREFAB = "res://addons/endgame/EgPrefab.cs"
 
 
 def godot(*args):
@@ -113,10 +125,21 @@ def endgame(transform):
 
 # --- scenes ---
 
+class M:
+    """A material kept in the scene file that uses it: an EgMaterial with those properties, as
+    .tscn text, or with kind a material of Godot's own."""
+
+    def __init__(self, kind="EgMaterial", texture=None, **properties):
+        self.kind = kind
+        self.texture = texture  # the path of a texture
+        self.properties = properties
+
+
 class N:
     """A node of a Godot scene to be written."""
 
-    def __init__(self, name, *children, kind="Node3D", at=None, mesh=None, instance=None, groups=(), **properties):
+    def __init__(self, name, *children, kind="Node3D", at=None, mesh=None, instance=None, groups=(), material="own",
+                 **properties):
         self.name = name
         self.children = list(children)
         self.kind = "MeshInstance3D" if mesh and kind == "Node3D" else kind
@@ -124,25 +147,47 @@ class N:
         self.mesh = mesh  # a key of MESHES, or the text of a resource
         self.instance = instance  # the path of the scene it instances
         self.groups = groups
+        # A key of MATERIALS, an M, or None. A mesh's Material Override: left out, the one OWN
+        # gives its mesh. An instance's or an EgPrefab's Material: left out, none.
+        self.material = OWN.get(mesh, "white") if material == "own" and mesh else None if material == "own" else material
         self.properties = properties
 
 
 def tscn(root, editable=()):
     """The text of a scene file."""
-    resources, built_in, lines = {}, [], []
+    resources, built_in, kept, lines = {}, [], [], []
 
     def resource(kind, path):
         return resources.setdefault((kind, path), f"r{len(resources) + 1}")
+
+    def material(value):
+        if value in MATERIALS:
+            return f'ExtResource("{resource("ShaderMaterial", MATERIALS[value])}")'
+        if value not in kept:
+            kept.append(value)
+            text = [f'[sub_resource type="{"ShaderMaterial" if value.kind == "EgMaterial" else value.kind}" id="mat{len(kept) - 1}"]']
+            if value.kind == "EgMaterial":
+                text.append(f'script = ExtResource("{resource("Script", EG_MATERIAL)}")')
+            if value.texture:
+                text.append(f'Texture = ExtResource("{resource("Texture2D", value.texture)}")')
+            text += [f"{key} = {setting}" for key, setting in value.properties.items()]
+            built_in.append("\n".join(text))
+        return f'SubResource("mat{kept.index(value)}")'
 
     def write(node, parent):
         head = f'[node name="{node.name}"'
         if node.instance:
             head += f' parent="{parent}" instance=ExtResource("{resource("PackedScene", node.instance)}")'
         else:
-            head += f' type="{node.kind}"' + (f' parent="{parent}"' if parent is not None else "")
+            kind = "Node3D" if node.kind == "EgPrefab" else node.kind
+            head += f' type="{kind}"' + (f' parent="{parent}"' if parent is not None else "")
         if node.groups:
             head += " groups=[" + ", ".join(f'"{g}"' for g in node.groups) + "]"
         lines.append(head + "]")
+        if node.kind == "EgPrefab":
+            lines.append(f'script = ExtResource("{resource("Script", EG_PREFAB)}")')
+        if node.material is not None:
+            lines.append(f'{"material_override" if node.mesh else "Material"} = {material(node.material)}')
         if node.at is not None:
             rows, origin = node.at
             numbers = [v for row in rows for v in row] + list(origin)
@@ -154,7 +199,7 @@ def tscn(root, editable=()):
             built_in.append(f'[sub_resource type="{node.mesh}" id="m{len(built_in)}"]')
             lines.append(f'mesh = SubResource("m{len(built_in) - 1}")')
         for key, value in node.properties.items():
-            lines.append(f"{key} = {value}")
+            lines.append(f"{key} = {material(value) if isinstance(value, M) else value}")
         lines.append("")
         below = "." if parent is None else node.name if parent == "." else f"{parent}/{node.name}"
         for child in node.children:
@@ -178,8 +223,10 @@ def nodes_of(tree, parent=IDENTITY, path=""):
 
 
 def drawn(loaded):
-    """Everything the loader's scene draws, as (mesh, its transform in the world): the static tree
-    as it was baked, the dynamic tree walked down, and an instance's prefab under the instance."""
+    """Everything the loader's scene draws, as (mesh, its transform in the world, its material):
+    the static tree as it was baked, which has the prefabs' nodes where the instances were, and
+    the dynamic tree walked down, with an instance's prefab under the instance and in the
+    instance's material if it has one, the outermost instance's first."""
     out = []
     prefab = loaded["prefab"]
 
@@ -189,22 +236,20 @@ def drawn(loaded):
     def children(tree, index):
         return [i for i, node in enumerate(tree) if node["parent"] == index]
 
-    def walk(tree, index, parent):
+    def walk(tree, index, parent, material):
         node = tree[index]
         world = compose(parent, local(node))
         if node["type"] == "drawable":
-            out.append((node["mesh"], world))
+            out.append((node["mesh"], world, material or node["material"]))
         if node["type"] == "instance":
-            walk(prefab, node["prefab"], world)
+            walk(prefab, node["prefab"], world, material or node["material"])
         for child in children(tree, index):
-            walk(tree, child, world)
+            walk(tree, child, world, material)
 
     for node in loaded["static"]:
         if node["type"] == "drawable":
-            out.append((node["mesh"], local(node)))
-        if node["type"] == "instance":
-            walk(prefab, node["prefab"], local(node))
-    walk(loaded["dynamic"], 0, IDENTITY)
+            out.append((node["mesh"], local(node), node["material"]))
+    walk(loaded["dynamic"], 0, IDENTITY, None)
     return out
 
 
@@ -252,16 +297,19 @@ class GodotScene(unittest.TestCase):
         return json.loads(result.stdout)
 
     def assert_same_draws(self, loaded, expected, tolerance=SAME):
-        """The loader's scene draws the expected (mesh, transform) pairs, each once and no others.
-        The transforms are Godot's, as the test wrote them into its scenes."""
+        """The loader's scene draws the expected (mesh, transform) pairs, each once and no others,
+        and in the expected material where a third value gives one, else in the mesh's OWN. The
+        transforms are Godot's, as the test wrote them into its scenes."""
+        self.assertEqual([node["type"] for node in loaded["static"] if node["type"] == "instance"], [])
         left = drawn(loaded)
-        self.assertEqual(len(left), len(expected), [mesh for mesh, _ in left])
-        for mesh, world in expected:
+        self.assertEqual(len(left), len(expected), [mesh for mesh, _, _ in left])
+        for mesh, world, *material in expected:
             world = endgame(world)
-            best = min((i for i, (m, _) in enumerate(left) if m == mesh),
+            best = min((i for i, (m, _, _) in enumerate(left) if m == mesh),
                        key=lambda i: furthest(left[i][1], world), default=None)
             self.assertIsNotNone(best, mesh)
             self.assertLess(furthest(left[best][1], world), tolerance, (mesh, world, left[best][1]))
+            self.assertEqual(left[best][2], material[0] if material else OWN[mesh], (mesh, world))
             del left[best]
 
     # --- the file ---
@@ -274,10 +322,14 @@ class GodotScene(unittest.TestCase):
         _, text, _ = self.export("small", root)
         # Godot's (4, 0, -2.5) and quarter turn about y are endgame's (4, 2.5, 0) and one about z.
         self.assertEqual(text, """{
+"material": [
+ {"nme": "white", "dif": [0.871, 0.847, 0.761], "spp": 16},
+ {"nme": "board", "shd": "vt"}
+],
 "static": {"nme": "Table", "chl": [
- {"nme": "Board", "typ": "drawable", "msh": "chessboard", "dsp": 1},
+ {"nme": "Board", "typ": "drawable", "msh": "chessboard", "mat": "board", "dsp": 1},
  {"nme": "Stack", "pos": [4, 2.5, 0], "rot": [0, 0, 0.707107, 0.707107], "scl": 2, "chl": [
-  {"nme": "Pawn", "typ": "drawable", "msh": "pawn", "dsp": 1, "pos": [1, 0, 1], "scl": 0.5, "flg": ["hidden"]}
+  {"nme": "Pawn", "typ": "drawable", "msh": "pawn", "mat": "white", "dsp": 1, "pos": [1, 0, 1], "scl": 0.5, "flg": ["hidden"]}
  ]}
 ]}
 }
@@ -293,7 +345,8 @@ class GodotScene(unittest.TestCase):
         self.write("named_pawn", N("Pawn", mesh="pawn"))
         root = N("Table", N("Board", mesh="chessboard"), N("A", instance=os.path.join(self.tmp, "named_pawn.tscn")))
         scene, text, _ = self.export("nameless", root, "--no-names")
-        self.assertEqual(text.count('"nme"'), 1)
+        self.assertEqual(text.count('"nme"'), 3)  # the prefab's and the two materials': what the file refers to
+        self.assertEqual(scene["material"], [WHITE, BOARD])
         self.assertEqual(scene["prefab"]["chl"][0]["nme"], "named_pawn")
         self.assertEqual(scene["static"]["chl"][1], {"typ": "instance", "ref": "named_pawn"})
         self.load("nameless")
@@ -412,8 +465,8 @@ class GodotScene(unittest.TestCase):
 
         # The prefabs: the one that is instanced by the other first, each once, the roots at home.
         self.assertEqual(scene["prefab"], {"chl": [
-            {"nme": "pawn", "typ": "drawable", "msh": "pawn", "dsp": 6, "chl": [
-                {"typ": "drawable", "msh": "chessboard", "dsp": 1, "pos": [0.5, 0, 2], "rot": [0, -0.173648, 0, 0.984808], "scl": 0.25}]},
+            {"nme": "pawn", "typ": "drawable", "msh": "pawn", "mat": "white", "dsp": 6, "chl": [
+                {"typ": "drawable", "msh": "chessboard", "mat": "board", "dsp": 1, "pos": [0.5, 0, 2], "rot": [0, -0.173648, 0, 0.984808], "scl": 0.25}]},
             {"nme": "pair", "chl": [
                 {"typ": "instance", "ref": "pawn"},
                 {"typ": "instance", "ref": "pawn", "pos": [3, -1, 0], "rot": [0, 0, 1, 0], "scl": 0.5}]}]})
@@ -436,8 +489,11 @@ class GodotScene(unittest.TestCase):
         in_half = lambda t: compose(half, t)  # noqa: E731
         expected = (pair_at(in_half(a)) + pawn_at(in_half(b)) + [("pawn", compose(in_half(b), rider))]
                     + pawn_at(in_half(own)) + pair_at(in_half(place((0, 9, 0)))) + pawn_at(in_half(place((0, 0, 30)))))
+        # The loader puts a static instance's prefab in its place: the pair's five nodes for A,
+        # the pawn's two for B, AsFiled and Shy, and B's Rider after them.
         loaded = self.load("prefabs")
-        self.assertEqual((len(loaded["static"]), len(loaded["dynamic"]), len(loaded["prefab"])), (7, 2, 6))
+        self.assertEqual((len(loaded["static"]), len(loaded["dynamic"]), len(loaded["prefab"])), (14, 2, 6))
+        self.assertEqual([node["flags"] for node in loaded["static"]], [0] * 12 + [1] * 2)  # Shy's, both hidden
         self.assert_same_draws(loaded, expected)
 
     def test_editable_children_are_exported_in_place(self):
@@ -463,6 +519,112 @@ class GodotScene(unittest.TestCase):
         self.assertNotIn("dynamic", scene)
         self.assertEqual(len(scene["prefab"]["chl"][0]["chl"]), 1)
 
+    # --- materials ---
+
+    def test_materials_are_written_with_the_scene(self):
+        """The materials the scene's drawables are drawn in, each once, in shader order and then
+        by name: a material's name is its Resource Name, else its file's, else its id in the
+        scene file that keeps it."""
+        red = M(resource_name='"red"', Diffuse="Color(1, 0.5, 0.25, 1)", SpecularPower=40, FresnelFalloff=0.25)
+        plain = M()
+        glow = M(resource_name='"glow"', EgShader=17, texture="res://assets/textures/uvmapping.png",
+                 P0="Vector4(1, 2, 3, 4)", P7="Vector4(0, 0, 0, 0.5)")
+        root = N("Table",
+                 N("A", mesh="pawn", material=red),
+                 N("B", mesh="pawn", material=plain),
+                 N("C", mesh="chessboard", material=glow),  # a custom shader's needs are its own
+                 N("D", mesh="pawn", material=red),
+                 N("E", mesh="chessboard"),
+                 N("F", mesh="pawn", material=None, **{"surface_material_override/0": glow}))
+        scene, _, _ = self.export("materials", root)
+        self.assertEqual(list(scene), ["material", "static"])
+        self.assertEqual(scene["material"], [
+            {"nme": "mat1"},
+            {"nme": "red", "dif": [1, 0.5, 0.25], "spp": 40, "frs": 0.25},
+            BOARD,
+            {"nme": "glow", "shd": "shader01", "tex": "uvmapping", "p0": [1, 2, 3, 4], "p7": [0, 0, 0, 0.5]}])
+        self.assertEqual([node["mat"] for node in scene["static"]["chl"]], ["red", "mat1", "glow", "red", "board", "glow"])
+
+        loaded = self.load("materials")
+        self.assertEqual([(m["name"], m["shader"], m["texture"]) for m in loaded["materials"]],
+                         [("mat1", "dts", ""), ("red", "dts", ""), ("board", "vt", ""), ("glow", "shader01", "uvmapping")])
+        red_loaded, glow_loaded = loaded["materials"][1], loaded["materials"][3]
+        self.assertEqual((red_loaded["diffuse"], red_loaded["specularPower"], red_loaded["fresnelFalloff"]), ([1, 0.5, 0.25], 40, 0.25))
+        self.assertEqual(glow_loaded["custom"], [[1, 2, 3, 4]] + [[0, 0, 0, 0]] * 6 + [[0, 0, 0, 0.5]])
+        self.assertEqual([node.get("material") for node in loaded["static"]], [None, "red", "mat1", "glow", "red", "board", "glow"])
+
+    def test_an_instance_of_a_prefab_can_have_a_material(self):
+        """The Material of an EgPrefab, set on a node that instances its scene, is the instance's
+        "mat". Every mesh of the prefab is drawn in it, the outermost instance's first, and what
+        the scene added under the instance is not."""
+        stand = place((0.5, 2, 0), scale=0.25)
+        self.write("mat/pawn", N("Pawn", N("Body", N("Stand", mesh="pawn", at=stand, material="black"), mesh="pawn"),
+                                 kind="EgPrefab"))
+        pawn = os.path.join(self.tmp, "mat", "pawn.tscn")
+        right_at = place((3, 0, 1), degrees=180, scale=0.5)
+        self.write("mat/pair", N("Pair", N("Left", instance=pawn, at=IDENTITY),
+                                 N("Right", instance=pawn, at=right_at, material="black"), kind="EgPrefab"))
+        pair = os.path.join(self.tmp, "mat", "pair.tscn")
+
+        red = M(resource_name='"red"', Diffuse="Color(1, 0, 0, 1)")
+        a, b, c, d = (place((x, 0, 0), degrees=x) for x in (10, 20, 30, 40))
+        e, f = place((0, 0, 50), scale=2), place((0, 0, 60))
+        rider = place((0, 4, 0))
+        root = N("Table",
+                 N("Plain", instance=pawn, at=a),
+                 N("Black", N("Rider", mesh="pawn", at=rider), instance=pawn, at=b, material="black"),
+                 N("Pair", instance=pair, at=c),
+                 N("RedPair", instance=pair, at=d, material=red),
+                 N("Mover", instance=pair, at=e, material=red, groups=["dynamic"]),
+                 N("Walker", instance=pawn, at=f, groups=["dynamic"]))
+        scene, _, _ = self.export("overrides", root)
+
+        self.assertEqual(scene["material"], [BLACK, {"nme": "red", "dif": [1, 0, 0]}, WHITE])
+        self.assertEqual(scene["prefab"], {"chl": [
+            {"nme": "pawn", "chl": [
+                {"typ": "drawable", "msh": "pawn", "mat": "white", "dsp": 1, "chl": [
+                    {"typ": "drawable", "msh": "pawn", "mat": "black", "dsp": 1, "pos": [0.5, 0, 2], "scl": 0.25}]}]},
+            {"nme": "pair", "chl": [
+                {"typ": "instance", "ref": "pawn"},
+                {"typ": "instance", "ref": "pawn", "mat": "black", "pos": [3, -1, 0], "rot": [0, 0, 1, 0], "scl": 0.5}]}]})
+        self.assertEqual([(node["nme"], node["ref"], node.get("mat")) for node in scene["static"]["chl"]],
+                         [("Plain", "pawn", None), ("Black", "pawn", "black"), ("Pair", "pair", None), ("RedPair", "pair", "red")])
+        self.assertEqual([(node["nme"], node["ref"], node.get("mat")) for node in scene["dynamic"]["chl"]],
+                         [("Mover", "pair", "red"), ("Walker", "pawn", None)])
+
+        def pawn_at(world, body="white", standing="black"):
+            return [("pawn", world, body), ("pawn", compose(world, stand), standing)]
+
+        def pair_at(world, material=None):
+            return (pawn_at(world, material or "white", material or "black")
+                    + pawn_at(compose(world, right_at), material or "black", material or "black"))
+
+        expected = (pawn_at(a) + pawn_at(b, "black", "black") + [("pawn", compose(b, rider), "white")]
+                    + pair_at(c) + pair_at(d, "red") + pair_at(e, "red") + pawn_at(f))
+        loaded = self.load("overrides")
+        # Static: the pawn's 3 nodes for Plain and for Black, with its Rider, and the pair's 7 twice.
+        self.assertEqual((len(loaded["static"]), len(loaded["dynamic"]), len(loaded["prefab"])), (22, 3, 7))
+        self.assert_same_draws(loaded, expected)
+
+    def test_a_prefabs_material_reaches_nodes_exported_in_place(self):
+        """An EgPrefab whose nodes are in the tree they are exported to, with Editable Children or
+        as the scene's root, gives them its Material itself: there is no instance to hold it."""
+        self.write("place/pawn", N("Pawn", N("Body", N("Stand", mesh="pawn", material="black"), mesh="pawn"), kind="EgPrefab"))
+        pawn = os.path.join(self.tmp, "place", "pawn.tscn")
+        root = N("Table",
+                 N("Opened", N("Extra", mesh="pawn"), instance=pawn, material="black"),
+                 N("Shut", instance=pawn, material="black"))
+        scene, _, printed = self.export("opened", root, editable=["Opened"])
+        self.assertIn("prefabs pawn x1", printed)
+        found = {path: node.get("mat") for path, node, _ in nodes_of(scene["static"])}
+        self.assertEqual(found, {"Table": None, "Table/Opened": None, "Table/Opened/Body": "black",
+                                 "Table/Opened/Body/Stand": "black", "Table/Opened/Extra": "white", "Table/Shut": "black"})
+        self.assertEqual(scene["static"]["chl"][0].get("typ", "empty"), "empty")
+
+        scene, _, _ = self.export("as_root", N("Pawn", N("Body", mesh="pawn"), kind="EgPrefab", material="black"))
+        self.assertEqual(scene["material"], [BLACK])
+        self.assertEqual(scene["static"]["chl"], [{"nme": "Body", "typ": "drawable", "msh": "pawn", "mat": "black", "dsp": 1}])
+
     # --- what a node becomes ---
 
     def test_what_is_exported_and_what_is_left_out(self):
@@ -478,7 +640,7 @@ class GodotScene(unittest.TestCase):
         self.assertEqual(scene["static"], {"nme": "Level", "chl": [
             {"nme": "Marker"},
             {"nme": "Camera", "pos": [0, 0, 2], "chl": [{"nme": "Target", "pos": [0, 5, 0]}]},
-            {"nme": "Layered", "typ": "drawable", "msh": "pawn", "dsp": 32769}]})
+            {"nme": "Layered", "typ": "drawable", "msh": "pawn", "mat": "white", "dsp": 32769}]})
         self.assertIn("exported as empty nodes: 1 Camera3D", printed)
         self.assertIn("left out, with nothing in them to export: 1 DirectionalLight3D, 1 MeshInstance3D, 1 Timer", printed)
         self.assertIn("warning: ", printed)
@@ -544,6 +706,26 @@ class GodotScene(unittest.TestCase):
         finally:
             del MESHES["box"]
 
+        # Materials: a drawable has an EgMaterial, whose shader its mesh has the attributes for.
+        fails("a drawable needs an EgMaterial", "bare", table(N("Pawn", mesh="pawn", material=None)), "Table/Side/Pawn")
+        fails("has a StandardMaterial3D for its material", "standard",
+              table(N("Pawn", mesh="pawn", material=M("StandardMaterial3D"))), "Table/Side/Pawn")
+        fails('the material "board" is ShaderVT, which needs vertex colours, and the mesh "pawn" is exported without them',
+              "uncoloured", table(N("Pawn", mesh="pawn", material="board")), "Table/Side/Pawn")
+        fails('the material "white" is ShaderDTS, which needs normals, and the mesh "chessboard" is exported without them',
+              "unlit", table(N("Board", mesh="chessboard", material="white")), "Table/Side/Board")
+        fails("which needs texture coordinates (ST0)", "unmapped",
+              table(N("Pawn", mesh="pawn", material=M(texture="res://assets/textures/uvmapping.png"))), "Table/Side/Pawn")
+        fails("has a diffuse colour outside 0 to 1", "bright",
+              table(N("Pawn", mesh="pawn", material=M(Diffuse="Color(2, 0, 0, 1)"))), "Table/Side/Pawn")
+        fails('would both be the material "red"', "namesakes",
+              N("Table", N("A", mesh="pawn", material=M(resource_name='"red"')),
+                N("B", mesh="pawn", material=M(resource_name='"red"'))), "Table/B")
+        # An instance's material is drawn on its prefab's meshes, which have to take it too.
+        self.write("lit/pawn", N("Pawn", N("Body", mesh="pawn"), kind="EgPrefab"))
+        fails('the material "board" is ShaderVT, which needs vertex colours, and the mesh "pawn" is exported without them',
+              "repainted", N("Table", N("A", instance=os.path.join(self.tmp, "lit", "pawn.tscn"), material="board")), "Table/A")
+
         self.write("one/pawn", N("Pawn", mesh="pawn"))
         self.write("two/pawn", N("Pawn", mesh="chessboard"))
         fails('would both be the prefab "pawn"', "twins",
@@ -561,63 +743,83 @@ class GodotScene(unittest.TestCase):
 
     def test_project_export(self):
         """The project's chess scene: what make assets writes names meshes that were exported with
-        it, has every piece on the square its name says, and loads. Then the one-node scenes of
-        s02_clipping and s04_bunny."""
+        it, has every piece on the square its name says and in its side's material, and loads.
+        Then the one-node scenes of s02_clipping and s04_bunny, and the paddock."""
         out = os.path.join(self.tmp, "export")
         result = godot("export", "--out", out)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("1 texture, 10 meshes and 4 scenes exported", result.stdout)
         with open(os.path.join(out, "chess.esc")) as inp:
             scene = json.load(inp)
-        self.assertEqual(list(scene), ["static"])  # nothing moves, and nothing is instanced
-        nodes = {path: (node, world) for path, node, world in nodes_of(scene["static"])}
-        named = {node["msh"] for node, _ in nodes.values() if "msh" in node}
+        self.assertEqual(list(scene), ["material", "prefab", "static", "dynamic"])
+        self.assertEqual(scene["material"], [BLACK, WHITE, BOARD])
+        # The pawn is a prefab, pawn.tscn, and white.
+        self.assertEqual(scene["prefab"], {"chl": [
+            {"nme": "pawn", "chl": [{"typ": "drawable", "msh": "pawn", "mat": "white", "dsp": 1}]}]})
+        named = {node["msh"] for tree in ("static", "dynamic", "prefab") for _, node, _ in nodes_of(scene[tree]) if "msh" in node}
         self.assertEqual(named, {"chessboard", "pawn", "rook", "knight", "bishop", "queen", "king"})
         for mesh in named:
             self.assertTrue(os.path.exists(os.path.join(out, mesh + ".ems")), mesh)
 
-        # The board is on render layer 1, white's pieces on layer 2 and black's on layer 3: the
-        # dispatch masks 1, 2 and 4, which is all that tells s05_chessboard how to draw a node.
+        nodes = {path: (node, world) for path, node, world in nodes_of(scene["static"])}
         self.assertEqual(nodes.pop("Chess")[0], scene["static"])
         board, world = nodes.pop("Chess/Board")
-        self.assertEqual((board["typ"], board["msh"], board["dsp"]), ("drawable", "chessboard", 1))
+        self.assertEqual((board["typ"], board["msh"], board["mat"], board["dsp"]), ("drawable", "chessboard", "board", 1))
         self.assertLess(furthest(world, IDENTITY), SAME)
+        # The pawns on the e file are in the "dynamic" group: s05_chessboard moves them.
+        moving = {node["nme"]: (node, world) for _, node, world in nodes_of(scene["dynamic"]) if "nme" in node}
+        self.assertEqual(sorted(moving), ["PawnE2", "PawnE7"])
 
         # A piece is on the square in its name: files a to h along x, ranks 1 to 8 along y (in
         # Godot towards -z), squares of 6, the board's middle at the origin, on the ground at
         # z = 0. White faces +y and black -y, and a knight, which the model has looking along +x,
         # is turned a quarter more about z to face across.
+        # - a back-rank piece is a drawable in its side's material;
+        # - a pawn is an instance of the prefab, and black's have the material that replaces its.
         back = ["rook", "knight", "bishop", "queen", "king", "bishop", "knight", "rook"]
-        for side, dispatch, ranks, facing in (("White", 2, (1, 2), 0.0), ("Black", 4, (8, 7), 180.0)):
+        for side, material, ranks, facing in (("White", "white", (1, 2), 0.0), ("Black", "black", (8, 7), 180.0)):
             self.assertEqual(nodes.pop("Chess/" + side)[0].get("typ", "empty"), "empty")
             for rank, meshes in zip(ranks, (back, ["pawn"] * 8)):
                 for file, mesh in enumerate(meshes):
-                    path = "Chess/%s/%s%s%d" % (side, mesh.capitalize(), "ABCDEFGH"[file], rank)
-                    node, world = nodes.pop(path)
-                    self.assertEqual((node["typ"], node["msh"], node["dsp"]), ("drawable", mesh, dispatch), path)
+                    name = "%s%s%d" % (mesh.capitalize(), "ABCDEFGH"[file], rank)
+                    node, world = moving.pop(name) if name in moving else nodes.pop("Chess/%s/%s" % (side, name))
+                    if mesh == "pawn":
+                        self.assertEqual((node["typ"], node["ref"], node.get("mat")),
+                                         ("instance", "pawn", None if side == "White" else "black"), name)
+                    else:
+                        self.assertEqual((node["typ"], node["msh"], node["mat"], node["dsp"]), ("drawable", mesh, material, 1), name)
                     turned = facing + (90.0 if mesh == "knight" else 0.0)
                     there = (turn((0.0, 0.0, 1.0), turned), ((file - 3.5) * 6.0, (rank - 4.5) * 6.0, 0.0))
-                    self.assertLess(furthest(world, there), SAME, path)
+                    self.assertLess(furthest(world, there), SAME, name)
         self.assertEqual(nodes, {})
+        self.assertEqual(moving, {})
 
         # One drawable each, its mesh where the mesh's own space puts it.
-        for name, mesh in (("clipping", "checkerboard"), ("bunny", "stanford-bunny")):
+        for name, mesh, material in (("clipping", "checkerboard", "board"), ("bunny", "stanford-bunny", "bunny")):
             with open(os.path.join(out, name + ".esc")) as inp:
                 scene = json.load(inp)
-            self.assertEqual(list(scene), ["static"], name)
+            self.assertEqual(list(scene), ["material", "static"], name)
+            self.assertEqual([m["nme"] for m in scene["material"]], [material], name)
             drawables = [(node, world) for _, node, world in nodes_of(scene["static"]) if node.get("typ") == "drawable"]
             self.assertEqual(len(drawables), 1, name)
             node, world = drawables[0]
-            self.assertEqual((node["msh"], node["dsp"]), (mesh, 1), name)
+            self.assertEqual((node["msh"], node["mat"], node["dsp"]), (mesh, material, 1), name)
             self.assertLess(furthest(world, IDENTITY), SAME, name)
             self.assertTrue(os.path.exists(os.path.join(out, mesh + ".ems")), mesh)
 
+        # The loader: 14 static pawns as the prefab's two nodes each, the other two as instances.
         shutil.copy(os.path.join(out, "chess.esc"), os.path.join(self.tmp, "chess.esc"))
         loaded = self.load("chess")
-        self.assertEqual((len(loaded["static"]), len(loaded["dynamic"]), len(loaded["prefab"])), (36, 1, 1))
-        draws = sorted(mesh for mesh, _ in drawn(loaded))
-        self.assertEqual(draws, ["bishop"] * 4 + ["chessboard"] + ["king"] * 2 + ["knight"] * 4 + ["pawn"] * 16 + ["queen"] * 2 + ["rook"] * 4)
-        self.assertEqual(sorted(node["dispatch"] for node in loaded["static"]), [0] * 3 + [1] + [2] * 16 + [4] * 16)
+        self.assertEqual((len(loaded["static"]), len(loaded["dynamic"]), len(loaded["prefab"])), (48, 3, 3))
+        self.assertEqual(sorted((mesh, material) for mesh, _, material in drawn(loaded)),
+                         sorted([("chessboard", "board")] + [(mesh, side) for side in ("white", "black") for mesh in back + ["pawn"] * 8]))
+        self.assertEqual(sorted(node["dispatch"] for node in loaded["static"]), [0] * 17 + [1] * 31)
+
+        shutil.copy(os.path.join(out, "paddock.esc"), os.path.join(self.tmp, "paddock.esc"))
+        loaded = self.load("paddock")
+        self.assertEqual((len(loaded["static"]), len(loaded["dynamic"]), len(loaded["prefab"])), (7, 2, 2))
+        self.assertEqual(sorted((mesh, material) for mesh, _, material in drawn(loaded)),
+                         [("checkerboard", "board")] + [("cow", "cow")] * 4 + [("stanford-bunny", "bunny")])
 
 
 if __name__ == "__main__":

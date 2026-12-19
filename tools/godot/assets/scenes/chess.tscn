@@ -1,226 +1,161 @@
 [gd_scene load_steps=11 format=3]
 
 [ext_resource type="ArrayMesh" path="res://assets/models/chessboard.obj" id="1_board"]
-[ext_resource type="ArrayMesh" path="res://assets/models/pawn.obj" id="2_pawn"]
 [ext_resource type="ArrayMesh" path="res://assets/models/rook.obj" id="3_rook"]
 [ext_resource type="ArrayMesh" path="res://assets/models/knight.obj" id="4_knight"]
 [ext_resource type="ArrayMesh" path="res://assets/models/bishop.obj" id="5_bishop"]
 [ext_resource type="ArrayMesh" path="res://assets/models/queen.obj" id="6_queen"]
 [ext_resource type="ArrayMesh" path="res://assets/models/king.obj" id="7_king"]
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_board"]
-vertex_color_use_as_albedo = true
-vertex_color_is_srgb = true
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_white"]
-albedo_color = Color(0.95, 0.95, 0.92, 1)
-roughness = 0.5
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_black"]
-albedo_color = Color(0.04, 0.04, 0.05, 1)
-roughness = 0.35
+[ext_resource type="PackedScene" path="res://assets/scenes/pawn.tscn" id="8_pawn"]
+[ext_resource type="ShaderMaterial" path="res://assets/materials/board.tres" id="9_board"]
+[ext_resource type="ShaderMaterial" path="res://assets/materials/white.tres" id="10_white"]
+[ext_resource type="ShaderMaterial" path="res://assets/materials/black.tres" id="11_black"]
 
 [node name="Chess" type="Node3D"]
 
 [node name="Board" type="MeshInstance3D" parent="."]
-material_override = SubResource("StandardMaterial3D_board")
+material_override = ExtResource("9_board")
 mesh = ExtResource("1_board")
 
 [node name="White" type="Node3D" parent="."]
 
 [node name="RookA1" type="MeshInstance3D" parent="White"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -21, 0, 21)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
+material_override = ExtResource("10_white")
 mesh = ExtResource("3_rook")
 
 [node name="KnightB1" type="MeshInstance3D" parent="White"]
 transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -15, 0, 21)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
+material_override = ExtResource("10_white")
 mesh = ExtResource("4_knight")
 
 [node name="BishopC1" type="MeshInstance3D" parent="White"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, 21)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
+material_override = ExtResource("10_white")
 mesh = ExtResource("5_bishop")
 
 [node name="QueenD1" type="MeshInstance3D" parent="White"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, 21)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
+material_override = ExtResource("10_white")
 mesh = ExtResource("6_queen")
 
 [node name="KingE1" type="MeshInstance3D" parent="White"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 21)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
+material_override = ExtResource("10_white")
 mesh = ExtResource("7_king")
 
 [node name="BishopF1" type="MeshInstance3D" parent="White"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, 21)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
+material_override = ExtResource("10_white")
 mesh = ExtResource("5_bishop")
 
 [node name="KnightG1" type="MeshInstance3D" parent="White"]
 transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 15, 0, 21)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
+material_override = ExtResource("10_white")
 mesh = ExtResource("4_knight")
 
 [node name="RookH1" type="MeshInstance3D" parent="White"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 21, 0, 21)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
+material_override = ExtResource("10_white")
 mesh = ExtResource("3_rook")
 
-[node name="PawnA2" type="MeshInstance3D" parent="White"]
+[node name="PawnA2" parent="White" instance=ExtResource("8_pawn")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -21, 0, 15)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
-mesh = ExtResource("2_pawn")
 
-[node name="PawnB2" type="MeshInstance3D" parent="White"]
+[node name="PawnB2" parent="White" instance=ExtResource("8_pawn")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15, 0, 15)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
-mesh = ExtResource("2_pawn")
 
-[node name="PawnC2" type="MeshInstance3D" parent="White"]
+[node name="PawnC2" parent="White" instance=ExtResource("8_pawn")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, 15)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
-mesh = ExtResource("2_pawn")
 
-[node name="PawnD2" type="MeshInstance3D" parent="White"]
+[node name="PawnD2" parent="White" instance=ExtResource("8_pawn")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, 15)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
-mesh = ExtResource("2_pawn")
 
-[node name="PawnE2" type="MeshInstance3D" parent="White"]
+[node name="PawnE2" parent="White" groups=["dynamic"] instance=ExtResource("8_pawn")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 15)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
-mesh = ExtResource("2_pawn")
 
-[node name="PawnF2" type="MeshInstance3D" parent="White"]
+[node name="PawnF2" parent="White" instance=ExtResource("8_pawn")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, 15)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
-mesh = ExtResource("2_pawn")
 
-[node name="PawnG2" type="MeshInstance3D" parent="White"]
+[node name="PawnG2" parent="White" instance=ExtResource("8_pawn")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15, 0, 15)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
-mesh = ExtResource("2_pawn")
 
-[node name="PawnH2" type="MeshInstance3D" parent="White"]
+[node name="PawnH2" parent="White" instance=ExtResource("8_pawn")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 21, 0, 15)
-layers = 2
-material_override = SubResource("StandardMaterial3D_white")
-mesh = ExtResource("2_pawn")
 
 [node name="Black" type="Node3D" parent="."]
 
 [node name="RookA8" type="MeshInstance3D" parent="Black"]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -21, 0, -21)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
+material_override = ExtResource("11_black")
 mesh = ExtResource("3_rook")
 
 [node name="KnightB8" type="MeshInstance3D" parent="Black"]
 transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, -15, 0, -21)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
+material_override = ExtResource("11_black")
 mesh = ExtResource("4_knight")
 
 [node name="BishopC8" type="MeshInstance3D" parent="Black"]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -9, 0, -21)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
+material_override = ExtResource("11_black")
 mesh = ExtResource("5_bishop")
 
 [node name="QueenD8" type="MeshInstance3D" parent="Black"]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -3, 0, -21)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
+material_override = ExtResource("11_black")
 mesh = ExtResource("6_queen")
 
 [node name="KingE8" type="MeshInstance3D" parent="Black"]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 3, 0, -21)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
+material_override = ExtResource("11_black")
 mesh = ExtResource("7_king")
 
 [node name="BishopF8" type="MeshInstance3D" parent="Black"]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 9, 0, -21)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
+material_override = ExtResource("11_black")
 mesh = ExtResource("5_bishop")
 
 [node name="KnightG8" type="MeshInstance3D" parent="Black"]
 transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 15, 0, -21)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
+material_override = ExtResource("11_black")
 mesh = ExtResource("4_knight")
 
 [node name="RookH8" type="MeshInstance3D" parent="Black"]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 21, 0, -21)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
+material_override = ExtResource("11_black")
 mesh = ExtResource("3_rook")
 
-[node name="PawnA7" type="MeshInstance3D" parent="Black"]
+[node name="PawnA7" parent="Black" instance=ExtResource("8_pawn")]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -21, 0, -15)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
-mesh = ExtResource("2_pawn")
+Material = ExtResource("11_black")
 
-[node name="PawnB7" type="MeshInstance3D" parent="Black"]
+[node name="PawnB7" parent="Black" instance=ExtResource("8_pawn")]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -15, 0, -15)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
-mesh = ExtResource("2_pawn")
+Material = ExtResource("11_black")
 
-[node name="PawnC7" type="MeshInstance3D" parent="Black"]
+[node name="PawnC7" parent="Black" instance=ExtResource("8_pawn")]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -9, 0, -15)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
-mesh = ExtResource("2_pawn")
+Material = ExtResource("11_black")
 
-[node name="PawnD7" type="MeshInstance3D" parent="Black"]
+[node name="PawnD7" parent="Black" instance=ExtResource("8_pawn")]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -3, 0, -15)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
-mesh = ExtResource("2_pawn")
+Material = ExtResource("11_black")
 
-[node name="PawnE7" type="MeshInstance3D" parent="Black"]
+[node name="PawnE7" parent="Black" groups=["dynamic"] instance=ExtResource("8_pawn")]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 3, 0, -15)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
-mesh = ExtResource("2_pawn")
+Material = ExtResource("11_black")
 
-[node name="PawnF7" type="MeshInstance3D" parent="Black"]
+[node name="PawnF7" parent="Black" instance=ExtResource("8_pawn")]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 9, 0, -15)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
-mesh = ExtResource("2_pawn")
+Material = ExtResource("11_black")
 
-[node name="PawnG7" type="MeshInstance3D" parent="Black"]
+[node name="PawnG7" parent="Black" instance=ExtResource("8_pawn")]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 15, 0, -15)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
-mesh = ExtResource("2_pawn")
+Material = ExtResource("11_black")
 
-[node name="PawnH7" type="MeshInstance3D" parent="Black"]
+[node name="PawnH7" parent="Black" instance=ExtResource("8_pawn")]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 21, 0, -15)
-layers = 4
-material_override = SubResource("StandardMaterial3D_black")
-mesh = ExtResource("2_pawn")
+Material = ExtResource("11_black")
 
 [node name="Camera" type="Camera3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.7961783, 0.6050955, 0, -0.6050955, 0.7961783, 0, 38, 50)

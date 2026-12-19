@@ -48,8 +48,11 @@ public sealed class EgSceneNode
     /// <summary>"msh", a drawable's: the mesh's name in the mesh table.</summary>
     public string? Mesh { get; set; }
 
-    /// <summary>"drw", a drawable's: the Drawable index, 16 bits.</summary>
-    public int Drawable { get; set; }
+    /// <summary>
+    /// "mat": the name of one of the file's materials. A drawable's own, or an instance's, which
+    /// then replaces the material of every drawable of its prefab; an instance may have none.
+    /// </summary>
+    public string? Material { get; set; }
 
     /// <summary>"ref", an instance's: the name of a node of the prefab tree.</summary>
     public string? Prefab { get; set; }
@@ -58,9 +61,48 @@ public sealed class EgSceneNode
     public List<EgSceneNode> Children { get; } = new();
 }
 
-/// <summary>A .esc file: the root nodes of its three trees.</summary>
+/// <summary>
+/// A material of a .esc file as plain values: EgMaterial's properties ([t006]), which
+/// eg::scene::Resolver::Material holds when the file is loaded.
+/// </summary>
+public sealed class EgSceneMaterial
+{
+    /// <summary>The names "shd" can have: the shader slots, in the order of their numbers.</summary>
+    public static readonly string[] Shaders =
+    [
+        "dts", "vt",
+        "shader00", "shader01", "shader02", "shader03", "shader04", "shader05", "shader06", "shader07",
+        "shader08", "shader09", "shader0a", "shader0b", "shader0c", "shader0d", "shader0e", "shader0f",
+    ];
+
+    /// <summary>"nme": what a node's "mat" names it by.</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>"shd": one of Shaders.</summary>
+    public string Shader { get; set; } = "dts";
+
+    /// <summary>"dif": red, green and blue, 0 to 1.</summary>
+    public float[] Diffuse { get; set; } = [1, 1, 1];
+
+    /// <summary>"spp": the highlight's exponent, 0 to 255, 0 for no highlight.</summary>
+    public float SpecularPower { get; set; }
+
+    /// <summary>"frs": 0 to 1.</summary>
+    public float FresnelFalloff { get; set; }
+
+    /// <summary>"tex": the texture's name, as its .etx file is named.</summary>
+    public string? Texture { get; set; }
+
+    /// <summary>"p0" to "p7": four numbers each, for a custom shader.</summary>
+    public float[][] Custom { get; } = [new float[4], new float[4], new float[4], new float[4], new float[4], new float[4], new float[4], new float[4]];
+}
+
+/// <summary>A .esc file: its materials and the root nodes of its three trees.</summary>
 public sealed class EgSceneFile
 {
+    /// <summary>"material", in the order the loader numbers them: by shader, so a dispatch list has one run of each.</summary>
+    public List<EgSceneMaterial> Materials { get; } = new();
+
     public EgSceneNode Static { get; set; } = new();
 
     public EgSceneNode Dynamic { get; set; } = new();
@@ -74,6 +116,7 @@ public readonly record struct EgSceneInfo(
     int DynamicNodes,
     int PrefabNodes,
     int Prefabs,
+    int Materials,
     int Bytes)
 {
     public string Describe(
@@ -81,6 +124,7 @@ public readonly record struct EgSceneInfo(
         string destination)
     {
         return $"{source}: {StaticNodes} static, {DynamicNodes} dynamic and {PrefabNodes} prefab nodes, "
-             + $"{Prefabs} prefab{(Prefabs == 1 ? "" : "s")} -> {destination} ({Bytes} bytes)";
+             + $"{Prefabs} prefab{(Prefabs == 1 ? "" : "s")}, {Materials} material{(Materials == 1 ? "" : "s")}"
+             + $" -> {destination} ({Bytes} bytes)";
     }
 }

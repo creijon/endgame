@@ -40,7 +40,7 @@ public enum EgShader
 /// - a custom slot: as ShaderVT, until the slot has a preview of its own
 /// The light is the project's shader globals eg_to_light, eg_light_color and eg_ambient_color.
 /// A ShaderMaterial only so that Godot will draw it: its own shader property stays empty.
-/// Nothing exports a material yet.
+/// A scene's export writes the materials its drawables and instances use into the .esc ([t005]).
 /// </summary>
 [Tool, GlobalClass]
 public partial class EgMaterial : ShaderMaterial

@@ -27,8 +27,8 @@ struct alignas(64) Node final
     {
         // Rule: keep the names to 8 characters or less so that the JSON files don't get too large, all lower case.
         empty = 0,    // nothing: a transform for its children
-        drawable = 1, // a mesh and its Drawable, both in the node
-        instance = 2, // another node's subtree, drawn here
+        drawable = 1, // a mesh and its material, both in the node
+        instance = 2, // a prefab node's subtree, drawn here, in its own material or the instance's
         // TODO: add additional node types, such as:
         //  - camera
         //  - audiosrc - audio source
@@ -78,21 +78,48 @@ struct alignas(64) Node final
     const Node *sibling() const { return nextSibling ? this + nextSibling : nullptr; }
 };
 
+// No material: an instance without one leaves its prefab's drawables their own. So materials are
+// numbered from 0 to 0xFFFE.
+static constexpr uint32_t NO_MATERIAL = 0xFFFF;
+
 // Helper functions for accessing the drawable content of a node.
+// - Material in the top 16 bits, mesh in the bottom: the dispatch list's sort key ([t006]).
 namespace drawable {
-static constexpr uint32_t INDEX_BITS = 16;
-static constexpr uint32_t INDEX_MASK = (1u << INDEX_BITS) - 1;
-static constexpr uint32_t MESH_MASK = ~INDEX_MASK;
-inline uint32_t mesh(const Node &node) { return (node.content & MESH_MASK) >> INDEX_BITS; }
-inline uint32_t index(const Node &node) { return node.content & INDEX_MASK; }
-inline void setDrawable(
+static constexpr uint32_t MESH_BITS = 16;
+static constexpr uint32_t MESH_MASK = (1u << MESH_BITS) - 1;
+inline uint32_t material(const Node &node) { return node.content >> MESH_BITS; }
+inline uint32_t mesh(const Node &node) { return node.content & MESH_MASK; }
+inline void set(
     Node &node,
-    uint32_t mesh,
-    uint32_t index)
+    uint32_t material,
+    uint32_t mesh)
 {
-    node.content = ((mesh << INDEX_BITS) & MESH_MASK) | (index & INDEX_MASK);
+    node.content = (material << MESH_BITS) | (mesh & MESH_MASK);
+}
+// The content a drawable is drawn with under an instance's material, which replaces its own.
+inline uint32_t contentUnder(
+    const Node &node,
+    uint32_t material)
+{
+    return material == NO_MATERIAL ? node.content : (material << MESH_BITS) | mesh(node);
 }
 } // namespace drawable
+
+// Helper functions for accessing the instance content of a node.
+// - Material in the top 16 bits, or NO_MATERIAL; the prefab node's index in the bottom.
+namespace instance {
+static constexpr uint32_t PREFAB_BITS = 16;
+static constexpr uint32_t PREFAB_MASK = (1u << PREFAB_BITS) - 1;
+inline uint32_t material(const Node &node) { return node.content >> PREFAB_BITS; }
+inline uint32_t prefab(const Node &node) { return node.content & PREFAB_MASK; }
+inline void set(
+    Node &node,
+    uint32_t material,
+    uint32_t prefab)
+{
+    node.content = (material << PREFAB_BITS) | (prefab & PREFAB_MASK);
+}
+} // namespace instance
 
 static_assert(
     sizeof(Node) == 64 && alignof(Node) == 64,

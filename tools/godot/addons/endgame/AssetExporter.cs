@@ -257,7 +257,7 @@ public static class AssetExporter
         foreach (string path in FindResources(root))
         {
             if (ResourceLoader.Load(path) is EgMeshExport { Mesh: not null } export)
-                names.Add(export.Mesh, path);
+                names.Add(export.Mesh, path, export.Attributes);
         }
         return names;
     }
@@ -359,7 +359,7 @@ public static class AssetExporter
                     break;
                 case EgMeshExport mesh:
                     ExportMesh(path, mesh, Destination(path, ".ems"), log);
-                    meshNames.Add(mesh.Mesh!, path);
+                    meshNames.Add(mesh.Mesh!, path, mesh.Attributes);
                     ++meshes;
                     break;
                 case EgSceneExport scene:

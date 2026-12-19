@@ -46,6 +46,32 @@ void writeMpg(
 
 } // namespace
 
+bool shaderSlot(
+    std::string_view name,
+    uint32_t &slot)
+{
+    if (name == "dts")
+    {
+        slot = SHADER_DTS;
+        return true;
+    }
+    if (name == "vt")
+    {
+        slot = SHADER_VT;
+        return true;
+    }
+    // "shader00" to "shader0f"
+    static constexpr std::string_view CUSTOM = "shader0";
+    static constexpr std::string_view DIGITS = "0123456789abcdef";
+    if (name.size() != CUSTOM.size() + 1 || name.substr(0, CUSTOM.size()) != CUSTOM)
+        return false;
+    const size_t digit = DIGITS.find(name.back());
+    if (digit == std::string_view::npos)
+        return false;
+    slot = SHADER_CUSTOM + (uint32_t)digit;
+    return true;
+}
+
 Shader::Shader(
     std::span<const uint64_t> plain,
     std::span<const uint64_t> clipped)
@@ -59,6 +85,8 @@ Shader::Shader(
     writeMpg(chain, clipped, m_clippedEntry);
     chain.qword(dma::tag(0, dma::Id::ret), dword(vif::nop(), vif::nop()));
 }
+
+Material Shader::makeMaterial(const MaterialDesc &) { return Material(*this); }
 
 void Shader::bindMaterial(
     FrameState &frame,

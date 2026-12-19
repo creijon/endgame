@@ -1,13 +1,10 @@
 [gd_scene load_steps=3 format=3]
 
 [ext_resource type="ArrayMesh" path="res://assets/models/checkerboard.obj" id="1_board"]
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_board"]
-vertex_color_use_as_albedo = true
-vertex_color_is_srgb = true
+[ext_resource type="ShaderMaterial" path="res://assets/materials/board.tres" id="2_board"]
 
 [node name="Clipping" type="Node3D"]
 
 [node name="Board" type="MeshInstance3D" parent="."]
-material_override = SubResource("StandardMaterial3D_board")
+material_override = ExtResource("2_board")
 mesh = ExtResource("1_board")

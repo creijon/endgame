@@ -3047,27 +3047,45 @@ void testSceneNode()
     CHECK_EQ((uint8_t)Node::Type::custom00, 128u);
     CHECK_EQ((uint8_t)Node::Type::custom07, 135u);
 
-    // A drawable's content: the mesh in the top half and the Drawable in the bottom, so content
-    // words sort by mesh. Neither half spills into the other, and nothing else in the node moves.
-    scene::drawable::setDrawable(node, 0x1234, 0xABCD);
+    // A drawable's content: the material in the top half and the mesh in the bottom, so content
+    // words sort by material. Neither half spills into the other, and nothing else in the node
+    // moves. It is the dispatch list's content word as it stands.
+    scene::drawable::set(node, 0x1234, 0xABCD);
     CHECK_EQ(node.content, 0x1234ABCDu);
-    CHECK_EQ(scene::drawable::mesh(node), 0x1234u);
-    CHECK_EQ(scene::drawable::index(node), 0xABCDu);
+    CHECK_EQ(scene::drawable::material(node), 0x1234u);
+    CHECK_EQ(scene::drawable::mesh(node), 0xABCDu);
+    CHECK_EQ(node.content, DispatchList::content(0x1234, 0xABCD));
     CHECK(node.type == Node::Type::empty); // the type is the caller's to set
-    scene::drawable::setDrawable(node, 0xFFFF, 0);
-    CHECK_EQ(node.content, 0xFFFF0000u);
-    CHECK_EQ(scene::drawable::mesh(node), 0xFFFFu);
-    CHECK_EQ(scene::drawable::index(node), 0u);
-    scene::drawable::setDrawable(node, 0, 0xFFFF);
-    CHECK_EQ(node.content, 0x0000FFFFu);
+    scene::drawable::set(node, 0xFFFE, 0);
+    CHECK_EQ(node.content, 0xFFFE0000u);
+    CHECK_EQ(scene::drawable::material(node), 0xFFFEu);
     CHECK_EQ(scene::drawable::mesh(node), 0u);
-    CHECK_EQ(scene::drawable::index(node), 0xFFFFu);
-    scene::drawable::setDrawable(node, 0x10005, 0x20006); // too big: the extra bits are dropped
+    scene::drawable::set(node, 0, 0xFFFF);
+    CHECK_EQ(node.content, 0x0000FFFFu);
+    CHECK_EQ(scene::drawable::material(node), 0u);
+    CHECK_EQ(scene::drawable::mesh(node), 0xFFFFu);
+    scene::drawable::set(node, 0x10005, 0x20006); // too big: the extra bits are dropped
     CHECK_EQ(node.content, 0x00050006u);
     Node other;
-    scene::drawable::setDrawable(other, 5, 0xFFFF);
-    scene::drawable::setDrawable(node, 6, 0);
+    scene::drawable::set(other, 5, 0xFFFF);
+    scene::drawable::set(node, 6, 0);
     CHECK(other.content < node.content);
+
+    // Under an instance's material a drawable keeps its mesh; under none, its own material too.
+    scene::drawable::set(node, 6, 0x0102);
+    CHECK_EQ(scene::drawable::contentUnder(node, 9), 0x00090102u);
+    CHECK_EQ(scene::drawable::contentUnder(node, scene::NO_MATERIAL), 0x00060102u);
+    CHECK_EQ(scene::NO_MATERIAL, 0xFFFFu);
+
+    // An instance's content: its material, or none, in the top half and its prefab's node in
+    // the bottom.
+    scene::instance::set(node, 0x0021, 0xBEEF);
+    CHECK_EQ(node.content, 0x0021BEEFu);
+    CHECK_EQ(scene::instance::material(node), 0x0021u);
+    CHECK_EQ(scene::instance::prefab(node), 0xBEEFu);
+    scene::instance::set(node, scene::NO_MATERIAL, 3);
+    CHECK_EQ(node.content, 0xFFFF0003u);
+    CHECK_EQ(scene::instance::material(node), scene::NO_MATERIAL);
 
     // Flags, and links that are relative to the node itself.
     node.flags = Node::hidden;

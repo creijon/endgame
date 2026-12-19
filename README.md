@@ -41,7 +41,7 @@ TBD
 | s02_clipping      | A large checkerboard plane made up of yellow and green quads.  Camera moves over it under player control.  No collisions. | Clipping of individual triangles in a model on the VU1. Controller input.  Separate controller and camera classes. | Done   |
 | s03_textured_cube | A spinning textured cube.                                    | Pre-processing a PNG file into memory-ready format.  Uploading textures to GS over PATH2 and PATH3. | Done   |
 | s04_bunny         | The Stanford Bunny, lit with a single directional light, viewed with an orbit camera. | Pre-processing an OBJ file into memory-ready format.  Rendering multiple packets.  Basic phong lighting on VU1. | Done   |
-| s05_chessboard    | A chess set at the start of a game, laid out in Godot: the board and 32 pieces in two colors.  Camera moves round it under player control. | JSON serialisation, scene graph, materials, scene exported from Godot into a custom format. |        |
+| s05_chessboard    | A chess set at the start of a game, laid out in Godot: the board and 32 pieces in two colors.  Camera moves round it under player control. | JSON serialisation, scene graph, materials, scene exported from Godot into a custom format. | Done   |
 
 ## AI Use
 
@@ -90,7 +90,6 @@ classDiagram
         #createRenderer(foundry, presenter)* Renderer
         #update()
         #loadScene(file)
-        #materialOf(node)
         -cull()
     }
     class Files {
@@ -217,15 +216,16 @@ classDiagram
 
 - `update()`: the application moves the camera and the dynamic scene.
 - The cull, in `App`:
-  - each visible static drawable goes into the dispatch list of each bit of its dispatch mask, as its `Transform` and a content word: material << 16 | mesh;
+  - each visible drawable goes into the dispatch list of each bit of its dispatch mask, as its `Transform` and a content word: material << 16 | mesh;
+  - the static nodes are one pass along an array; the dynamic tree is walked, and on into the prefab of each instance in it, whose material, if it has one, replaces its drawables' own;
   - then the renderer gets a `View` (view and projection matrices, the camera's transform, the surface) and the `Lighting`. It never sees the `Camera`.
 - `renderFrame()`, in `Conductor`: the `Renderer` records the frame, and its `drawLists()` sorts each list by content word and draws it:
   - a change of shader uploads its microprograms: nothing stays in VU1 memory from one frame to the next;
   - a change of material calls its chain of constants;
   - each drawable sends its constants and calls its mesh's chain.
 - The lists are emptied once the frame is recorded: the constants are in the frame's packet by then.
-- The scene and its tables are the App's and outlive the renderer. Shaders, materials and the camera are to become part of the scene (t005).
-- `App::loadScene()` reads a `.esc` and each mesh it names, `<name>.ems`, from the App's `Files`.
+- The scene and its tables are the App's and outlive the renderer. Shaders and the camera are to become part of the scene (t005).
+- `App::loadScene()` reads a `.esc` and each mesh it names, `<name>.ems`, from the App's `Files`, and makes each material the file holds with the shader in the slot it names: the application sets its shaders first.
 - s01 and s03 use the `Renderer` directly: they show the GIF path and data kept in VU1 memory, which the dispatch lists do not do.
 
 ## Building
@@ -379,13 +379,15 @@ Scenes have an `EgSceneExport` metadata resource next to them: the scene, and wh
 - A node is static unless it is in the Godot group `dynamic`.  A dynamic node moves to the dynamic tree with everything under it, and keeps its place in the world.
 - A scene instanced in the scene is a prefab: exported once, named after its file, and each node that instances it is an `instance`.  With **Editable Children** ticked its nodes are exported in place instead.
 - A `MeshInstance3D` is a `drawable`.  Its mesh is named by the `EgMeshExport` resource that exports it (`cow.tres` gives `cow`), and its render layers 1 to 16 are the dispatch mask.
+- A drawable's material is the `EgMaterial` Godot draws it with (Material Override, Surface Material Override or the mesh's own).  The materials a scene uses are written into its `.esc`, named by their Resource Name or their file.
+- A prefab whose root is an `EgPrefab` node has a **Material** on each node that instances it: set, it replaces the material of every drawable of the prefab, for that instance.  The engine puts a static instance's prefab nodes in its place when the file loads, and walks into a dynamic one's each frame.
 - Any other node is `empty`.  One that is not a plain `Node3D` and has nothing under it (a camera, a light) is left out.
 - A node that is not visible is `hidden`.
-- The export stops, naming the node, for what the engine cannot hold: a scale that differs between axes, a skew, a mirror image, a tree over 32 levels deep, a mesh with no `EgMeshExport`.
+- The export stops, naming the node, for what the engine cannot hold: a scale that differs between axes, a skew, a mirror image, a tree over 32 levels deep, a mesh with no `EgMeshExport`, a drawable with no `EgMaterial`, a material whose shader reads a vertex attribute its mesh is exported without.
 
 `tools/godot/assets/scenes/paddock.tscn` is the example: four instances of `cow.tscn` on the checkerboard, and a dynamic bunny.
 
-`tools/godot/assets/scenes/chess.tscn` is the scene s05_chessboard draws: the board and 32 pieces, all static, with the white pieces on render layer 2 and the black on layer 3.
+`tools/godot/assets/scenes/chess.tscn` is the scene s05_chessboard draws: the board and 32 pieces in three materials (`tools/godot/assets/materials`).  The pawns are instances of `pawn.tscn`, a white pawn under an `EgPrefab`: black's have its Material set, and the two on the e file are dynamic.
 
 `clipping.tscn` and `bunny.tscn` are s02_clipping's and s04_bunny's: one drawable each.
 

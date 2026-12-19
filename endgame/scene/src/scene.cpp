@@ -103,6 +103,8 @@ struct Scene::Loader
     Resolver &resolver;
     // The named nodes of the prefab tree that are complete, for "ref". The names are the file's.
     std::vector<std::pair<std::string_view, uint32_t>> prefabs{};
+    // The file's materials and their indices in the material table, for "mat".
+    std::vector<std::pair<std::string_view, uint32_t>> materials{};
     // The node being read, as the names or numbers on the way down to it, for error().
     std::string where{};
 
@@ -113,6 +115,7 @@ struct Scene::Loader
             printf,
             2,
             3)));
+    bool materialTable(const json &file);
     bool tree(
         const json &file,
         const char *key,
@@ -127,12 +130,20 @@ struct Scene::Loader
         std::vector<Node> &nodes,
         Node &node);
     const uint32_t *findPrefab(std::string_view name) const;
+    const uint32_t *findMaterial(std::string_view name) const;
     geo::Sphere prefabSphere(
         const Node &node,
         const Transform &parent) const;
-    geo::Sphere bake(
-        Node &node,
-        const Transform &parent);
+    uint32_t flatCount(const Node &node) const;
+    bool flatten(
+        const Node &node,
+        const Transform &parent,
+        uint32_t material,
+        uint8_t flags,
+        int depth,
+        uint32_t &index,
+        uint32_t &last);
+    bool bake(const std::vector<Node> &source);
 };
 
 // Records what is wrong with the file. Returns false, for the caller to return.
@@ -147,6 +158,93 @@ bool Scene::Loader::fail(
     va_end(arguments);
     scene.m_error = where.empty() ? std::string(message) : where + ": " + message;
     return false;
+}
+
+// The file's materials: each is made by the resolver and its name kept for "mat".
+bool Scene::Loader::materialTable(const json &file)
+{
+    where = "material";
+    const auto list = file.find("material");
+    if (list == file.end())
+        return true;
+    if (!list->is_array())
+        return fail("\"material\" is a list of materials");
+
+    uint32_t number = 0;
+    for (const json &source : *list)
+    {
+        where = "material/[" + std::to_string(number++) + "]";
+        if (!source.is_object())
+            return fail("a material is an object");
+        const auto name = source.find("nme");
+        if (name == source.end() || !name->is_string())
+            return fail("a material needs \"nme\", a string");
+        Resolver::Material material;
+        material.name = name->get_ref<const std::string &>();
+        where = "material/";
+        where += material.name;
+
+        for (auto item = source.begin(); item != source.end(); ++item)
+        {
+            const std::string &key = item.key();
+            const json &value = item.value();
+            if (key == "nme")
+            {
+                continue;
+            }
+            else if (key == "shd")
+            {
+                if (!value.is_string())
+                    return fail("\"shd\" is a string, a shader's name");
+                material.shader = value.get_ref<const std::string &>();
+            }
+            else if (key == "dif")
+            {
+                if (!numbers(value, material.diffuse, 3))
+                    return fail("\"dif\" is 3 numbers, red green blue");
+                for (const float channel : material.diffuse)
+                    if (!(channel >= 0.0f && channel <= 1.0f))
+                        return fail("\"dif\" is from 0 to 1");
+            }
+            else if (key == "spp")
+            {
+                if (!value.is_number() || !(value.get<float>() >= 0.0f && value.get<float>() <= 255.0f))
+                    return fail("\"spp\" is a number from 0 to 255");
+                material.specularPower = value.get<float>();
+            }
+            else if (key == "frs")
+            {
+                if (!value.is_number() || !(value.get<float>() >= 0.0f && value.get<float>() <= 1.0f))
+                    return fail("\"frs\" is a number from 0 to 1");
+                material.fresnelFalloff = value.get<float>();
+            }
+            else if (key == "tex")
+            {
+                if (!value.is_string())
+                    return fail("\"tex\" is a string, a texture's name");
+                material.texture = value.get_ref<const std::string &>();
+            }
+            else if (key.size() == 2 && key[0] == 'p' && key[1] >= '0' && key[1] <= '7')
+            {
+                if (!numbers(value, material.custom[key[1] - '0'], 4))
+                    return fail("\"%s\" is 4 numbers", key.c_str());
+            }
+            else
+            {
+                return fail("there is no key \"%s\"", key.c_str());
+            }
+        }
+
+        if (findMaterial(material.name) != nullptr)
+            return fail("there are two materials of that name");
+        uint32_t id = 0;
+        if (!resolver.addMaterial(material, id))
+            return fail("there is no shader named \"%.*s\"", int(material.shader.size()), material.shader.data());
+        if (id >= NO_MATERIAL)
+            return fail("its index is over 0xFFFE");
+        materials.emplace_back(material.name, id);
+    }
+    return true;
 }
 
 // One of the three trees, from its key of the file. Without the key the tree stays a root alone.
@@ -248,7 +346,7 @@ bool Scene::Loader::read(
 
     const std::string *mesh = nullptr;
     const std::string *prefab = nullptr;
-    uint32_t drawableIndex = 0;
+    const std::string *materialName = nullptr;
     bool bounded = false;
 
     for (auto item = source.begin(); item != source.end(); ++item)
@@ -321,10 +419,11 @@ bool Scene::Loader::read(
                 return fail("\"msh\" is a drawable's, and a string");
             mesh = &value.get_ref<const std::string &>();
         }
-        else if (key == "drw")
+        else if (key == "mat")
         {
-            if (!isDrawable || !whole(value, drawable::INDEX_MASK, drawableIndex))
-                return fail("\"drw\" is a drawable's, and a whole number from 0 to 65535");
+            if ((!isDrawable && !isInstance) || !value.is_string())
+                return fail("\"mat\" is a drawable's or an instance's, and a string");
+            materialName = &value.get_ref<const std::string &>();
         }
         else if (key == "ref")
         {
@@ -343,16 +442,28 @@ bool Scene::Loader::read(
         }
     }
 
+    // A drawable's own material, or the one an instance gives its prefab's drawables.
+    uint32_t material = NO_MATERIAL;
+    if (materialName != nullptr)
+    {
+        const uint32_t *id = findMaterial(*materialName);
+        if (id == nullptr)
+            return fail("there is no material named \"%s\"", materialName->c_str());
+        material = *id;
+    }
+
     if (isDrawable)
     {
         if (mesh == nullptr)
             return fail("a drawable needs \"msh\"");
+        if (materialName == nullptr)
+            return fail("a drawable needs \"mat\"");
         Resolver::Mesh found;
         if (!resolver.findMesh(*mesh, found))
             return fail("there is no mesh named \"%s\"", mesh->c_str());
-        if (found.id > (drawable::MESH_MASK >> drawable::INDEX_BITS))
+        if (found.id > drawable::MESH_MASK)
             return fail("mesh \"%s\" has an index over 16 bits", mesh->c_str());
-        drawable::setDrawable(node, found.id, drawableIndex);
+        drawable::set(node, material, found.id);
         if (!bounded)
             node.bound = found.bound;
     }
@@ -367,9 +478,15 @@ bool Scene::Loader::read(
                 "there is no prefab named \"%s\"%s", prefab->c_str(),
                 &nodes == &scene.m_prefabNodes ? " that ends before this node" : "");
         }
-        // TODO: the instance's content word is not designed yet [t005]. For now
-        // it is the prefab node's index, which only Scene::prefab() reads.
-        node.content = *index;
+        if (*index > instance::PREFAB_MASK)
+            return fail("prefab \"%s\" has an index over 16 bits", prefab->c_str());
+        instance::set(node, material, *index);
+        // A dynamic instance's sphere is round its prefab, for the cull to leave it out whole.
+        if (!bounded && &nodes == &scene.m_dynamicNodes)
+        {
+            const geo::Sphere sphere = prefabSphere(scene.m_prefabNodes[*index], Transform{});
+            node.bound = sphere.radius < 0.0f ? geo::Sphere{} : sphere;
+        }
     }
     return true;
 }
@@ -382,6 +499,14 @@ const uint32_t *Scene::Loader::findPrefab(std::string_view name) const
     return nullptr;
 }
 
+const uint32_t *Scene::Loader::findMaterial(std::string_view name) const
+{
+    for (const auto &material : materials)
+        if (material.first == name)
+            return &material.second;
+    return nullptr;
+}
+
 // The sphere round a prefab node and all that is drawn with it, in the space parent takes it to.
 geo::Sphere Scene::Loader::prefabSphere(
     const Node &node,
@@ -390,27 +515,102 @@ geo::Sphere Scene::Loader::prefabSphere(
     const Transform world = parent * node.transform;
     geo::Sphere sphere = world * node.bound;
     if (node.type == Node::Type::instance)
-        sphere = geo::Sphere::merge(sphere, prefabSphere(scene.m_prefabNodes[node.content], world));
+        sphere = geo::Sphere::merge(sphere, prefabSphere(scene.m_prefabNodes[instance::prefab(node)], world));
     for (const Node *child = node.child(); child != nullptr; child = child->sibling())
         sphere = geo::Sphere::merge(sphere, prefabSphere(*child, world));
     return sphere;
 }
 
-// Takes a static node, and all below it, from its parent's space to the world's, and makes its
-// sphere enclose all below it. Returns that sphere, which is none if there is nothing to enclose.
-geo::Sphere Scene::Loader::bake(
-    Node &node,
-    const Transform &parent)
+// How many nodes of the static tree a node, and all under it, is flattened into.
+uint32_t Scene::Loader::flatCount(const Node &node) const
 {
-    node.transform = parent * node.transform;
-    geo::Sphere sphere = node.transform * node.bound;
-    if (node.type == Node::Type::instance)
-        sphere = geo::Sphere::merge(sphere, prefabSphere(scene.m_prefabNodes[node.content], node.transform));
-    for (Node *child = node.child(); child != nullptr; child = child->sibling())
-        sphere = geo::Sphere::merge(sphere, bake(*child, node.transform));
+    // An instance is its prefab's node, with that node's children and then its own.
+    uint32_t total = node.type == Node::Type::instance ? flatCount(scene.m_prefabNodes[instance::prefab(node)]) : 1;
+    for (const Node *child = node.child(); child != nullptr; child = child->sibling())
+        total += flatCount(*child);
+    return total;
+}
 
-    node.bound = sphere.radius < 0.0f ? geo::Sphere{} : sphere;
-    return sphere;
+// Copies a node of the file's static tree or of the prefab tree, and all under it, into the
+// static tree, in world space. index is where it went and last its last child there, or 0.
+// - An instance is replaced by its prefab's node: placed by the instance, in the instance's
+//   material unless one from further out is in force, and hidden if the instance is.
+// - The instance's own children follow the prefab's. They are the scene's: neither applies.
+// - A sphere is left as the node's own, in the world: bake() makes it enclose what is below.
+bool Scene::Loader::flatten(
+    const Node &node,
+    const Transform &parent,
+    uint32_t material,
+    uint8_t flags,
+    int depth,
+    uint32_t &index,
+    uint32_t &last)
+{
+    if (depth >= MAX_DEPTH)
+        return fail("deeper than %d levels, with its instances' prefabs in place", MAX_DEPTH);
+
+    std::vector<Node> &nodes = scene.m_staticNodes;
+    const Transform world = parent * node.transform;
+    const geo::Sphere sphere = node.bound.radius < 0.0f ? geo::Sphere{} : world * node.bound;
+    if (node.type == Node::Type::instance)
+    {
+        const uint32_t inner = material != NO_MATERIAL ? material : instance::material(node);
+        const uint8_t hidden = static_cast<uint8_t>(flags | (node.flags & Node::hidden));
+        if (!flatten(scene.m_prefabNodes[instance::prefab(node)], world, inner, hidden, depth, index, last))
+            return false;
+        nodes[index].bound = geo::Sphere::merge(nodes[index].bound, sphere); // a "bnd" of the instance's
+    }
+    else
+    {
+        index = static_cast<uint32_t>(nodes.size());
+        last = 0;
+        Node &placed = nodes.emplace_back(node);
+        placed.transform = world;
+        placed.bound = sphere;
+        placed.firstChild = 0;
+        placed.nextSibling = 0;
+        placed.flags |= flags;
+        if (node.type == Node::Type::drawable)
+            placed.content = drawable::contentUnder(node, material);
+    }
+
+    for (const Node *child = node.child(); child != nullptr; child = child->sibling())
+    {
+        uint32_t at = 0;
+        uint32_t below = 0;
+        if (!flatten(*child, world, material, flags, depth + 1, at, below))
+            return false;
+        if (last == 0)
+            nodes[index].firstChild = static_cast<int32_t>(at - index);
+        else
+            nodes[last].nextSibling = static_cast<int32_t>(at - last);
+        last = at;
+    }
+    return true;
+}
+
+// Makes the static tree of the file's: flattened into world space, each sphere enclosing all
+// below it. A node with nothing to enclose has no sphere.
+bool Scene::Loader::bake(const std::vector<Node> &source)
+{
+    where = "static";
+    std::vector<Node> &nodes = scene.m_staticNodes;
+    nodes.clear();
+    nodes.reserve(flatCount(source.front())); // exactly: the tree never grows
+    uint32_t index = 0;
+    uint32_t last = 0;
+    if (!flatten(source.front(), Transform{}, NO_MATERIAL, 0, 0, index, last))
+        return false;
+
+    // A parent is before its children, so backwards every child's sphere is done before its
+    // parent takes it in.
+    for (size_t i = nodes.size(); i-- > 0;)
+    {
+        Node &node = nodes[i];
+        for (const Node *child = node.child(); child != nullptr; child = child->sibling())
+            node.bound = geo::Sphere::merge(node.bound, child->bound);
+    }
+    return true;
 }
 
 Scene::Scene(uint32_t dynamicBudget)
@@ -448,29 +648,30 @@ bool Scene::load(
     if (file.is_discarded())
         good = loader.fail("the text is not JSON");
     else if (!file.is_object())
-        good = loader.fail("the file is an object of \"static\", \"dynamic\" and \"prefab\"");
+        good = loader.fail("the file is an object of \"material\", \"static\", \"dynamic\" and \"prefab\"");
     for (auto item = file.begin(); good && item != file.end(); ++item)
-        if (item.key() != "static" && item.key() != "dynamic" && item.key() != "prefab")
+        if (item.key() != "static" && item.key() != "dynamic" && item.key() != "prefab" && item.key() != "material")
             good = loader.fail("there is no key \"%s\"", item.key().c_str());
 
-    // The prefabs first: the other two trees name them.
-    good = good && loader.tree(file, "prefab", m_prefabNodes) && loader.tree(file, "static", m_staticNodes) &&
-           loader.tree(file, "dynamic", m_dynamicNodes);
+    // The materials first, which the nodes name, then the prefabs, which the other two trees
+    // name. The static tree is read as the file has it and then baked.
+    std::vector<Node> source(1);
+    good = good && loader.materialTable(file) && loader.tree(file, "prefab", m_prefabNodes) &&
+           loader.tree(file, "static", source) && loader.tree(file, "dynamic", m_dynamicNodes) && loader.bake(source);
     if (!good)
     {
         clear();
         return false;
     }
 
-    loader.bake(m_staticNodes.front(), Transform{});
     m_dynamicCount = static_cast<uint32_t>(m_dynamicNodes.size());
     return true;
 }
 
 const Node &Scene::prefab(const Node &instance) const
 {
-    EG_ASSERT(instance.type == Node::Type::instance && instance.content < m_prefabNodes.size());
-    return m_prefabNodes[instance.content];
+    EG_ASSERT(instance.type == Node::Type::instance && instance::prefab(instance) < m_prefabNodes.size());
+    return m_prefabNodes[instance::prefab(instance)];
 }
 
 bool Scene::isDynamic(const Node &node) const
